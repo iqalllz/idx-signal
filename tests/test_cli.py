@@ -2,6 +2,7 @@ from datetime import date
 
 import duckdb
 import pandas as pd
+from google.auth.exceptions import DefaultCredentialsError
 from typer.testing import CliRunner
 
 from idx_signal import cli, config, storage
@@ -275,3 +276,22 @@ def test_cloud_bootstrap_loads_then_builds_prod(monkeypatch):
         ("deps",),
         (["build"], "prod"),
     ]
+
+
+def test_cloud_bootstrap_missing_credentials_is_a_clean_error(monkeypatch):
+    """First cloud run without `gcloud auth application-default login`."""
+    monkeypatch.setenv("GCP_PROJECT_ID", "demo-project")
+
+    def no_credentials():
+        raise DefaultCredentialsError("no ADC found")
+
+    def must_not_run(*args, **kwargs):
+        raise AssertionError("must stop before any BigQuery or dbt work")
+
+    monkeypatch.setattr(cli.cloud, "client", no_credentials)
+    monkeypatch.setattr(cli.cloud, "ensure_dataset", must_not_run)
+    monkeypatch.setattr(cli, "run_dbt", must_not_run)
+    result = runner.invoke(cli.app, ["cloud-bootstrap"])
+    assert result.exit_code == 1
+    assert "gcloud auth application-default login" in result.output
+    assert "Traceback" not in result.output

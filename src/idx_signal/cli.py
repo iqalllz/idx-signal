@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from google.auth.exceptions import DefaultCredentialsError
 
 from idx_signal import cloud, config, warehouse
 from idx_signal.coverage import coverage_report, summary
@@ -256,6 +257,12 @@ def cloud_bootstrap() -> None:
         bq = cloud.client()
     except RuntimeError as error:  # GCP_PROJECT_ID is not set
         typer.echo(str(error))
+        raise typer.Exit(code=1) from None
+    except DefaultCredentialsError:  # first run: no application-default login yet
+        typer.echo(
+            "Google credentials not found: run `gcloud auth application-default "
+            "login` (see docs/setup/google-cloud.md)."
+        )
         raise typer.Exit(code=1) from None
     # Same default as profiles.yml, so the dataset and dbt use one location.
     cloud.ensure_dataset(bq, os.environ.get("BQ_LOCATION", "asia-southeast2"))
