@@ -84,8 +84,10 @@ uv run idx coverage          # 4. (optional) coverage report
 uv run idx transform         # 5. build staging views and marts tables, run tests
 ```
 
-`idx transform` refreshes the raw views, runs `dbt deps` once if needed (this
-needs the network to download `dbt_utils`), then `dbt build`: every model plus
+`idx transform` refreshes the raw views (and adds an empty `raw.actions` view
+if no ticker has any dividend or split yet), runs `dbt deps` once if needed
+(this needs the network to download `dbt_utils`; offline it stops with a
+one-line error), then `dbt build`: every model plus
 its tests. `--select NAME` builds just one model (and, with dbt's `+` syntax,
 its parents). Close any open DuckDB session first: the file allows one writer.
 
@@ -96,18 +98,26 @@ What it builds:
   load of every row.
 - **Marts** (schema `marts`, tables): the finished tables to query.
   - `marts.fct_daily_price`: one row per ticker per trading day (stocks and the
-    IHSG index), with Yahoo's prices, the price that actually printed on IDX
-    (`close_traded` etc.), dividend-adjusted prices, `value_traded`,
-    `has_trade` and `return_1d`.
+    IHSG index), with Yahoo's prices, our best reconstruction of the price that
+    printed on IDX (`close_traded` etc., with `is_tick_consistent` telling you
+    whether it can be a real IDX price), dividend-adjusted prices,
+    `value_traded`, `has_trade` and `return_1d`.
   - `marts.dim_date`: the trading calendar (one row per IHSG trading day, with
-    previous/next day and a month-end flag).
+    previous/next day and a month-end flag, NULL on the last loaded day).
   - `marts.dim_company`: one row per ticker, with listing status, board and
     price-history coverage (`last_trade_date`, `has_prices`).
 
 Real run on 2026-12-06: `fct_daily_price` 1,011,496 rows, `dim_date` 1,203,
-`dim_company` 975. dbt summary: PASS=34 WARN=1 ERROR=0. The warning is
-expected: 43 rows where open or close lie outside the day's [low, high], a
-Yahoo glitch that is reported but does not block the build.
+`dim_company` 975. dbt summary: PASS=35 WARN=3 ERROR=0. The three warnings are
+expected, and none blocks the build:
+
+- 43 rows where open or close lie outside the day's [low, high] (a Yahoo
+  glitch);
+- 10,616 traded stock rows with `is_tick_consistent = false`: the reconstructed
+  close is not a price IDX allows (Yahoo adjusted for something that is not a
+  recorded split, such as a rights issue);
+- 170 stock rows with a daily return above 35% in size, beyond IDX's
+  auto-reject limits.
 
 **Query the marts, not raw.** Use `marts.fct_daily_price`,
 `marts.dim_date` and `marts.dim_company`. They are already deduplicated

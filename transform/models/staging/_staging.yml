@@ -10,7 +10,7 @@ models:
       - name: name
         description: Company name.
       - name: sector
-        description: Sector (varchar; currently always NULL in the raw data).
+        description: Sector (string; currently always NULL in the raw data).
       - name: board
         description: Listing board; blank values are turned into NULL.
       - name: listing_date

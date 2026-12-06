@@ -44,8 +44,11 @@ dbt docs graph (see the README).
 
 Real build on 2026-12-06: `marts.fct_daily_price` 1,011,496 rows,
 `marts.dim_date` 1,203 rows, `marts.dim_company` 975 rows. dbt's summary was
-PASS=34, WARN=1, ERROR=0. The warning comes from a test that is set to "warn" on
-purpose: 43 rows where the open or close lies outside [low, high].
+PASS=35, WARN=3, ERROR=0. The three warnings come from tests that are set to
+"warn" on purpose: 43 rows where the open or close lies outside [low, high];
+10,616 traded stock rows whose reconstructed close is not on the IDX tick grid
+(`is_tick_consistent = false`); and 170 stock rows with a daily return above 35%
+in size.
 
 What it cannot do yet: no strategies, backtests or signals (later phases), and
 no foreign-flow data (postponed, see the README).
@@ -83,7 +86,7 @@ one day). (Freshness is only checked by `dbt source freshness`, not by
 `dbt build`.)
 
 **stg_universe.sql.** One row per ticker, from the **latest universe load only**
-(`max(load_date)`). Casts the all-NULL `sector` to `varchar`, converts
+(`max(load_date)`). Casts the all-NULL `sector` to a string (`dbt.type_string()`), converts
 `delisted_on` from timestamp to `date`, and turns blank `board` values into NULL
 with `nullif(trim(board), '')` (BWPT and MBMA had an empty board). Tests: ticker
 is unique and not null.
@@ -94,8 +97,16 @@ per load, so the model ranks the copies with a **window function**:
 A window function does a calculation across a group of rows (here, the rows with
 the same ticker and date) without collapsing them into one row, the way
 `GROUP BY` would. `row_number` numbers them 1, 2, 3... newest first, and
-`where row_num = 1` keeps the newest. It also casts `volume` to `bigint` and adds
-`is_index` (`ticker = 'IHSG'`) so later models can tell the index from stocks.
+`where row_num = 1` keeps the newest. It also casts `volume` to a big integer
+(`dbt.type_bigint()`) and adds `is_index` (`ticker = 'IHSG'`) so later models can
+tell the index from stocks. **Assumption:** every load is one full-history
+download per ticker (what `idx backfill-prices` does). Yahoo adjusts prices from
+the day you download, so two loads can use different adjustment bases. If a
+later load re-fetched only the recent days of a ticker, newest-load-wins would
+mix the two bases: older rows would be adjusted twice or not at all, and returns
+would jump at the load boundary. Harmless today (one load). In Phase 3, after
+any new action for a ticker, re-download its full history, or dedup per ticker
+by its latest load.
 Tests: (ticker, date) is unique, and ticker, date, close and volume are never
 null.
 
@@ -109,7 +120,9 @@ absent, and the one zero-volume day (2022-05-11) still counts. It uses window
 functions again: `row_number() over (order by date)` gives `trading_day_index`
 (1, 2, 3...), and `lag(date)` / `lead(date)` give the previous and next trading
 date. It adds `year`, `month`, `quarter`, and `is_month_end_trading_day` (true
-when there is no next day, or the next day is in another month). Tests: date and
+when the next trading day is in another month). On the last loaded day there is
+no next day yet, so we cannot know and the flag is NULL, not true: the real
+data has 60 month ends plus one NULL. Tests: date and
 index are unique and not null.
 
 **dim_company.sql.** One row per ticker in the universe. It left-joins a
@@ -132,12 +145,15 @@ four known values, at warn level.
 3. `with_factor` computes `split_factor_after`: the product of this ticker's
    split ratios for splits strictly after this row's date. Because a product of
    numbers is `exp` of the sum of their logs, it does
-   `exp(coalesce(sum(ln_ratio) over (partition by ticker order by date rows between 1 following and unbounded following), 0))`.
-4. `with_adjustment` computes `adj_factor = adj_close / close`.
+   `round(exp(coalesce(sum(ln_ratio) over (partition by ticker order by date rows between 1 following and unbounded following), 0)), 6)`.
+   The rounding removes float noise: `exp(ln(20))` is 19.999999999999996.
+4. `with_adjustment` computes `adj_factor = adj_close / nullif(close, 0)`.
 5. The final `select` outputs Yahoo's `open/high/low/close/volume` unchanged,
    plus `value_traded = close * volume` and `has_trade = volume > 0`; the
-   as-traded prices `open_traded`, `high_traded`, `low_traded`, `close_traded`
-   (price times `split_factor_after`) and `volume_traded` (volume divided by it);
+   reconstructed prices `open_traded`, `high_traded`, `low_traded`,
+   `close_traded` (price times `split_factor_after`, rounded to 2 decimals),
+   `volume_traded` (volume divided by it, rounded to whole shares) and
+   `is_tick_consistent` (is `close_traded` a whole number of IDX ticks?);
    the dividend-adjusted `adj_open`, `adj_high`, `adj_low` (price times
    `adj_factor`) and Yahoo's `adj_close`; and `return_1d`
    (`adj_close / lag(adj_close) - 1` within each ticker). It joins `dim_date` to
@@ -146,7 +162,11 @@ four known values, at warn level.
    Tests: (ticker, date) unique; `high >= low`; `close > 0`; `volume >= 0`;
    `adj_factor <= 1.0001`; every date exists in `dim_date`; every stock ticker
    exists in `dim_company` (the index is excluded with `where: "not is_index"`);
-   and, at warn level, open and close lie within [low, high].
+   and, at warn level, open and close lie within [low, high], stock rows with
+   trades have `is_tick_consistent = true`, and stock returns stay within 35%.
+   A separate test file, `transform/tests/assert_split_has_price_row.sql`
+   (error level), fails if a split has no price row for the same ticker and
+   date, because the join would then silently ignore that split.
 
 **transform.py.** `run_dbt(args)` sets `IDX_WAREHOUSE_PATH` from
 `config.warehouse_path()` (so `IDX_DATA_DIR` still works), then runs dbt
@@ -158,8 +178,11 @@ runs `dbt deps` only if `transform/dbt_packages/dbt_utils` is missing.
 warehouse, recreates the raw views, and **closes the connection before dbt
 starts** (DuckDB allows one writer process on a file). If `raw.universe` or
 `raw.prices` is missing it prints "No raw data found" and exits with code 1.
-Then it calls `ensure_packages()` and `dbt build` (models and tests together, in
-dependency order), and exits with code 1 if anything failed.
+Because `raw.actions` only exists once some ticker has a dividend or split, it
+creates an empty one (right columns, no rows) when missing, so dbt does not
+crash. Then it calls `ensure_packages()` (if that fails, e.g. offline, it prints
+a one-line error and exits with code 1) and `dbt build` (models and tests
+together, in dependency order), and exits with code 1 if anything failed.
 
 ## Why these choices
 
@@ -196,6 +219,22 @@ cannot exist on IDX, where prices move in fixed steps (ticks). So `close` is a
 good series for returns, but it is not the price you could have paid, and a
 backtest that models IDX tick sizes or lot sizes needs the real printed price.
 That is why the fact table keeps Yahoo's columns and adds `*_traded` columns.
+
+**`*_traded` is a reconstruction, not the printed price.** Multiplying by the
+recorded splits gives the real price only when every adjustment Yahoo made is a
+recorded split. Yahoo also adjusts for events that are not in our actions data,
+such as rights issues, so some prices are still impossible on IDX: MAYA 391.1987,
+PANR 203.4557, BMAS 542.726. And PPGL's 5-for-3 "split" on 2026-11-03 seems never
+to have been applied by Yahoo's old prices, so PPGL's earlier `close_traded` is
+invented. We rounded the traded prices to 2 decimals (and the factor to 6) to
+remove float noise, but rounding cannot repair these. So `is_tick_consistent`
+checks the reconstructed close against the IDX tick grid for its price band
+(below 200: Rp1; 200 to below 500: Rp2; 500 to below 2,000: Rp5; 2,000 to below
+5,000: Rp10; 5,000 and above: Rp25). It is true when the close is a whole number
+of ticks, false when it cannot have printed, and NULL for the IHSG index. A warn
+test counts the false rows among stock days with trades: 10,616 of 947,563 in the
+real data. Tick-consistent does not prove a price is right, but tick-inconsistent
+proves it is wrong.
 
 **The split-factor window, worked through with BMRI.** To undo Yahoo's split
 adjustment, multiply each old price by all splits that happened *after* it.
@@ -239,17 +278,23 @@ that assumption.)
 **Zero-volume rows are kept, but flagged.** About 62,700 rows have volume 0,
 open = close and high = low: Yahoo pads suspended stocks. Deleting them would
 make dates vanish and returns jump across the gap; keeping them unflagged would
-make a suspended stock look like it trades. So we keep them and add `has_trade`,
-and `return_1d` is 0 on them. This is also why `dim_company` has
-`last_trade_date` next to `last_price_date`.
+make a suspended stock look like it trades. So we keep them and add `has_trade`.
+Their `adj_close` is usually flat, so `return_1d` is usually 0, but not always:
+53 padding rows have a non-zero return (the first padding day can carry a big
+move, e.g. FISH on 2025-09-01 is -90%), and 38 are NULL because they are a
+ticker's first row. This is also why `dim_company` has `last_trade_date` next to
+`last_price_date`.
 
 **Portable SQL.** Phase 3 plans to run on BigQuery, a different database. So
 the models use only standard SQL: `cast(x as type)` instead of DuckDB's `::`,
-window functions, `ln`/`exp`, dbt's cross-database macro `dbt.type_float()`, and
+window functions, `ln`/`exp`, dbt's cross-database type macros (`dbt.type_string()`, `dbt.type_bigint()`), and
 none of DuckDB's special features (`qualify`, `arg_max`, list functions,
 `select * exclude`, `date_part('dow')`, whose day numbering differs by
 engine). Cost: sometimes a longer query than DuckDB's shortcut. Benefit: no
-rewrite of the models later.
+rewrite of the models later. One trap: `dbt.type_float()` is not the portable
+choice for a double. On DuckDB it is a 4-byte REAL (it turned PPGL's split
+factor into 1.6666666269302368), while on BigQuery it is FLOAT64. So the
+models do not cast `split_ratio` at all: it is already a double.
 
 **Warn-level versus error-level tests.** An error test stops the build: use it
 for things that mean the data is broken and downstream results would be wrong
@@ -259,7 +304,11 @@ outside our control. The open/close-within-[low, high] check fails on 43 of 1.01
 million rows, a Yahoo glitch (e.g. AGAR on 2021-12-08 has a high of 336 below
 its open of 340), so it warns; blocking every build for 43 known rows would
 be useless. The accepted-values check on `board` is warn too, because IDX may
-add a board.
+add a board. Two more warn tests count suspicious rows without blocking: stock
+rows with a daily return above 35% in size (170 today; beyond IDX's
+auto-reject limits, so probably data problems), and `is_tick_consistent = false`
+rows. A split with no price row is an error: it would silently break every
+earlier price of that ticker.
 
 ## Try it
 
@@ -439,6 +488,14 @@ to this year's first close, which first-to-last misses. 2021 is only December
 and 2026 stops at 2026-12-04; 2021 has 21 days because the first row of each
 ticker has no return (NULL).
 
+## Notes for Phase 4
+
+The backtester must not trust `close_traded` blindly. Use only rows with
+`is_tick_consistent = true`, or snap prices to the tick grid before simulating
+fills. Also keep `value_traded` (liquidity) and `has_trade` (no trade on padding
+days) in the universe filter, and treat any stock-day return above 35% in size
+as suspect.
+
 ## Interview questions
 
 1. **What is dbt and what does it do in this project?** It runs SQL models in
@@ -461,8 +518,10 @@ ticker has no return (NULL).
    Yahoo adjusts open/high/low/close for splits, so old prices are shown divided
    by the split ratio (BMRI's close is continuous across its 2:1 split; RDTX
    shows impossible 643.75). I multiply by `split_factor_after`, the product of
-   the split ratios after each date, to get the price that actually printed
-   (BMRI 2023-04-03: 5262.5 becomes 10525.0).
+   the split ratios after each date, to get a reconstruction of the price that
+   printed (BMRI 2023-04-03: 5262.5 becomes 10525.0). It is exact only when
+   every Yahoo adjustment is a recorded split, so `is_tick_consistent` checks
+   the result against IDX tick sizes.
 
 5. **Why `exp(sum(ln(x)))` for the split factor?** SQL has no product over a
    window, but the log of a product is the sum of the logs, so
@@ -477,7 +536,7 @@ ticker has no return (NULL).
 7. **How do you treat Yahoo's zero-volume rows?** They are padding for suspended
    stocks (about 62,700 rows). I keep them so the calendar has no holes, flag
    them with `has_trade = false`, and use `last_trade_date` (not
-   `last_price_date`) to tell if a stock still trades. `return_1d` is 0 on them.
+   `last_price_date`) to tell if a stock still trades. `return_1d` is usually 0 on them.
 
 8. **Which tests error and which only warn, and why?** Structural tests
    (uniqueness, not null, `high >= low`, `close > 0`, `adj_factor <= 1.0001`,
