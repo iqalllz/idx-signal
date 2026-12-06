@@ -101,8 +101,8 @@ def test_window_rows_written_as_daily():
         assert set(df["load_kind"]) == {"daily"}
         assert df["date"].min() >= TODAY - timedelta(days=prices.DAILY_WINDOW_DAYS)
         assert not storage.raw_exists("actions", f"load_date={LOAD_DATE}", t)
-    # 3 symbols (AAAA, BBBB, IHSG) x 7 weekdays in [11-24, 12-04].
-    assert result.rows_written == 21
+    # 3 symbols (AAAA, BBBB, IHSG) x 9 weekdays in [11-24, 12-04].
+    assert result.rows_written == 27
 
 
 def test_action_in_window_triggers_full_reload():
