@@ -1,0 +1,108 @@
+# idx-signal
+
+A learning project built around the Indonesian stock market (IDX). The long-term
+goal is to backtest many trading strategies on every listed IDX stock under
+realistic IDX rules, send daily signals about which strategies triggered on
+which stocks, and profile what each company's business really depends on
+(commodities, currency, interest rates). It is meant to teach data engineering,
+data analysis and data science in one coherent project, and to be explainable
+end to end in a job interview. The full design is in
+`docs/superpowers/specs/2026-12-06-idx-data-platform-design.md`.
+
+**This is Phase 1: collect.** It gathers the raw data (the list of tickers,
+daily prices, dividends and splits) and puts a SQL layer on top. There are no
+backtests or signals yet.
+
+## Setup
+
+You need [uv](https://docs.astral.sh/uv/) installed. Then, from this folder:
+
+```
+uv sync
+uv run pytest -q      # tests should pass
+uv run ruff check     # style check should be clean
+```
+
+## Run order
+
+```
+uv run idx universe          # 1. build the ticker list (listed + delisted)
+uv run idx backfill-prices   # 2. download prices for every ticker + IHSG
+uv run idx init-warehouse    # 3. create the DuckDB views over the raw files
+uv run idx coverage          # 4. report which tickers have prices
+```
+
+Details:
+
+- `idx universe` tries the IDX website, which is blocked (see limitations), and
+  falls back to `seeds/companies.csv` plus `seeds/delisted.csv`.
+- `idx backfill-prices` takes `--start` (default 2021-12-01), `--end` (default
+  today in Jakarta) and `--load-date` (default today in Jakarta). It takes a
+  while because it pauses politely between batches. If it is interrupted, run
+  it again with `--load-date` set to the original date (it prints that date at
+  the end, and the folder name `data/raw/prices/load_date=...` shows it). Tickers
+  already saved are skipped.
+- `idx init-warehouse` can be re-run any time; it just refreshes the views.
+- `idx coverage` prints a summary and writes `data/coverage_report.csv`.
+
+Then open the warehouse and explore:
+
+```
+uv run python -c "import duckdb; print(duckdb.connect('data/warehouse.duckdb').sql('SELECT count(*) FROM raw.prices'))"
+```
+
+(or `duckdb data/warehouse.duckdb` if you have the DuckDB command line
+installed). The study guide, `docs/study/phase-1.md`, has five queries to try.
+
+## Architecture (Phase 1)
+
+```
+ seeds/companies.csv  ─┐   (from the hand-downloaded IDX "Daftar Saham" Excel)
+ seeds/delisted.csv   ─┼─► idx universe ─────────► data/raw/universe/load_date=.../universe.parquet
+                       │
+ Yahoo Finance        ─┴─► idx backfill-prices ──► data/raw/prices/load_date=.../<TICKER>.parquet
+ (via yfinance)                                  └► data/raw/actions/load_date=.../<TICKER>.parquet
+                                                         │
+                                          idx init-warehouse (views, no copies)
+                                                         ▼
+                                    data/warehouse.duckdb:  raw.universe
+                                                            raw.prices
+                                                            raw.actions
+                                                         │
+                                                  idx coverage ─► data/coverage_report.csv
+```
+
+Raw files are append-only: written once per (source, date folder, name) and
+never edited. The DuckDB file holds no data of its own, only views, so it can
+be deleted and rebuilt at any time. Everything under `data/` is git-ignored.
+
+## Known limitations
+
+- **IDX blocks automated access** (HTTP 403), and we do not try to get around
+  that. The stock list comes from the IDX "Daftar Saham" Excel file downloaded
+  by hand and converted to `seeds/companies.csv` (943 tickers). It is a manual,
+  point-in-time snapshot; refresh it by downloading the file again.
+- **Foreign flow is postponed.** IDX's trading summary (foreign buy/sell) is
+  blocked too. Revisit with broker data or a licensed feed. There is no
+  foreign-flow code in this phase.
+- **Delisted companies are poorly covered.** `seeds/delisted.csv` has 32 rows
+  and is partial: nothing between 2021-12 and 2023-12. Yahoo has prices for
+  only 1 of the 32 delisted tickers. Backtests on this data will therefore
+  have **survivorship bias** (they only see companies that survived), which
+  flatters results.
+- **27 listed tickers have no Yahoo data**, probably because they have been
+  suspended for a long time: ARMY BTEL CBMF CPRI ETWA GAMA HKMU HOME HOTL IIKP
+  JSKY KBRI MAGP META NUSA OCAP POOL POSA PURE RIMO SCPI SIMA SMRU TECH TRAM
+  TRIO WSKT.
+- **No sector column.** The Daftar Saham file does not contain sectors, so
+  `sector` is empty for every company.
+
+Real run on 2026-12-06: 975 tickers requested, 917 with prices (plus IHSG), 58
+empty (31 delisted + 27 listed). See `docs/sources.md` for the full results.
+
+## More
+
+- `docs/study/phase-1.md`: walk through the code, the reasons behind the
+  design, queries to run, and interview questions.
+- `docs/sources.md`: what was probed, what is blocked, and the real backfill
+  results.

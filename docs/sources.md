@@ -33,7 +33,8 @@ GetStockSummary row: `StockCode` (ticker), `StockName`, `Date`, `Previous`,
 `OpenPrice`, `High`, `Low`, `Close`, `Change`, `Volume` (shares), `Value`
 (rupiah), `Frequency`, `ForeignBuy`, `ForeignSell` (believed to be **shares**,
 not rupiah; unverified), `NonRegularVolume/Value/Frequency`, `ListedShares`,
-`DelistingDate`.
+`DelistingDate`. The fixtures contain additional fields beyond the ones listed
+here; those are equally unverified.
 
 GetCompanyProfiles row: `KodeEmiten` (ticker), `NamaEmiten` (name),
 `Sektor` (sector), `PapanPencatatan` (board), `TanggalPencatatan` (listing date,
@@ -74,9 +75,32 @@ written from memory.
   and announces the date, so the effective date is taken from the announcement).
 
 Completeness: **partial**. Searched Indonesian news (bisnis, katadata, bareksa,
-CNBC Indonesia, kontan) for "BEI delisting" 2023-2026. One article states 33
-delistings in the last five years; this list has 32, but is missing everything
-between 2021-12-01 and 2023-12 (e.g. 2022-2023 delistings were not found/read) and
-may miss some 2024 ones. Treat as incomplete; IDX's own announcements
-(idx.co.id, Pengumuman) are the authoritative source and were not accessible.
+CNBC Indonesia, kontan) for "BEI delisting" 2023-2026. This list has no rows
+between 2021-12-01 and 2023-12 (2022-2023 delistings were not found/read) and
+may miss some 2024 ones. (One article mentioned 33 delistings over five years,
+but its time window differs from ours, so that figure is not comparable with
+the 32 rows here and is not evidence of how many are missing.) Treat the list
+as incomplete; IDX's own announcements (idx.co.id, Pengumuman) are the
+authoritative source and were not accessible.
 Company names were taken from the articles; board/sector not recorded.
+
+## Real backfill results (2026-12-06)
+
+Run with `load_date=2026-12-06`, history from 2021-12-01 to 2026-12-04.
+Output of `uv run idx coverage`:
+
+    {'tickers': 975, 'with_prices': 917, 'delisted': 32, 'delisted_with_prices': 1}
+
+- 975 tickers requested: 943 listed (`seeds/companies.csv`) + 32 delisted.
+  IHSG (`^JKSE`) is fetched in addition and is not part of the 975.
+- 917 tickers have prices; 58 are empty.
+- The 58 empty = 31 delisted tickers + 27 listed tickers Yahoo has no data for.
+- Only 1 of 32 delisted tickers has prices (TELE), so backtests on this data
+  will have survivorship bias.
+- IHSG covers 2021-12-01 to 2026-12-04 (1203 trading days).
+
+The 27 listed tickers with no Yahoo data (likely long-suspended; not
+investigated further):
+
+    ARMY BTEL CBMF CPRI ETWA GAMA HKMU HOME HOTL IIKP JSKY KBRI MAGP META
+    NUSA OCAP POOL POSA PURE RIMO SCPI SIMA SMRU TECH TRAM TRIO WSKT
