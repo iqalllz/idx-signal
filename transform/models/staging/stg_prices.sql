@@ -24,7 +24,7 @@ ranked as (
 
 select
     ticker,
-    date,
+    cast(date as date) as date,
     open,
     high,
     low,

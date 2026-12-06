@@ -60,3 +60,38 @@ def test_stg_types(built_warehouse):
     assert sector_type == "VARCHAR"
     assert delisted_type == "DATE"
     assert delisted_on == date(2025, 6, 30)
+
+
+def test_dim_date_calendar(built_warehouse):
+    rows = built_warehouse.execute(
+        "SELECT date, trading_day_index, prev_trading_date FROM marts.dim_date ORDER BY date"
+    ).fetchall()
+    assert len(rows) == 8
+    dates = [r[0] for r in rows]
+    assert date(2026, 1, 9) not in dates  # holiday: IHSG has no row
+    assert date(2026, 1, 7) in dates  # IHSG volume is 0 that day, still a trading day
+    assert [r[1] for r in rows] == list(range(1, 9))
+    assert {r[0]: r[2] for r in rows}[date(2026, 1, 12)] == date(2026, 1, 8)
+
+
+def test_dim_company_padding_and_missing(built_warehouse):
+    rows = built_warehouse.execute(
+        "SELECT ticker, last_trade_date, trading_days_with_volume, has_prices, is_delisted "
+        "FROM marts.dim_company"
+    ).fetchall()
+    by_ticker = {r[0]: r[1:] for r in rows}
+    assert set(by_ticker) == {"AAAA", "BBBB", "CCCC", "DDDD"}
+    assert by_ticker["BBBB"][0] == date(2026, 1, 15)
+    assert by_ticker["BBBB"][1] == 6
+    assert by_ticker["CCCC"][2] is False
+    assert by_ticker["DDDD"][2] is False
+    assert by_ticker["DDDD"][3] is True
+    assert by_ticker["CCCC"][1] == 0
+
+
+def test_stg_dates_are_dates(built_warehouse):
+    types = built_warehouse.execute(
+        "SELECT typeof(p.date), typeof(a.date) "
+        "FROM staging.stg_prices p, staging.stg_actions a LIMIT 1"
+    ).fetchone()
+    assert types == ("DATE", "DATE")

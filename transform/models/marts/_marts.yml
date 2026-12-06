@@ -1,0 +1,61 @@
+version: 2
+
+models:
+  - name: dim_date
+    description: IDX trading calendar, one row per date IHSG has a price row (whatever its volume).
+    columns:
+      - name: date
+        description: Trading date.
+        data_tests: [unique, not_null]
+      - name: trading_day_index
+        description: 1-based position of the date in the trading calendar.
+        data_tests: [unique, not_null]
+      - name: prev_trading_date
+        description: Previous trading date; NULL for the first day.
+      - name: next_trading_date
+        description: Next trading date; NULL for the last day loaded.
+      - name: year
+        description: Calendar year of the date.
+      - name: month
+        description: Calendar month (1-12) of the date.
+      - name: quarter
+        description: Calendar quarter (1-4) of the date.
+      - name: is_month_end_trading_day
+        description: True when this is the last trading day of its month (no next day, or the next day is in another month).
+
+  - name: dim_company
+    description: One row per universe ticker, with listing status and price-history coverage.
+    columns:
+      - name: ticker
+        description: IDX ticker code, e.g. BBCA.
+        data_tests: [unique, not_null]
+      - name: name
+        description: Company name.
+      - name: sector
+        description: Sector (currently always NULL in the raw data).
+      - name: board
+        description: Listing board; NULL when IDX gives none.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [Utama, Pengembangan, Pemantauan Khusus, Akselerasi]
+              config:
+                severity: warn   # IDX may add boards
+      - name: listing_date
+        description: Date the ticker was listed.
+      - name: delisted_on
+        description: Date the ticker was delisted, NULL if still listed.
+      - name: is_delisted
+        description: True when delisted_on is set.
+      - name: is_special_monitoring
+        description: True when the board is Pemantauan Khusus (special monitoring).
+      - name: first_price_date
+        description: Earliest date with a price row; NULL if no prices.
+      - name: last_price_date
+        description: Latest date with a price row (padding rows included); NULL if no prices.
+      - name: last_trade_date
+        description: Latest date with volume above zero; NULL if it never traded.
+      - name: trading_days_with_volume
+        description: Number of dates with volume above zero; 0 if no prices.
+      - name: has_prices
+        description: True when at least one price row exists.

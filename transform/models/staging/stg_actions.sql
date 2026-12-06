@@ -22,7 +22,7 @@ ranked as (
 
 select
     ticker,
-    date,
+    cast(date as date) as date,
     dividend,
     split_ratio
 from ranked
