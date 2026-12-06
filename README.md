@@ -9,8 +9,9 @@ data analysis and data science in one coherent project, and to be explainable
 end to end in a job interview. The full design is in
 `docs/superpowers/specs/2026-12-06-idx-data-platform-design.md`.
 
-**This is Phase 1: collect.** It gathers the raw data (the list of tickers,
-daily prices, dividends and splits) and puts a SQL layer on top. There are no
+**Phase 1 (collect)** gathers the raw data (the list of tickers, daily prices,
+dividends and splits) and puts a SQL layer on top. **Phase 2 (model)** cleans
+that raw data with dbt and builds the tables later phases read. There are no
 backtests or signals yet.
 
 ## Setup
@@ -64,15 +65,82 @@ command line installed.) The study guide, `docs/study/phase-1.md`, has five
 queries to try.
 
 **Several load dates.** Each backfill run writes its own `load_date=` folder,
-so running on a new day stores every price row again. Until phase 2 removes the
-duplicates, filter to the latest load before you count or average:
+so running on a new day stores every price row again, and `raw.prices` can then
+hold each day once per load date. You do not need to handle that yourself: the
+dbt staging models in Phase 2 keep only the newest load, so query the marts
+(next section), not `raw`. (`idx coverage` already counts each date once.)
 
-```sql
-SELECT ... FROM raw.prices
-WHERE load_date = (SELECT max(load_date) FROM raw.prices)
+## Phase 2: model (dbt)
+
+dbt ("data build tool") runs SQL files in order and tests the results. Here it
+turns the raw views into clean tables inside the same `data/warehouse.duckdb`.
+The project lives in `transform/`. Run it after the Phase 1 commands:
+
+```
+uv run idx universe          # 1. build the ticker list
+uv run idx backfill-prices   # 2. download prices
+uv run idx init-warehouse    # 3. create the raw views
+uv run idx coverage          # 4. (optional) coverage report
+uv run idx transform         # 5. build staging views and marts tables, run tests
 ```
 
-(`idx coverage` already counts each date once.)
+`idx transform` refreshes the raw views, runs `dbt deps` once if needed (this
+needs the network to download `dbt_utils`), then `dbt build`: every model plus
+its tests. `--select NAME` builds just one model (and, with dbt's `+` syntax,
+its parents). Close any open DuckDB session first: the file allows one writer.
+
+What it builds:
+
+- **Staging** (schema `staging`, views): `stg_universe`, `stg_prices`,
+  `stg_actions`. Light cleaning of one raw table each, and only the newest
+  load of every row.
+- **Marts** (schema `marts`, tables): the finished tables to query.
+  - `marts.fct_daily_price`: one row per ticker per trading day (stocks and the
+    IHSG index), with Yahoo's prices, the price that actually printed on IDX
+    (`close_traded` etc.), dividend-adjusted prices, `value_traded`,
+    `has_trade` and `return_1d`.
+  - `marts.dim_date`: the trading calendar (one row per IHSG trading day, with
+    previous/next day and a month-end flag).
+  - `marts.dim_company`: one row per ticker, with listing status, board and
+    price-history coverage (`last_trade_date`, `has_prices`).
+
+Real run on 2026-12-06: `fct_daily_price` 1,011,496 rows, `dim_date` 1,203,
+`dim_company` 975. dbt summary: PASS=34 WARN=1 ERROR=0. The warning is
+expected: 43 rows where open or close lie outside the day's [low, high], a
+Yahoo glitch that is reported but does not block the build.
+
+**Query the marts, not raw.** Use `marts.fct_daily_price`,
+`marts.dim_date` and `marts.dim_company`. They are already deduplicated
+(the staging views keep the newest load), so you no longer filter `raw` to the
+latest `load_date`. The raw tables can still hold several load dates, so only
+touch them if you are debugging.
+
+```
+uv run python -c "import duckdb; print(duckdb.connect('data/warehouse.duckdb', read_only=True).sql('SELECT count(*) FROM marts.fct_daily_price'))"
+```
+
+**See the lineage graph.** dbt can draw which model depends on which. The
+profile reads the warehouse path from `IDX_WAREHOUSE_PATH` (`idx transform`
+sets it for you from `config.warehouse_path()`), so set it yourself when you run
+dbt directly:
+
+```
+export IDX_WAREHOUSE_PATH="$PWD/data/warehouse.duckdb"
+uv run dbt docs generate --project-dir transform --profiles-dir transform
+uv run dbt docs serve --project-dir transform --profiles-dir transform
+```
+
+`docs generate` writes a catalog to `transform/target/` (git-ignored). `docs
+serve` starts a local website and keeps running (Ctrl-C to stop); open the URL
+it prints (usually http://localhost:8080), click a model, then the green
+lineage button at the bottom right to see the graph. Close other DuckDB
+sessions first.
+
+**Setup note.** `dbt-core` is pinned below 1.12 in `pyproject.toml`, because
+dbt 1.12's dependencies failed SSL verification on the author's machine.
+
+The study guide, `docs/study/phase-2.md`, walks through every model and has five
+queries to try.
 
 ## Architecture (Phase 1)
 
@@ -96,8 +164,10 @@ Raw is one file per (source, load_date, name). A rerun of the same load_date
 replaces that file; a new load_date adds new files and keeps the old ones.
 Content is minimally reshaped (long format, snake_case column names, all-empty
 rows dropped, dividends and splits split out into `actions`) but never cleaned
-or deduplicated: that is phase 2's staging job. The DuckDB file holds no data of its own, only views, so it can
-be deleted and rebuilt at any time. Everything under `data/` is git-ignored.
+or deduplicated: that is phase 2's staging job. The `raw` schema in the DuckDB
+file holds no data of its own, only views; the dbt models add `staging` views
+and `marts` tables on top (Phase 2 above), so the whole file can be deleted and
+rebuilt at any time. Everything under `data/` is git-ignored.
 
 ## Known limitations
 
@@ -132,5 +202,6 @@ empty (31 delisted + 27 listed). See `docs/sources.md` for the full results.
 
 - `docs/study/phase-1.md`: walk through the code, the reasons behind the
   design, queries to run, and interview questions.
+- `docs/study/phase-2.md`: the same for the dbt models and marts.
 - `docs/sources.md`: what was probed, what is blocked, and the real backfill
   results.
