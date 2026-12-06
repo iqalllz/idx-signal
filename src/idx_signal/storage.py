@@ -44,3 +44,12 @@ def write_raw(df: pd.DataFrame, source: str, partition: str, name: str) -> Path:
 def raw_exists(source: str, partition: str, name: str) -> bool:
     """True if this raw file was already written (lets callers skip work)."""
     return _raw_path(source, partition, name).exists()
+
+
+def remove_raw(source: str, partition: str, name: str) -> None:
+    """Delete a raw file if present (no error if it is already gone).
+
+    Used when a same-day rerun changes a ticker's mind (full -> daily) so the
+    earlier run's file cannot linger next to the new one.
+    """
+    _raw_path(source, partition, name).unlink(missing_ok=True)

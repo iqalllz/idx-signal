@@ -27,7 +27,7 @@ def _tmp_data_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
 
 
-def yf_frame(symbols, days, splits=None, missing=()):
+def yf_frame(symbols, days, splits=None, missing=(), zero_volume=()):
     """yfinance-shaped frame: one row per day for each symbol.
 
     `missing` maps symbol -> days with no row (NaN, as Yahoo returns them);
@@ -43,7 +43,8 @@ def yf_frame(symbols, days, splits=None, missing=()):
             row = index[i]
             for field in ["Open", "High", "Low", "Close", "Adj Close"]:
                 df.loc[row, (sym, field)] = 100.0
-            df.loc[row, (sym, "Volume")] = 1000.0
+            vol = 0.0 if (sym, d) in zero_volume else 1000.0
+            df.loc[row, (sym, "Volume")] = vol
             df.loc[row, (sym, "Dividends")] = 0.0
             df.loc[row, (sym, "Stock Splits")] = (
                 dict(splits or {}).get(sym, {}).get(d, 0.0)
@@ -54,8 +55,10 @@ def yf_frame(symbols, days, splits=None, missing=()):
 class FakeDownload:
     """Stands in for yf.download: serves every weekday in [start, end)."""
 
-    def __init__(self, splits=None, missing=()):
+    def __init__(self, splits=None, missing=(), zero_volume=(), empty_full=()):
         self.calls = []
+        self.zero_volume = zero_volume
+        self.empty_full = empty_full
         self.splits = splits
         self.missing = missing
 
@@ -66,7 +69,11 @@ class FakeDownload:
             if d.weekday() < 5:
                 days.append(d)
             d += timedelta(days=1)
-        return yf_frame(symbols, days, self.splits, self.missing)
+        missing = dict(self.missing)
+        if start == config.BACKFILL_START:
+            for sym in self.empty_full:
+                missing[sym] = days
+        return yf_frame(symbols, days, self.splits, missing, self.zero_volume)
 
 
 def read(source, ticker):
@@ -94,7 +101,8 @@ def test_window_rows_written_as_daily():
         assert set(df["load_kind"]) == {"daily"}
         assert df["date"].min() >= TODAY - timedelta(days=prices.DAILY_WINDOW_DAYS)
         assert not storage.raw_exists("actions", f"load_date={LOAD_DATE}", t)
-    assert result.rows_written > 0
+    # 3 symbols (AAAA, BBBB, IHSG) x 7 weekdays in [11-24, 12-04].
+    assert result.rows_written == 21
 
 
 def test_action_in_window_triggers_full_reload():
@@ -112,6 +120,62 @@ def test_action_in_window_triggers_full_reload():
     actions = read("actions", "BBBB")
     assert set(actions["load_kind"]) == {"full"}
     assert set(read("prices", "AAAA")["load_kind"]) == {"daily"}
+
+
+def test_full_path_writes_actions_before_prices(monkeypatch):
+    order = []
+    real = storage.write_raw
+
+    def spy(df, source, partition, name):
+        order.append((source, name))
+        return real(df, source, partition, name)
+
+    monkeypatch.setattr(storage, "write_raw", spy)
+    run(FakeDownload(splits={"BBBB.JK": {date(2026, 12, 2): 2.0}}))
+    assert order.index(("actions", "BBBB")) < order.index(("prices", "BBBB"))
+
+
+def test_needs_full_forces_full_reload():
+    download = FakeDownload()
+    result = run(download, needs_full={"BBBB", "ZZZZ"})  # ZZZZ not in tickers
+    assert result.full_tickers == ["BBBB"]
+    assert download.calls[1][0] == ["BBBB.JK"]
+    assert set(read("prices", "BBBB")["load_kind"]) == {"full"}
+    assert set(read("prices", "AAAA")["load_kind"]) == {"daily"}
+
+
+def test_padded_holiday_row_returns_no_new_data():
+    # Yahoo repeats the previous close with zero volume instead of omitting.
+    download = FakeDownload(zero_volume={("^JKSE", TODAY)})
+    result = run(download, expected_active={"AAAA", "BBBB"})
+    assert result.no_new_data
+    assert not (config.raw_dir() / "prices").exists()
+
+
+def test_rerun_flipping_full_to_daily_removes_stale_actions():
+    split = FakeDownload(splits={"BBBB.JK": {date(2026, 12, 2): 2.0}})
+    run(split)
+    assert storage.raw_exists("actions", f"load_date={LOAD_DATE}", "BBBB")
+    run(FakeDownload())
+    assert not storage.raw_exists("actions", f"load_date={LOAD_DATE}", "BBBB")
+    assert set(read("prices", "BBBB")["load_kind"]) == {"daily"}
+
+
+def test_empty_full_reload_falls_back_to_daily():
+    download = FakeDownload(
+        splits={"BBBB.JK": {date(2026, 12, 2): 2.0}}, empty_full=["BBBB.JK"]
+    )
+    result = run(download)
+    assert result.full_tickers == []
+    assert "BBBB" in result.empty_tickers
+    assert "BBBB" in result.daily_tickers
+    assert set(read("prices", "BBBB")["load_kind"]) == {"daily"}
+
+
+def test_blocking_ignores_expected_tickers_we_did_not_fetch():
+    # 30 of 40 expected are missing today, but only 10 were requested, all fine.
+    expected = {f"T{i:03d}" for i in range(40)}
+    run(FakeDownload(), tickers=sorted(expected)[30:], expected_active=expected)
 
 
 def test_holiday_returns_no_new_data_without_block_check():
@@ -148,3 +212,10 @@ def test_since_widens_window():
     since = TODAY - timedelta(days=30)
     run(download, since=since)
     assert download.calls[0][1] == since + timedelta(days=1)
+
+
+def test_remove_raw_is_idempotent():
+    storage.write_raw(pd.DataFrame({"a": [1]}), "actions", "load_date=x", "T")
+    storage.remove_raw("actions", "load_date=x", "T")
+    storage.remove_raw("actions", "load_date=x", "T")
+    assert not storage.raw_exists("actions", "load_date=x", "T")

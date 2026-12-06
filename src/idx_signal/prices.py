@@ -245,12 +245,27 @@ class UpdateResult:
     rows_written: int = 0
 
 
+def _is_padded_row(ihsg: pd.DataFrame, today: date) -> bool:
+    """True if IHSG's row for today is Yahoo padding, not a real session.
+
+    On some holidays Yahoo repeats the previous close with zero volume instead
+    of omitting the day.
+    """
+    rows = ihsg.reset_index(drop=True)
+    idx = rows.index[rows["date"] == today]
+    if len(idx) == 0 or idx[0] == 0:
+        return False
+    row, prev = rows.loc[idx[0]], rows.loc[idx[0] - 1]
+    return row["volume"] == 0 and row["close"] == prev["close"]
+
+
 def update_prices(
     tickers: list[str],
     today: date,
     load_date: date,
     *,
     since: date | None = None,
+    needs_full: set[str] | None = None,
     expected_active: set[str] | None = None,
     download=yf.download,
     sleep=time.sleep,
@@ -266,6 +281,14 @@ def update_prices(
     so the window must reach back to it. After an outage longer than
     DAILY_WINDOW_DAYS the caller passes the latest loaded date and the window
     widens to start the day after it.
+
+    A ticker with an action is fully reloaded on every run while the action
+    stays inside the window (about 8 trading days): intended, it is cheap and
+    keeps the newest full load correct.
+
+    `needs_full`: tickers that have no prior full prices load (new listings, or
+    first run). The caller computes them; they get a full history even without
+    a window action, otherwise they would only ever have daily rows.
 
     A ticker gets one file per load_date: its full history or its window rows.
     Nothing is written on a non-trading day or when the fetch looks blocked.
@@ -290,23 +313,27 @@ def update_prices(
     # missing IHSG row for today means a holiday or weekend: not an error, and
     # the "too many tickers missing" check below would misfire on it.
     today_rows = window[window["date"] == today]
-    if IHSG_TICKER not in set(today_rows["ticker"]):
+    ihsg = window[window["ticker"] == IHSG_TICKER].sort_values("date")
+    if IHSG_TICKER not in set(today_rows["ticker"]) or _is_padded_row(ihsg, today):
         return UpdateResult(no_new_data=True, empty_tickers=empty)
 
     if expected_active:
-        missing = expected_active - set(today_rows["ticker"])
-        if len(missing) >= BLOCKED_SHARE * len(expected_active):
+        # Only count tickers we actually asked for.
+        expected = expected_active & set(tickers)
+        missing = expected - set(today_rows["ticker"])
+        if expected and len(missing) >= BLOCKED_SHARE * len(expected):
             raise FetchLooksBlocked(
-                f"{len(missing)} of {len(expected_active)} expected tickers "
+                f"{len(missing)} of {len(expected)} expected tickers "
                 f"have no row for {today} although IHSG does"
             )
 
-    full = sorted(
+    with_action = set(
         window_actions.loc[
             (window_actions["dividend"] != 0) | (window_actions["split_ratio"] != 0),
             "ticker",
-        ].unique()
+        ]
     )
+    full = sorted(with_action | ((needs_full or set()) & set(tickers)))
     result = UpdateResult(no_new_data=False, full_tickers=full, empty_tickers=empty)
 
     if full:
@@ -317,13 +344,20 @@ def update_prices(
         ):
             # _write_batch writes actions first, prices last, as the backfill
             # does; the actions file is what keeps the ticker's history.
-            _write_batch(raw, batch, partition)
+            empty_full = _write_batch(raw, batch, partition)
+            # Nothing came back for the full history: keep today's window rows
+            # as a daily load instead of losing them.
+            for ticker in empty_full:
+                full.remove(ticker)
+                result.empty_tickers.append(ticker)
 
     # Daily rows for everyone else. Their window has no actions by definition
-    # (any action sends a ticker to the full path), so no actions file.
+    # (any action sends a ticker to the full path), so no actions file; we
+    # delete one left by an earlier same-day run that had loaded it in full.
     daily = window[~window["ticker"].isin(full)].copy()
     daily["load_kind"] = LOAD_KIND_DAILY
     for ticker, frame in daily.groupby("ticker"):
+        storage.remove_raw("actions", partition, ticker)
         storage.write_raw(frame, "prices", partition, ticker)
         result.daily_tickers.append(ticker)
     result.rows_written += len(daily)
