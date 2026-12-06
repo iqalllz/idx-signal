@@ -1,0 +1,44 @@
+"""Writing raw data to disk as Parquet.
+
+Raw files are kept exactly as fetched (plus a load timestamp) so any later
+cleaning can be redone from scratch without re-downloading.
+"""
+
+import os
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pandas as pd
+
+from idx_signal import config
+
+
+def _raw_path(source: str, partition: str, name: str) -> Path:
+    """Build raw/<source>/<partition>/<name>.parquet."""
+    return config.raw_dir() / source / partition / f"{name}.parquet"
+
+
+def write_raw(df: pd.DataFrame, source: str, partition: str, name: str) -> Path:
+    """Write df to its raw Parquet file and return the path.
+
+    `partition` is a hive-style folder such as `load_date=2026-12-06`.
+    We write to a `.tmp` file first and then os.replace it into place, so a
+    crash mid-write can never leave a half-written file that looks valid.
+    Re-running the same (source, partition, name) replaces the file, which
+    makes reruns idempotent.
+    """
+    path = _raw_path(source, partition, name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    out = df.copy()
+    out["_loaded_at"] = datetime.now(UTC)
+
+    tmp = path.with_name(path.name + ".tmp")
+    out.to_parquet(tmp, index=False)
+    os.replace(tmp, path)
+    return path
+
+
+def raw_exists(source: str, partition: str, name: str) -> bool:
+    """True if this raw file was already written (lets callers skip work)."""
+    return _raw_path(source, partition, name).exists()
