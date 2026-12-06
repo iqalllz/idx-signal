@@ -12,7 +12,8 @@ end to end in a job interview. The full design is in
 **Phase 1 (collect)** gathers the raw data (the list of tickers, daily prices,
 dividends and splits) and puts a SQL layer on top. **Phase 2 (model)** cleans
 that raw data with dbt and builds the tables later phases read. There are no
-backtests or signals yet.
+backtests or signals yet. **Phase 3 (automate)** runs the whole pipeline every
+weekday on GitHub Actions and keeps a copy in Google BigQuery.
 
 ## Setup
 
@@ -152,6 +153,77 @@ dbt 1.12's dependencies failed SSL verification on the author's machine.
 The study guide, `docs/study/phase-2.md`, walks through every model and has five
 queries to try.
 
+## Phase 3: automate (daily run and BigQuery)
+
+Phase 3 adds a daily job that fetches new prices, loads them to BigQuery and
+rebuilds the dbt models, without you running anything. Local commands still
+work on DuckDB with no cloud credentials.
+
+**Run the daily job on your laptop (DuckDB, no cloud):**
+
+```
+uv run idx daily --target dev
+```
+
+It runs five steps in order: refresh the ticker list, fetch the last few days
+of prices (and fully re-download any stock with a dividend or split, or with no
+full history yet), skip the BigQuery load (dev only), run `dbt build` on
+DuckDB, and print a short summary. On a weekend or IDX holiday it prints
+"Daily run succeeded." having written nothing. Like `idx backfill-prices`, it
+calls Yahoo, so on a fresh machine with no local data it downloads every stock's
+full history first and takes a while. `--load-date YYYY-MM-DD` sets the folder
+date (default: today in Jakarta).
+
+**Build the marts in BigQuery:**
+
+```
+uv run idx transform --target prod    # dbt build against BigQuery (needs GCP_PROJECT_ID)
+```
+
+**One-off cloud setup.** After you have followed
+[`docs/setup/google-cloud.md`](docs/setup/google-cloud.md) (project, service
+account, GitHub secret and variables, laptop login):
+
+```
+export GCP_PROJECT_ID=<PROJECT_ID>
+uv run idx cloud-bootstrap     # copies every local raw partition to BigQuery, then dbt build on prod
+```
+
+It is safe to re-run: each (source, day) partition is replaced, never
+duplicated.
+
+**The two GitHub workflows** (`.github/workflows/`):
+
+- `ci.yml` runs on every push and pull request: format check, lint and tests.
+  It needs no secret and never touches Google Cloud.
+- `daily.yml` runs `idx daily --target prod` at 11:00 UTC (18:00 WIB) Monday to
+  Friday, and on demand from the Actions tab ("Run workflow"). Two runs never
+  overlap. A holiday run succeeds with "no new trading data". When a scheduled
+  run fails, GitHub emails the user who last edited the cron line (turn on
+  Actions notifications under GitHub, Settings, Notifications). Each run writes a
+  short summary on its run page.
+
+**See the job graph in the Dagster UI:**
+
+```
+uv run --with dagster-webserver dagster dev -m idx_signal.pipeline
+```
+
+Open the URL it prints (usually http://localhost:3000), pick `daily_job`, and
+look at the five steps. `--with dagster-webserver` is needed because the
+project depends on `dagster` but not on its web UI package. In the UI's launchpad you
+must supply the run config (`target`, `load_date` for each op); the easy way to
+run the job is `idx daily`.
+
+**Cost guardrails.** Keep a USD 1 budget alert on the Google Cloud billing
+account (it notifies, it does not cap spending); confirm the current BigQuery
+free-tier figures on Google's pricing page; the workflow has a 45-minute
+timeout, and a normal run takes about 10 minutes, so GitHub Actions stays well
+under the free monthly minutes.
+
+The study guide, `docs/study/phase-3.md`, walks through the code, the design
+choices and queries to try.
+
 ## Architecture (Phase 1)
 
 ```
@@ -213,5 +285,8 @@ empty (31 delisted + 27 listed). See `docs/sources.md` for the full results.
 - `docs/study/phase-1.md`: walk through the code, the reasons behind the
   design, queries to run, and interview questions.
 - `docs/study/phase-2.md`: the same for the dbt models and marts.
+- `docs/study/phase-3.md`: the same for the daily pipeline, the workflows and
+  BigQuery.
+- `docs/setup/google-cloud.md`: the one-off Google Cloud and GitHub setup.
 - `docs/sources.md`: what was probed, what is blocked, and the real backfill
   results.
