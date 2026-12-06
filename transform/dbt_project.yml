@@ -1,0 +1,21 @@
+# dbt project for idx-signal: turns the raw Parquet views into clean tables.
+name: idx_signal
+version: "0.1.0"
+config-version: 2
+profile: idx_signal   # looked up in transform/profiles.yml
+
+model-paths: ["models"]
+macro-paths: ["macros"]
+
+clean-targets: ["target", "dbt_packages"]
+
+models:
+  idx_signal:
+    # Staging: light cleaning of one raw table each. Cheap, so plain views.
+    staging:
+      +materialized: view
+      +schema: staging
+    # Marts: the finished tables later phases read. Stored as real tables.
+    marts:
+      +materialized: table
+      +schema: marts

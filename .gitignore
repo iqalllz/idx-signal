@@ -6,3 +6,7 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 seeds/raw/
+transform/target/
+transform/logs/
+transform/dbt_packages/
+transform/.user.yml

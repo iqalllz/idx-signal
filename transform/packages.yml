@@ -1,0 +1,4 @@
+# Newest dbt_utils 1.x that `dbt deps` resolved with the installed dbt-core.
+packages:
+  - package: dbt-labs/dbt_utils
+    version: 1.4.2

@@ -11,6 +11,8 @@ dependencies = [
     "duckdb",
     "typer",
     "openpyxl>=3.1.5",
+    "dbt-core<1.12",
+    "dbt-duckdb>=1.11.1",
 ]
 
 [dependency-groups]

@@ -1,0 +1,10 @@
+# Kept inside the project (no ~/.dbt). The database file comes from the
+# IDX_WAREHOUSE_PATH env var, which idx_signal.transform sets from
+# config.warehouse_path(), so dbt never hard-codes a path.
+idx_signal:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: "{{ env_var('IDX_WAREHOUSE_PATH') }}"
+      threads: 4

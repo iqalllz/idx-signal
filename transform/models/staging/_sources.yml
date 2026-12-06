@@ -1,0 +1,16 @@
+version: 2
+
+sources:
+  - name: raw
+    description: Raw Parquet data exposed as DuckDB views by idx_signal.warehouse.
+    schema: raw
+    tables:
+      - name: universe
+        description: One row per ticker per load, as listed by IDX.
+      - name: prices
+        description: Daily price bars per ticker (and the IHSG index) per load.
+        loaded_at_field: _loaded_at
+        freshness:
+          warn_after: {count: 4, period: day}   # a weekend plus one day
+      - name: actions
+        description: Dividends and stock splits per ticker and date.
