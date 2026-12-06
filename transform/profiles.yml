@@ -1,6 +1,11 @@
 # Kept inside the project (no ~/.dbt). The database file comes from the
 # IDX_WAREHOUSE_PATH env var, which idx_signal.transform sets from
 # config.warehouse_path(), so dbt never hard-codes a path.
+#
+# `prod` builds in BigQuery. method: oauth means Application Default
+# Credentials (`gcloud auth application-default login` on a laptop, the auth
+# action in CI), so no key path ever appears here. Custom schemas make the
+# `staging` and `marts` datasets; `idx` is only the fallback dataset.
 idx_signal:
   target: dev
   outputs:
@@ -8,3 +13,11 @@ idx_signal:
       type: duckdb
       path: "{{ env_var('IDX_WAREHOUSE_PATH') }}"
       threads: 4
+    prod:
+      type: bigquery
+      method: oauth
+      project: "{{ env_var('GCP_PROJECT_ID') }}"
+      dataset: idx
+      location: "{{ env_var('BQ_LOCATION', 'asia-southeast2') }}"
+      threads: 4
+      job_execution_timeout_seconds: 600

@@ -166,25 +166,39 @@ def transform(
         str | None,
         typer.Option(help="dbt selector, e.g. fct_daily_price; default builds all."),
     ] = None,
+    target: Annotated[
+        str,
+        typer.Option(help="dbt target: dev (local DuckDB) or prod (BigQuery)."),
+    ] = "dev",
 ) -> None:
     """Build the staging views and marts tables with dbt, running tests too."""
-    con = warehouse.connect()
-    try:
-        views = create_raw_views(con)
-        if "raw.universe" in views and "raw.prices" in views:
-            ensure_actions_view(con)
-    finally:
-        # Close before dbt starts: DuckDB allows only one process on the file.
-        con.close()
-    if "raw.universe" not in views or "raw.prices" not in views:
-        typer.echo(NO_RAW_DATA_MESSAGE)
-        raise typer.Exit(code=1)
+    if target not in ("dev", "prod"):
+        raise typer.BadParameter("--target must be dev or prod")
+    # prod reads raw tables that already live in BigQuery, so only dev needs
+    # the local DuckDB raw views.
+    if target == "dev":
+        con = warehouse.connect()
+        try:
+            views = create_raw_views(con)
+            if "raw.universe" in views and "raw.prices" in views:
+                ensure_actions_view(con)
+        finally:
+            # Close before dbt starts: DuckDB allows only one process on the file.
+            con.close()
+        if "raw.universe" not in views or "raw.prices" not in views:
+            typer.echo(NO_RAW_DATA_MESSAGE)
+            raise typer.Exit(code=1)
     try:
         ensure_packages()
     except RuntimeError as error:
         typer.echo(f"Cannot install dbt packages (are you offline?): {error}")
         raise typer.Exit(code=1) from None
-    if not run_dbt(["build"] + (["--select", select] if select else [])):
+    try:
+        ok = run_dbt(["build"] + (["--select", select] if select else []), target)
+    except RuntimeError as error:  # e.g. GCP_PROJECT_ID missing for prod
+        typer.echo(str(error))
+        raise typer.Exit(code=1) from None
+    if not ok:
         typer.echo("dbt build failed: see the dbt output above.")
         raise typer.Exit(code=1)
     typer.echo("dbt build succeeded.")

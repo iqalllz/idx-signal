@@ -377,3 +377,17 @@ def test_missing_load_kind_treated_as_full(tmp_path, monkeypatch):
     # would not tell them apart). With NULL = 'full', GGGG's newest load (2 rows)
     # is the base and its older load is ignored.
     assert counts == {"GGGG": 2, "HHHH": 5, "IIII": 1}
+
+
+def test_prod_target_parses_offline(monkeypatch):
+    """`dbt parse` only reads project files, so the BigQuery profile can be
+    checked with a dummy project id and no credentials or network."""
+    monkeypatch.setenv("GCP_PROJECT_ID", "dummy-project")
+    ensure_packages()
+    assert run_dbt(["parse"], target="prod") is True
+
+
+def test_run_dbt_prod_requires_project(monkeypatch):
+    monkeypatch.delenv("GCP_PROJECT_ID", raising=False)
+    with pytest.raises(RuntimeError, match="google-cloud.md"):
+        run_dbt(["parse"], target="prod")

@@ -161,7 +161,9 @@ def test_transform_runs_build_and_passes_select(tmp_path, monkeypatch):
     _write_raw_universe_and_prices()
     calls = []
     monkeypatch.setattr(cli, "ensure_packages", lambda: calls.append("deps"))
-    monkeypatch.setattr(cli, "run_dbt", lambda args: calls.append(args) or True)
+    monkeypatch.setattr(
+        cli, "run_dbt", lambda args, target="dev": calls.append(args) or True
+    )
     result = runner.invoke(cli.app, ["transform", "--select", "fct_daily_price"])
     assert result.exit_code == 0, result.output
     assert calls == ["deps", ["build", "--select", "fct_daily_price"]]
@@ -174,7 +176,7 @@ def test_transform_exit_code_on_failure(tmp_path, monkeypatch):
     monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
     _write_raw_universe_and_prices()
     monkeypatch.setattr(cli, "ensure_packages", lambda: None)
-    monkeypatch.setattr(cli, "run_dbt", lambda args: False)
+    monkeypatch.setattr(cli, "run_dbt", lambda args, target="dev": False)
     result = runner.invoke(cli.app, ["transform"])
     assert result.exit_code == 1
     assert "dbt build failed" in result.output
@@ -199,7 +201,7 @@ def test_transform_creates_empty_actions_view_when_no_actions(tmp_path, monkeypa
     monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
     _write_raw_universe_and_prices()  # no actions file written
     monkeypatch.setattr(cli, "ensure_packages", lambda: None)
-    monkeypatch.setattr(cli, "run_dbt", lambda args: True)
+    monkeypatch.setattr(cli, "run_dbt", lambda args, target="dev": True)
     result = runner.invoke(cli.app, ["transform"])
     assert result.exit_code == 0, result.output
     con = duckdb.connect(str(config.warehouse_path()), read_only=True)
@@ -210,3 +212,20 @@ def test_transform_creates_empty_actions_view_when_no_actions(tmp_path, monkeypa
         con.close()
     assert rows == []
     assert {"ticker", "date", "dividend", "split_ratio"} <= set(columns)
+
+
+def test_transform_cli_target_prod_skips_duckdb(monkeypatch):
+    """prod builds in BigQuery, so DuckDB must never be opened."""
+
+    def no_duckdb():
+        raise AssertionError("prod must not open DuckDB")
+
+    calls = []
+    monkeypatch.setattr(cli.warehouse, "connect", no_duckdb)
+    monkeypatch.setattr(cli, "ensure_packages", lambda: None)
+    monkeypatch.setattr(
+        cli, "run_dbt", lambda args, target="dev": calls.append((args, target)) or True
+    )
+    result = runner.invoke(cli.app, ["transform", "--target", "prod"])
+    assert result.exit_code == 0
+    assert calls == [(["build"], "prod")]

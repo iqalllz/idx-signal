@@ -11,16 +11,23 @@ from idx_signal import config
 PROJECT_DIR = Path(__file__).resolve().parents[2] / "transform"
 
 
-def run_dbt(args: list[str]) -> bool:
+def run_dbt(args: list[str], target: str = "dev") -> bool:
     """Run one dbt command in-process and return True if it succeeded.
 
-    The profile reads the database path from IDX_WAREHOUSE_PATH, so we set it
-    from config.warehouse_path() (which honours IDX_DATA_DIR) on every call.
-    dbt writes its own output to stdout.
+    `target` picks a profile in profiles.yml: "dev" is the local DuckDB file,
+    "prod" is BigQuery. dbt writes its own output to stdout.
     """
-    os.environ["IDX_WAREHOUSE_PATH"] = str(config.warehouse_path())
+    if target == "dev":
+        # The dev profile reads the database path from IDX_WAREHOUSE_PATH, so
+        # set it from config.warehouse_path() (which honours IDX_DATA_DIR).
+        os.environ["IDX_WAREHOUSE_PATH"] = str(config.warehouse_path())
+    elif target == "prod" and not os.environ.get("GCP_PROJECT_ID"):
+        # Fail early with a pointer to the setup guide, not a dbt Jinja error.
+        raise RuntimeError("set GCP_PROJECT_ID (see docs/setup/google-cloud.md)")
     result = dbtRunner().invoke(
-        args + ["--project-dir", str(PROJECT_DIR), "--profiles-dir", str(PROJECT_DIR)]
+        args
+        + ["--target", target]
+        + ["--project-dir", str(PROJECT_DIR), "--profiles-dir", str(PROJECT_DIR)]
     )
     return result.success
 
