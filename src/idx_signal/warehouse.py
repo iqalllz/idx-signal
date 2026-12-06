@@ -55,3 +55,33 @@ def create_raw_views(con: duckdb.DuckDBPyConnection) -> list[str]:
         )
         views.append(f"raw.{source}")
     return views
+
+
+def ensure_actions_view(con: duckdb.DuckDBPyConnection) -> None:
+    """Make sure `raw.actions` exists, as an empty view if no action file exists.
+
+    Prices are saved for every ticker, but an actions file only for tickers that
+    had a dividend or split. Before any such file exists, the dbt model
+    stg_actions would fail on the missing view, so `idx transform` calls this to
+    get an empty one with the right columns. Once real files exist,
+    create_raw_views has already made the real view and this does nothing.
+    """
+    exists = con.execute(
+        "SELECT count(*) FROM information_schema.tables "
+        "WHERE table_schema = 'raw' AND table_name = 'actions'"
+    ).fetchone()[0]
+    if exists:
+        return
+    con.execute(
+        """
+        CREATE VIEW raw.actions AS
+        SELECT
+            CAST(NULL AS VARCHAR) AS ticker,
+            CAST(NULL AS DATE) AS date,
+            CAST(NULL AS DOUBLE) AS dividend,
+            CAST(NULL AS DOUBLE) AS split_ratio,
+            CAST(NULL AS DATE) AS load_date,
+            CAST(NULL AS TIMESTAMPTZ) AS _loaded_at
+        WHERE false
+        """
+    )

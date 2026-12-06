@@ -21,7 +21,7 @@ from idx_signal.universe import (
     refresh_universe,
     write_seed_companies,
 )
-from idx_signal.warehouse import create_raw_views
+from idx_signal.warehouse import create_raw_views, ensure_actions_view
 
 app = typer.Typer(help="Collect Indonesian stock data into raw Parquet files.")
 
@@ -171,13 +171,19 @@ def transform(
     con = warehouse.connect()
     try:
         views = create_raw_views(con)
+        if "raw.universe" in views and "raw.prices" in views:
+            ensure_actions_view(con)
     finally:
         # Close before dbt starts: DuckDB allows only one process on the file.
         con.close()
     if "raw.universe" not in views or "raw.prices" not in views:
         typer.echo(NO_RAW_DATA_MESSAGE)
         raise typer.Exit(code=1)
-    ensure_packages()
+    try:
+        ensure_packages()
+    except RuntimeError as error:
+        typer.echo(f"Cannot install dbt packages (are you offline?): {error}")
+        raise typer.Exit(code=1) from None
     if not run_dbt(["build"] + (["--select", select] if select else [])):
         typer.echo("dbt build failed: see the dbt output above.")
         raise typer.Exit(code=1)

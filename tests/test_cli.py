@@ -1,9 +1,10 @@
 from datetime import date
 
+import duckdb
 import pandas as pd
 from typer.testing import CliRunner
 
-from idx_signal import cli, storage
+from idx_signal import cli, config, storage
 
 runner = CliRunner()
 
@@ -177,3 +178,35 @@ def test_transform_exit_code_on_failure(tmp_path, monkeypatch):
     result = runner.invoke(cli.app, ["transform"])
     assert result.exit_code == 1
     assert "dbt build failed" in result.output
+
+
+def test_transform_deps_failure_is_a_clean_error(tmp_path, monkeypatch):
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    _write_raw_universe_and_prices()
+
+    def offline():
+        raise RuntimeError("dbt deps failed")
+
+    monkeypatch.setattr(cli, "ensure_packages", offline)
+    result = runner.invoke(cli.app, ["transform"])
+    assert result.exit_code == 1
+    assert "dbt deps failed" in result.output
+    assert "Traceback" not in result.output
+    assert not isinstance(result.exception, RuntimeError)
+
+
+def test_transform_creates_empty_actions_view_when_no_actions(tmp_path, monkeypatch):
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    _write_raw_universe_and_prices()  # no actions file written
+    monkeypatch.setattr(cli, "ensure_packages", lambda: None)
+    monkeypatch.setattr(cli, "run_dbt", lambda args: True)
+    result = runner.invoke(cli.app, ["transform"])
+    assert result.exit_code == 0, result.output
+    con = duckdb.connect(str(config.warehouse_path()), read_only=True)
+    try:
+        rows = con.execute("SELECT * FROM raw.actions").fetchall()
+        columns = [d[0] for d in con.description]
+    finally:
+        con.close()
+    assert rows == []
+    assert {"ticker", "date", "dividend", "split_ratio"} <= set(columns)

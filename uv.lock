@@ -587,7 +587,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dbt-core", specifier = "<1.12" },
+    { name = "dbt-core", specifier = ">=1.11,<1.12" },
     { name = "dbt-duckdb", specifier = ">=1.11.1" },
     { name = "duckdb" },
     { name = "openpyxl", specifier = ">=3.1.5" },
