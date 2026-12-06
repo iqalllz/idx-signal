@@ -17,12 +17,14 @@ WITH latest_universe AS (
         SELECT MAX(CAST(load_date AS DATE)) FROM raw.universe
     )
 ),
+-- COUNT(DISTINCT date): the same day can sit under several load_dates until
+-- phase 2 deduplicates, and it must still count once.
 price_stats AS (
     SELECT
         ticker,
         MIN(date) AS first_price_date,
         MAX(date) AS last_price_date,
-        COUNT(*)  AS price_rows
+        COUNT(DISTINCT date) AS price_rows
     FROM raw.prices
     GROUP BY ticker
 )

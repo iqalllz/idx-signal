@@ -140,9 +140,27 @@ def load_daftar_saham(path: Path) -> pd.DataFrame:
     )
 
 
+def write_seed_companies(df: pd.DataFrame, path: Path) -> None:
+    """Write a listed-companies frame as seeds/companies.csv.
+
+    This is the reverse of `load_seed_companies`, so the committed seed can be
+    regenerated from the Daftar Saham Excel file instead of being a file nobody
+    can explain. Only the five seed columns are written; an empty sector is
+    written as an empty cell.
+    """
+    columns = ["ticker", "name", "sector", "board", "listing_date"]
+    out = df[columns].copy()
+    out["listing_date"] = [d.isoformat() for d in out["listing_date"]]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    out.to_csv(path, index=False)
+
+
 def load_delisted(path: Path) -> pd.DataFrame:
     """Read seeds/delisted.csv (ticker, name, delisted_on, source_url)."""
     raw = pd.read_csv(path, dtype=str, keep_default_na=False)
+    repeated = sorted(raw.loc[raw["ticker"].duplicated(), "ticker"].unique())
+    if repeated:
+        raise ValueError(f"Duplicate tickers in {path.name}: {', '.join(repeated)}")
     raw["delisted_on"] = pd.to_datetime(raw["delisted_on"])
     return raw[["ticker", "name", "delisted_on"]]
 

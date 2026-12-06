@@ -1,7 +1,9 @@
 """Writing raw data to disk as Parquet.
 
-Raw files are kept exactly as fetched (plus a load timestamp) so any later
-cleaning can be redone from scratch without re-downloading.
+Raw is one file per (source, load_date, name); a rerun of the same load_date
+replaces that file. Content is minimally reshaped (long format, column names)
+plus a load timestamp, but never cleaned or deduplicated, so any later
+cleaning (phase 2) can be redone from scratch without re-downloading.
 """
 
 import os

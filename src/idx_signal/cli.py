@@ -5,6 +5,7 @@ function, so the logic stays testable without going through the CLI.
 """
 
 from datetime import date, datetime
+from pathlib import Path
 from typing import Annotated
 from zoneinfo import ZoneInfo
 
@@ -13,10 +14,18 @@ import typer
 from idx_signal import config, warehouse
 from idx_signal.coverage import coverage_report, summary
 from idx_signal.prices import backfill_prices
-from idx_signal.universe import refresh_universe
+from idx_signal.universe import (
+    SEEDS_DIR,
+    load_daftar_saham,
+    refresh_universe,
+    write_seed_companies,
+)
 from idx_signal.warehouse import create_raw_views
 
 app = typer.Typer(help="Collect Indonesian stock data into raw Parquet files.")
+
+SEED_COMPANIES_PATH = SEEDS_DIR / "companies.csv"
+NO_UNIVERSE_MESSAGE = "No universe found: run `idx universe` first."
 
 
 def _today() -> date:
@@ -41,6 +50,18 @@ def universe() -> None:
     """Fetch today's list of IDX tickers (including delisted ones) and save it."""
     result = refresh_universe(_today())
     typer.echo(f"Saved universe: {len(result)} tickers")
+
+
+@app.command("seed-companies")
+def seed_companies(
+    xlsx: Annotated[
+        Path, typer.Argument(help="The hand-downloaded Daftar Saham .xlsx.")
+    ],
+) -> None:
+    """Regenerate seeds/companies.csv from IDX's Daftar Saham Excel file."""
+    companies = load_daftar_saham(xlsx)
+    write_seed_companies(companies, SEED_COMPANIES_PATH)
+    typer.echo(f"Wrote {len(companies)} companies to {SEED_COMPANIES_PATH}")
 
 
 @app.command("backfill-prices")
@@ -91,16 +112,19 @@ def backfill_prices_cmd(
     finally:
         con.close()
     if not rows:
-        typer.echo("No universe found: run `idx universe` first.")
+        typer.echo(NO_UNIVERSE_MESSAGE)
         raise typer.Exit(code=1)
 
     tickers = [r[0] for r in rows]
+    # Printed before the slow download so the date survives a crash or Ctrl-C.
+    typer.echo(
+        f"load_date used: {load} (to resume an interrupted run, "
+        f"pass --load-date {load})"
+    )
     empty = backfill_prices(tickers, start_date, end_date, load)
     typer.echo(
         f"Done: {len(tickers)} tickers requested, {len(empty)} empty "
-        "(expected for delisted companies).\n"
-        f"load_date used: {load}. To resume an interrupted run, "
-        f"pass --load-date {load}."
+        f"(expected for delisted companies). load_date used: {load}."
     )
 
 
@@ -117,8 +141,11 @@ def init_warehouse() -> None:
 def coverage_cmd() -> None:
     """Show how many universe tickers have prices; write coverage_report.csv."""
     con = warehouse.connect()
-    create_raw_views(con)
     try:
+        views = create_raw_views(con)
+        if "raw.universe" not in views:
+            typer.echo(NO_UNIVERSE_MESSAGE)
+            raise typer.Exit(code=1)
         report = coverage_report(con)
     finally:
         con.close()

@@ -128,3 +128,24 @@ def test_summary_counts_delisted_coverage():
         "delisted": 2,
         "delisted_with_prices": 1,
     }
+
+
+def test_price_rows_counts_each_date_once_across_load_dates(con):
+    storage.write_raw(
+        _universe(["BBCA"]), "universe", "load_date=2026-12-06", "universe"
+    )
+    for load in ["2026-12-05", "2026-12-06"]:
+        storage.write_raw(
+            _prices("BBCA", ["2026-12-01", "2026-12-02"]),
+            "prices",
+            f"load_date={load}",
+            "BBCA",
+        )
+    warehouse.create_raw_views(con)
+
+    report = coverage.coverage_report(con).set_index("ticker")
+
+    assert report.loc["BBCA", "price_rows"] == 2
+    assert pd.Timestamp(report.loc["BBCA", "first_price_date"]) == pd.Timestamp(
+        "2026-12-01"
+    )

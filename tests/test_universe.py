@@ -137,3 +137,26 @@ def test_load_seed_companies_empty_sector_is_none(tmp_path):
     assert list(df.columns) == universe.UNIVERSE_COLUMNS
     assert df["sector"].iloc[0] is None
     assert df["listing_date"].iloc[0] == date(1997, 12, 9)
+
+
+def test_write_seed_companies_round_trips(tmp_path):
+    path = tmp_path / "companies.csv"
+    frame = listed_frame(["AAAA", "BBBB"])
+    universe.write_seed_companies(frame, path)
+    assert path.read_text().splitlines()[0] == "ticker,name,sector,board,listing_date"
+    back = universe.load_seed_companies(path)
+    assert list(back["ticker"]) == ["AAAA", "BBBB"]
+    assert back["listing_date"].iloc[0] == date(2000, 1, 1)
+    assert back["sector"].iloc[0] is None
+
+
+def test_load_delisted_rejects_duplicate_tickers(tmp_path):
+    path = tmp_path / "delisted.csv"
+    path.write_text(
+        "ticker,name,delisted_on,source_url\n"
+        "AAAA,A,2024-01-01,u\n"
+        "BBBB,B,2024-01-02,u\n"
+        "AAAA,A again,2024-02-01,u\n"
+    )
+    with pytest.raises(ValueError, match="AAAA"):
+        universe.load_delisted(path)

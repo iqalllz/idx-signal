@@ -43,6 +43,22 @@ def test_backfill_prices_uses_latest_universe(tmp_path, monkeypatch):
     assert "--load-date 2026-12-06" in result.output
 
 
+def test_backfill_prices_prints_resume_hint_before_downloading(tmp_path, monkeypatch):
+    """A crash mid-download must not hide the date needed to resume."""
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    _write_universe(["BBCA"])
+    monkeypatch.setattr(cli, "_today", lambda: date(2026, 12, 6))
+
+    def crashing_backfill(tickers, start, end, load_date):
+        raise RuntimeError("network died")
+
+    monkeypatch.setattr(cli, "backfill_prices", crashing_backfill)
+    result = runner.invoke(cli.app, ["backfill-prices"])
+    assert result.exit_code != 0
+    assert "load_date used: 2026-12-06" in result.output
+    assert "--load-date 2026-12-06" in result.output
+
+
 def test_backfill_prices_passes_load_date(tmp_path, monkeypatch):
     monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
     _write_universe(["BBCA"])
@@ -86,6 +102,36 @@ def test_coverage_command_writes_csv(tmp_path, monkeypatch):
     assert "with_prices" in result.output
     csv = pd.read_csv(tmp_path / "coverage_report.csv")
     assert list(csv["ticker"]) == ["BBCA", "GOTO"]
+
+
+def test_coverage_requires_universe(tmp_path, monkeypatch):
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    result = runner.invoke(cli.app, ["coverage"])
+    assert result.exit_code == 1
+    assert "run `idx universe` first" in result.output
+
+
+def test_seed_companies_command_writes_csv(tmp_path, monkeypatch):
+    xlsx = tmp_path / "ds.xlsx"
+    pd.DataFrame(
+        [[1, "AAAA", "PT A Tbk", "09 Des 1997", "1", "Utama"]],
+        columns=[
+            "No",
+            "Kode",
+            "Nama Perusahaan",
+            "Tanggal Pencatatan",
+            "Saham",
+            "Papan Pencatatan",
+        ],
+    ).to_excel(xlsx, index=False)
+    out = tmp_path / "companies.csv"
+    monkeypatch.setattr(cli, "SEED_COMPANIES_PATH", out)
+    result = runner.invoke(cli.app, ["seed-companies", str(xlsx)])
+    assert result.exit_code == 0, result.output
+    assert "1 companies" in result.output
+    assert out.read_text() == (
+        "ticker,name,sector,board,listing_date\nAAAA,PT A Tbk,,Utama,1997-12-09\n"
+    )
 
 
 def test_init_warehouse_prints_views(tmp_path, monkeypatch):
