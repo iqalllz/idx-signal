@@ -1,3 +1,5 @@
+from datetime import date
+
 import duckdb
 import pytest
 from dbt_fixtures import build_raw_fixture
@@ -14,8 +16,7 @@ def test_dbt_debug_connects(tmp_path, monkeypatch):
 
 @pytest.fixture(scope="module")
 def built_warehouse(tmp_path_factory):
-    """Build the fixture data, run `dbt build`, yield a connection (not read_only: dbt keeps its own
-    connection open in-process and DuckDB rejects mixed configurations).
+    """Build the fixture data, run `dbt build`, yield a DuckDB connection.
 
     Module scope: dbt is slow, so every test in a file shares one build.
     tmp_path/monkeypatch are function-scoped, hence MonkeyPatch.context().
@@ -25,6 +26,8 @@ def built_warehouse(tmp_path_factory):
         build_raw_fixture()
         ensure_packages()
         assert run_dbt(["build"])
+        # Not read_only: dbt keeps its own connection open in-process, and
+        # DuckDB rejects opening the same file with a different configuration.
         con = duckdb.connect(str(config.warehouse_path()))
         yield con
         con.close()
@@ -50,8 +53,10 @@ def test_stg_prices_latest_load_wins(built_warehouse):
 
 
 def test_stg_types(built_warehouse):
-    sector, delisted = built_warehouse.execute(
-        "SELECT typeof(sector), typeof(delisted_on) FROM staging.stg_universe LIMIT 1"
+    sector_type, delisted_type, delisted_on = built_warehouse.execute(
+        "SELECT typeof(sector), typeof(delisted_on), delisted_on "
+        "FROM staging.stg_universe WHERE ticker = 'DDDD'"
     ).fetchone()
-    assert sector == "VARCHAR"
-    assert delisted == "DATE"
+    assert sector_type == "VARCHAR"
+    assert delisted_type == "DATE"
+    assert delisted_on == date(2025, 6, 30)

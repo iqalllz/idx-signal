@@ -114,6 +114,7 @@ def build_raw_fixture() -> None:
         }
     )
 
+    # yfinance convention: 0.0 means "no event" (no dividend / no split).
     actions = pd.DataFrame(
         {
             "ticker": ["AAAA", "AAAA", "BBBB", "BBBB"],
@@ -121,7 +122,7 @@ def build_raw_fixture() -> None:
                 ["2026-01-08", "2026-01-13", "2026-01-06", "2026-01-14"]
             ),
             "dividend": [0.0, 5.0, 0.0, 0.0],
-            "split_ratio": [2.0, 1.0, 0.5, 4.0],
+            "split_ratio": [2.0, 0.0, 0.5, 4.0],
         }
     )
 
