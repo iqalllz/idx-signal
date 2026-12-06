@@ -6,6 +6,7 @@ resume by skipping files that already exist.
 """
 
 import time
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 import pandas as pd
@@ -29,6 +30,13 @@ ACTION_COLUMNS = ["ticker", "date", "dividend", "split_ratio"]
 # Added when a batch is written, not by reshape_download: the reshaped frames
 # stay "what Yahoo returned"; load_kind describes the load, not the data.
 LOAD_KIND_FULL = "full"
+LOAD_KIND_DAILY = "daily"
+# How far back each daily run looks. Wider than a long weekend plus a missed
+# run, so a skipped day is filled in by the next run's overlap.
+DAILY_WINDOW_DAYS = 10
+# If this share of the expected tickers has no row on a trading day, we assume
+# Yahoo is blocking or failing us rather than 50%+ of IDX being suspended.
+BLOCKED_SHARE = 0.5
 
 _PRICE_FIELDS = {
     "Open": "open",
@@ -173,6 +181,21 @@ def _write_batch(raw, mapping, partition) -> list[str]:
     return empty
 
 
+def _download_batches(download, mapping, start, end, sleep):
+    """Yield (raw, batch_mapping) per polite batch of symbols, pausing between.
+
+    Shared by the backfill and the daily update so both obey the same batch
+    size, pause and retry rules.
+    """
+    items = list(mapping.items())
+    size = config.YF_BATCH_SIZE
+    for n, i in enumerate(range(0, len(items), size)):
+        if n > 0:
+            sleep(config.YF_BATCH_PAUSE_S)
+        batch = dict(items[i : i + size])
+        yield _download_with_retry(download, list(batch), start, end, sleep), batch
+
+
 def backfill_prices(
     tickers: list[str],
     start: date,
@@ -197,12 +220,111 @@ def backfill_prices(
         if not storage.raw_exists("prices", partition, t)
     ]
 
-    size = config.YF_BATCH_SIZE
-    batches = [dict(todo[i : i + size]) for i in range(0, len(todo), size)]
     empty_all: list[str] = []
-    for n, batch in enumerate(batches):
-        if n > 0:
-            sleep(config.YF_BATCH_PAUSE_S)
-        raw = _download_with_retry(download, list(batch), start, end, sleep)
+    for raw, batch in _download_batches(download, dict(todo), start, end, sleep):
         empty_all.extend(_write_batch(raw, batch, partition))
     return empty_all
+
+
+class FetchLooksBlocked(RuntimeError):
+    """Raised when a trading day's fetch is missing too many tickers."""
+
+
+@dataclass
+class UpdateResult:
+    """What one daily update did (the job logs it and decides what to load).
+
+    rows_written counts daily window rows only; full-history reloads are listed
+    in full_tickers instead of being counted row by row.
+    """
+
+    no_new_data: bool
+    daily_tickers: list[str] = field(default_factory=list)
+    full_tickers: list[str] = field(default_factory=list)
+    empty_tickers: list[str] = field(default_factory=list)
+    rows_written: int = 0
+
+
+def update_prices(
+    tickers: list[str],
+    today: date,
+    load_date: date,
+    *,
+    since: date | None = None,
+    expected_active: set[str] | None = None,
+    download=yf.download,
+    sleep=time.sleep,
+) -> UpdateResult:
+    """Fetch the last few days for every ticker; fully reload any with actions.
+
+    Why full reloads: Yahoo restates a ticker's whole adjusted history when a
+    dividend or split happens, so a few new daily rows would sit next to stale
+    adj_close values. Re-downloading the full history for just those tickers
+    fixes that cheaply (staging keeps the newest full load, then newer dailies).
+
+    Why `since`: staging stitches daily rows onto the ticker's last loaded day,
+    so the window must reach back to it. After an outage longer than
+    DAILY_WINDOW_DAYS the caller passes the latest loaded date and the window
+    widens to start the day after it.
+
+    A ticker gets one file per load_date: its full history or its window rows.
+    Nothing is written on a non-trading day or when the fetch looks blocked.
+    """
+    partition = f"load_date={load_date}"
+    start = today - timedelta(days=DAILY_WINDOW_DAYS)
+    if since is not None:
+        start = min(start, since + timedelta(days=1))
+    mapping = {to_yf_symbol(t): t for t in tickers}
+    mapping[IHSG_SYMBOL] = IHSG_TICKER
+
+    price_parts, action_parts, empty = [], [], []
+    for raw, batch in _download_batches(download, mapping, start, today, sleep):
+        p, a, e = reshape_download(raw, batch)
+        price_parts.append(p)
+        action_parts.append(a)
+        empty.extend(e)
+    window = pd.concat(price_parts, ignore_index=True)
+    window_actions = pd.concat(action_parts, ignore_index=True)
+
+    # IHSG trades every IDX trading day and the job runs after the close, so a
+    # missing IHSG row for today means a holiday or weekend: not an error, and
+    # the "too many tickers missing" check below would misfire on it.
+    today_rows = window[window["date"] == today]
+    if IHSG_TICKER not in set(today_rows["ticker"]):
+        return UpdateResult(no_new_data=True, empty_tickers=empty)
+
+    if expected_active:
+        missing = expected_active - set(today_rows["ticker"])
+        if len(missing) >= BLOCKED_SHARE * len(expected_active):
+            raise FetchLooksBlocked(
+                f"{len(missing)} of {len(expected_active)} expected tickers "
+                f"have no row for {today} although IHSG does"
+            )
+
+    full = sorted(
+        window_actions.loc[
+            (window_actions["dividend"] != 0) | (window_actions["split_ratio"] != 0),
+            "ticker",
+        ].unique()
+    )
+    result = UpdateResult(no_new_data=False, full_tickers=full, empty_tickers=empty)
+
+    if full:
+        sleep(config.YF_BATCH_PAUSE_S)
+        full_map = {s: t for s, t in mapping.items() if t in full}
+        for raw, batch in _download_batches(
+            download, full_map, config.BACKFILL_START, today, sleep
+        ):
+            # _write_batch writes actions first, prices last, as the backfill
+            # does; the actions file is what keeps the ticker's history.
+            _write_batch(raw, batch, partition)
+
+    # Daily rows for everyone else. Their window has no actions by definition
+    # (any action sends a ticker to the full path), so no actions file.
+    daily = window[~window["ticker"].isin(full)].copy()
+    daily["load_kind"] = LOAD_KIND_DAILY
+    for ticker, frame in daily.groupby("ticker"):
+        storage.write_raw(frame, "prices", partition, ticker)
+        result.daily_tickers.append(ticker)
+    result.rows_written += len(daily)
+    return result
