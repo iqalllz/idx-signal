@@ -46,22 +46,23 @@ ISO datetime string).
 - `tests/fixtures/idx_trading_summary_empty.json` (`data: []`)
 
 ### Owner action
-Download by hand from idx.co.id: the "Daftar Saham" (stock list) export from
-the Data Pasar / Statistik pages (Perusahaan Tercatat -> Daftar Saham), in a
-browser, and save it as a file in the repo (e.g. `seeds/raw/daftar_saham.xlsx`);
-and, if possible, save one real `GetStockSummary` JSON response (e.g. from the
-browser's network tab) so field names can be confirmed.
-`seeds/companies.csv` currently contains the header row only; no rows were
-written from memory.
+Done for the stock list: the owner downloaded the "Daftar Saham" export by hand
+from idx.co.id and saved it as `seeds/raw/daftar_saham_20261206.xlsx`
+(git-ignored). `seeds/companies.csv` now holds its 943 rows, produced with
+`uv run idx seed-companies seeds/raw/daftar_saham_20261206.xlsx` (nothing was
+written from memory). Still open: if possible, save one real `GetStockSummary`
+JSON response (e.g. from the browser's network tab) so field names can be
+confirmed.
 
-## yfinance: works for live tickers, not for delisted ones
+## yfinance: works for live tickers, mostly returns nothing for delisted ones
 
 - `yf.download(['BBCA.JK','TLKM.JK','^JKSE'], 2026-11-23..2026-11-30)`:
   returned 5 trading days of OHLCV (with Adj Close) for all three.
 - Delisted `MFIN.JK` (delisted 2025-10-02) and `SRIL.JK` (2026-11-10):
-  empty frame ("possibly delisted"). So yfinance has **no history for delisted
-  tickers**: any backtest built on it has survivorship bias, which is why
-  `seeds/delisted.csv` matters. How far back live tickers go was not probed.
+  empty frame ("possibly delisted"). In the full backfill, 31 of the 32
+  delisted tickers returned nothing (see below), so a backtest built only on
+  yfinance has survivorship bias, which is why `seeds/delisted.csv` matters.
+  How far back live tickers go was not probed.
 
 ## seeds/delisted.csv
 
@@ -98,6 +99,15 @@ Output of `uv run idx coverage`:
 - Only 1 of 32 delisted tickers has prices (TELE), so backtests on this data
   will have survivorship bias.
 - IHSG covers 2021-12-01 to 2026-12-04 (1203 trading days).
+- The one delisted ticker with prices, TELE, is a Yahoo padding artefact, not
+  real history. It has 1203 rows, but only 436 have volume above 0 (real
+  trades, 2022-06-07 to 2024-12-24). The other 767 rows have `volume = 0` and a
+  stale close (121.0 until 2022-06-06, 50.0 for 186 rows in 2022-12 to 2024-03,
+  9.0 from 2024-12-27 to 2026-12-04): Yahoo pads suspended stocks with
+  zero-volume rows. Across the warehouse about 62,731 of 1,011,496 price rows
+  (6%) have `volume = 0`. TELE's delisting date in `seeds/delisted.csv`
+  (2026-11-10) should be confirmed by the owner, because its last real trade
+  was 2024-12-24; the seed was left unchanged.
 
 The 27 listed tickers with no Yahoo data (likely long-suspended; not
 investigated further):

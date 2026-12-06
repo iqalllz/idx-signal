@@ -36,7 +36,7 @@ def data_dir() -> Path:
 
 
 def raw_dir() -> Path:
-    """Folder holding untouched source data (append-only Parquet files)."""
+    """Folder holding raw source data as Parquet files (reshaped, never cleaned)."""
     return data_dir() / "raw"
 
 

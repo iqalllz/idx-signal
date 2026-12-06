@@ -18,7 +18,8 @@ A small pipeline that collects Indonesian stock data and saves it safely:
 
 Data flows one way: sources, then raw Parquet files, then DuckDB views.
 Parquet is a compact column-based file format that pandas and DuckDB both read
-fast. "Raw" means saved as fetched, with no cleaning (cleaning is phase 2).
+fast. "Raw" means minimally reshaped (long format, column names) but never
+cleaned or deduplicated; cleaning is phase 2's staging job.
 
 What it cannot do yet: the IDX website blocks scripts, so the ticker list was
 downloaded by hand, and foreign-flow data is postponed (see the README's known
@@ -92,20 +93,28 @@ tickers, tickers with prices, delisted tickers, and delisted tickers with
 prices. That last number is the survivorship-bias measure.
 
 **cli.py.** The `idx` command (built with Typer). Each command is a thin
-wrapper: `universe`, `backfill-prices` (options `--start`, `--end`,
-`--load-date`), `init-warehouse`, `coverage`. "Today" always means today in
-Jakarta, via `_today()`. `backfill-prices` reads the tickers from the latest
-universe in the warehouse, so you must run `idx universe` first, and it prints
-the `load_date` it used so you can resume.
+wrapper: `universe`, `seed-companies`, `backfill-prices` (options `--start`,
+`--end`, `--load-date`), `init-warehouse`, `coverage`. "Today" always means
+today in Jakarta, via `_today()`. `backfill-prices` and `coverage` read the
+latest universe from the warehouse, so you must run `idx universe` first (both
+exit with code 1 and say so otherwise). `backfill-prices` prints the
+`load_date` it uses before it starts downloading, so you can resume even after
+a crash. `seed-companies PATH` regenerates `seeds/companies.csv` from the
+hand-downloaded Daftar Saham Excel file (the logic is `write_seed_companies` in
+universe.py), so the committed seed can be rebuilt instead of being a file
+nobody can explain. `load_delisted` also refuses a `seeds/delisted.csv` with a
+repeated ticker, because the owner edits that file by hand.
 
 ## Why these choices
 
 Each is paired with the alternative it beat.
 
-**Raw append-only Parquet, not inserting into tables.** Raw files are written
-once and never edited, so if a later cleaning step has a bug, you fix it and
-rebuild from the untouched originals, without re-downloading (and Yahoo may
-not return the same numbers tomorrow). Inserting straight into database
+**Raw Parquet files, not inserting into tables.** Raw is one file per
+(source, load_date, name); a rerun of the same load_date replaces it. Content
+is minimally reshaped (long format, column names) but never cleaned or
+deduplicated, that is phase 2's staging job. So if a later cleaning step has a
+bug, you fix it and rebuild from the saved files, without re-downloading (and
+Yahoo may not return the same numbers tomorrow). Inserting straight into database
 tables would mix fetching and cleaning, and a bad insert is hard to undo.
 
 **Views, not copies.** The DuckDB file holds no data, so there is one source
@@ -132,8 +141,8 @@ keeps only ordinary stock codes.
 **Survivorship bias, and why delisted stocks matter.** If you test strategies
 only on stocks that exist today, you silently exclude the ones that failed,
 and results look better than reality. So the universe includes delisted
-companies. But Yahoo has no history for most of them: only 1 of our 32
-delisted tickers has prices. The coverage report exists to make this visible
+companies. But Yahoo returned nothing for most of them: only 1 of our 32
+delisted tickers has prices, and that one (TELE) is mostly padding, see query 4. The coverage report exists to make this visible
 instead of hiding it, and backtest results must carry this caveat.
 
 ## Try it
@@ -145,9 +154,29 @@ like:
 uv run python -c "import duckdb; con = duckdb.connect('data/warehouse.duckdb', read_only=True); print(con.sql('''PUT SQL HERE'''))"
 ```
 
-(or paste the SQL into `duckdb data/warehouse.duckdb` if you have the DuckDB
-command line). Output below is from the real run of 2026-12-06 (shortened to
-the first rows). If you re-run the backfill later, numbers will differ.
+(or paste the SQL into `duckdb -readonly data/warehouse.duckdb` if you have the
+DuckDB command line). Open the file read-only: a read-write session locks it
+and `idx backfill-prices` would fail until you close it.
+
+Output below is from the real run of 2026-12-06 (shortened to the first rows).
+If you re-run the backfill later, numbers will differ.
+
+**Watch out for several load dates.** Every backfill run writes its own
+`load_date=` folder, so a run on a new day stores every price row again, and
+`raw.prices` then holds each day once per load date. Until phase 2 removes the
+duplicates, queries on `raw.prices` and `raw.actions` filter to the latest
+load, as queries 1 to 3 do:
+
+```sql
+WHERE load_date = (SELECT max(load_date) FROM raw.prices)
+```
+
+This assumes the latest run covered all tickers. If a later run was partial,
+use the latest load per ticker instead, for example
+`QUALIFY load_date = max(load_date) OVER (PARTITION BY ticker)`. Today the
+warehouse has a single load date (2026-12-06), so the filter changes no
+numbers. Queries 4 and 5 only ask whether a ticker has any price row
+(`SELECT DISTINCT ticker`), so duplicates cannot affect them.
 
 ### 1. IHSG yearly change
 
@@ -158,6 +187,7 @@ WITH yearly AS (
          arg_max(close, date) AS last_close
   FROM raw.prices
   WHERE ticker = 'IHSG'
+    AND load_date = (SELECT max(load_date) FROM raw.prices)
   GROUP BY year(date)
 )
 SELECT year,
@@ -190,6 +220,7 @@ SELECT ticker,
        count(*) AS trading_days
 FROM raw.prices
 WHERE ticker <> 'IHSG'
+  AND load_date = (SELECT max(load_date) FROM raw.prices)
   AND date >= DATE '2025-01-01' AND date < DATE '2026-01-01'
 GROUP BY ticker
 ORDER BY avg(close * volume) DESC
@@ -212,7 +243,8 @@ ticker  avg_daily_value_bn_idr  trading_days
 
 How to read: value traded = price times shares traded, in billions of rupiah.
 It is a rough liquidity measure (it uses the close price, not each trade's
-price). Note `trading_days`: CDIA and SUPA were listed part-way through 2025,
+price). Zero-volume padding rows (see query 4) count in `trading_days` but
+add 0 to the average. Note `trading_days`: CDIA and SUPA were listed part-way through 2025,
 so their averages cover few days. SUPA's 8 days is a warning about averaging
 over short histories.
 
@@ -222,6 +254,7 @@ over short histories.
 SELECT ticker, date, split_ratio
 FROM raw.actions
 WHERE split_ratio <> 0
+  AND load_date = (SELECT max(load_date) FROM raw.actions)
 ORDER BY date
 LIMIT 10;
 ```
@@ -278,9 +311,20 @@ ticker                                   name delisted_on
 ```
 
 How to read: 31 rows in total (remove `LIMIT` to see all). The one delisted
-ticker that does have prices is TELE (delisted 2026-11-10 in our seed, but
-Yahoo has prices up to 2026-12-04). I did not investigate why; it may be that
-the code was reused or the date is wrong. Worth checking before trusting it.
+ticker that does have prices is TELE (delisted 2026-11-10 in our seed), and
+its rows are mostly padding. It has 1203 rows from 2021-12-01 to 2026-12-04,
+but real trades (volume above 0) exist only from 2022-06-07 to 2024-12-24 (436
+rows). The other 767 rows have `volume = 0` and a flat, stale close (121.0
+before 2022-06-07, 50.0 during one suspension, 9.0 from 2024-12-27 onwards).
+Yahoo pads suspended stocks with these zero-volume rows. It is not unique to
+TELE: about 62,731 of the 1,011,496 rows in the warehouse (6%) have
+`volume = 0`. Two lessons: `last_price_date` does not mean "still trading", and
+phase 2 and the backtester must treat `volume = 0` as "no trade". Also, the
+seed says TELE was delisted on 2026-11-10 but its last real trade was
+2024-12-24, so the owner should confirm that date (the seed is unchanged).
+To check the numbers:
+`SELECT count(*), sum((volume = 0)::INT), min(date) FILTER (WHERE volume > 0),
+max(date) FILTER (WHERE volume > 0) FROM raw.prices WHERE ticker = 'TELE'`.
 
 ### 5. Listed stocks Yahoo has no price data for
 
@@ -329,18 +373,20 @@ replaces the single file for a (source, partition, name), and the backfill
 skips finished tickers. It matters because jobs fail and get re-run; without
 idempotence a rerun would duplicate data or need manual cleanup.
 
-**2. Why is raw data append-only and unmodified?**
-It is the source of truth. If a cleaning step is wrong, fix the code and
-rebuild from raw, with no re-download (the source may have changed or
-disappeared). Each file also carries `_loaded_at` so you know when it was
-fetched.
+**2. Why keep raw files and clean later?**
+Raw is the source of truth: one file per (source, load_date, name); a rerun of
+the same load_date replaces it. It is minimally reshaped (long format, column
+names) but never cleaned or deduplicated, that is phase 2's staging job. If a
+cleaning step is wrong, fix the code and rebuild from raw, with no re-download
+(the source may have changed or disappeared). Each file also carries
+`_loaded_at` so you know when it was fetched.
 
 **3. How would you resume a failed backfill?**
 Run `idx backfill-prices --load-date <original date>`. Files already written
 under that date folder are skipped. You must pass the original date because the
 default is today (Jakarta), and after midnight it would point at a new, empty
-folder and re-download everything. The command prints the date when it
-finishes.
+folder and re-download everything. The command prints the date before it
+starts downloading, so it is on screen even if the run crashes.
 
 **4. Why is the prices file written last for each ticker?**
 Resume treats "prices file exists" as "ticker is done". If actions were written
@@ -351,7 +397,8 @@ last, a crash leaves no prices file, so the rerun redoes the ticker.
 **5. What is survivorship bias and how does it show up here?**
 Testing only on stocks that still exist ignores the failures, so returns look
 better than they were. Our universe includes 32 delisted tickers, but only 1
-has prices (Yahoo drops delisted history), and the delisting list itself is
+has prices (in our run Yahoo returned nothing for the other 31, and that one,
+TELE, is mostly zero-volume padding), and the delisting list itself is
 partial. So backtests on this data are biased upward, and the coverage report
 quantifies it.
 
@@ -372,4 +419,6 @@ a machine in another timezone could be a day off near midnight.
 One source of truth: the Parquet files. Nothing to keep in sync, the database
 file is tiny and disposable, and `idx init-warehouse` rebuilds it in a second.
 The trade-off is that each query reads the files again, which is fast enough at
-this data size. Views also pick up new files in the folders automatically.
+this data size. Views also pick up new files in the folders automatically, but "new files"
+includes a new `load_date` folder, which stores every price row again, so until
+phase 2 deduplicates, queries filter to the latest `load_date` (see "Try it").
