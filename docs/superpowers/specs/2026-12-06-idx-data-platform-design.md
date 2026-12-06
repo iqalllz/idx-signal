@@ -118,10 +118,10 @@ early (phase 3), not last.
 |---|---|---|
 | Daily prices (OHLCV), all listed stocks, 5-year backfill | yfinance, tickers with `.JK` suffix | 1 |
 | IHSG composite index | yfinance `^JKSE` | 1 |
-| Ticker universe: name, sector, board, listing date | IDX listed-company list; fallback: a CSV kept by hand | 1 |
+| Ticker universe: name, board, listing date | IDX "Daftar Saham" Excel export, downloaded by hand by the owner (IDX blocks automated access). It has no sector column; sector is filled later. | 1 |
 | Delisted companies since 2021 | IDX delisting announcements | 1 |
 | Dividends and splits | yfinance corporate actions | 1 |
-| Foreign buy/sell per stock per day | IDX daily trading summary. Collect daily from phase 1; backfill as far as it can be fetched. | 1 |
+| Foreign buy/sell per stock per day | **Postponed (owner decision, 2026-12-06).** IDX blocks automated access (HTTP 403). Revisit when a proper source exists (broker data or a licensed IDX feed). | later |
 | Annual reports (segment revenue) | IDX company filings (PDF) | 6 |
 | Driver data (coal, CPO, nickel, IDR/USD, BI rate) | Free public series (yfinance futures and FX, Bank Indonesia). The builder picks the best free source per driver. | 6 |
 
@@ -200,7 +200,7 @@ data is the only source the daily signals strictly depend on.
   - Donchian breakout;
   - Bollinger band;
   - volume spike;
-  - foreign net-buy streak.
+  - foreign net-buy streak (postponed with foreign-flow data).
 
   Adding one means adding one file.
 - **Honest evaluation:**
@@ -288,7 +288,6 @@ Each phase ends with a demo and a study guide.
 1. **Collect.**
    - The ticker universe including delisted companies, a 5-year price
      backfill and corporate actions into DuckDB.
-   - Daily foreign-flow collection starts.
    - *Demo:* SQL over 5 years of IDX data.
 2. **Model.**
    - dbt staging and marts, adjusted prices, the trading calendar and data
