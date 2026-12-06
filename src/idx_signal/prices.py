@@ -150,12 +150,19 @@ def _download_with_retry(download, symbols, start, end, sleep):
 
 
 def _write_batch(raw, mapping, partition) -> list[str]:
-    """Write each non-empty ticker's files; return the empty tickers."""
+    """Write each non-empty ticker's files; return the empty tickers.
+
+    Per ticker the actions file goes first and the prices file last. Resume
+    skips a ticker once its prices file exists, so prices must be the "ticker
+    complete" marker: a crash in between leaves no prices file and the rerun
+    redoes the ticker instead of silently losing its actions.
+    """
     prices, actions, empty = reshape_download(raw, mapping)
+    actions_by_ticker = dict(tuple(actions.groupby("ticker")))
     for ticker, frame in prices.groupby("ticker"):
+        if ticker in actions_by_ticker:
+            storage.write_raw(actions_by_ticker[ticker], "actions", partition, ticker)
         storage.write_raw(frame, "prices", partition, ticker)
-    for ticker, frame in actions.groupby("ticker"):
-        storage.write_raw(frame, "actions", partition, ticker)
     return empty
 
 

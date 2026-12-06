@@ -169,3 +169,50 @@ def test_backfill_writes_actions_only_when_present():
     run(["BBCA", "TLKM"], Div(), [])
     assert storage.raw_exists("actions", f"load_date={LOAD}", "BBCA")
     assert not storage.raw_exists("actions", f"load_date={LOAD}", "TLKM")
+
+
+def test_backfill_resume_after_crash_between_actions_and_prices(monkeypatch):
+    """A crash on the prices write must not strand the ticker's actions."""
+
+    class Div(FakeDownload):
+        def __call__(self, symbols, **kwargs):
+            return make_yf_frame(symbols=symbols, dividends={"BBCA.JK": 10.0})
+
+    real_write = storage.write_raw
+
+    def failing_write(df, source, partition, name):
+        if source == "prices" and name == "BBCA":
+            raise OSError("disk full")
+        return real_write(df, source, partition, name)
+
+    monkeypatch.setattr(storage, "write_raw", failing_write)
+    with pytest.raises(OSError):
+        run(["BBCA"], Div(), [])
+
+    monkeypatch.setattr(storage, "write_raw", real_write)
+    run(["BBCA"], Div(), [])
+    assert storage.raw_exists("prices", f"load_date={LOAD}", "BBCA")
+    assert storage.raw_exists("actions", f"load_date={LOAD}", "BBCA")
+
+
+def test_backfill_resume_after_crash_on_actions_write(monkeypatch):
+    """Prices file is the 'done' marker, so it must never exist without actions."""
+
+    class Div(FakeDownload):
+        def __call__(self, symbols, **kwargs):
+            return make_yf_frame(symbols=symbols, dividends={"BBCA.JK": 10.0})
+
+    real_write = storage.write_raw
+
+    def failing_write(df, source, partition, name):
+        if source == "actions":
+            raise OSError("disk full")
+        return real_write(df, source, partition, name)
+
+    monkeypatch.setattr(storage, "write_raw", failing_write)
+    with pytest.raises(OSError):
+        run(["BBCA"], Div(), [])
+
+    monkeypatch.setattr(storage, "write_raw", real_write)
+    run(["BBCA"], Div(), [])
+    assert storage.raw_exists("actions", f"load_date={LOAD}", "BBCA")
