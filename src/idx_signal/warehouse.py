@@ -1,0 +1,57 @@
+"""DuckDB warehouse: SQL views over the raw Parquet files.
+
+Raw files stay the single source of truth. DuckDB only *reads* them through
+views, so the database file holds no data and can be deleted and rebuilt.
+"""
+
+from pathlib import Path
+
+import duckdb
+
+from idx_signal import config
+
+
+def connect(path: Path | None = None) -> duckdb.DuckDBPyConnection:
+    """Open the warehouse database (default: config.warehouse_path())."""
+    db_path = path if path is not None else config.warehouse_path()
+    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+    return duckdb.connect(str(db_path))
+
+
+def _sources_with_files() -> list[str]:
+    """Names of source folders under raw/ that contain at least one Parquet file."""
+    raw = config.raw_dir()
+    if not raw.exists():
+        return []
+    return sorted(
+        d.name for d in raw.iterdir() if d.is_dir() and any(d.glob("*/*.parquet"))
+    )
+
+
+def create_raw_views(con: duckdb.DuckDBPyConnection) -> list[str]:
+    """Create (or refresh) one view `raw.<source>` per source that has files.
+
+    - hive_partitioning exposes the `load_date=...` folder as a column.
+    - union_by_name lets files with different columns (e.g. after a source
+      adds a field) combine instead of failing.
+    - CREATE OR REPLACE makes re-running safe.
+    Sources without files get no view: DuckDB errors on an empty glob.
+    """
+    con.execute("CREATE SCHEMA IF NOT EXISTS raw")
+    views = []
+    for source in _sources_with_files():
+        pattern = (config.raw_dir() / source / "*" / "*.parquet").as_posix()
+        pattern = pattern.replace("'", "''")  # escape for the SQL string literal
+        con.execute(
+            f"""
+            CREATE OR REPLACE VIEW raw.{source} AS
+            SELECT *
+            FROM read_parquet(
+                '{pattern}',
+                hive_partitioning = true,
+                union_by_name = true
+            )
+            """
+        )
+        views.append(f"raw.{source}")
+    return views

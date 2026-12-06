@@ -1,0 +1,114 @@
+import pandas as pd
+import pytest
+
+from idx_signal import config, coverage, storage, warehouse
+
+
+@pytest.fixture(autouse=True)
+def data_dir(tmp_path, monkeypatch):
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    return tmp_path
+
+
+@pytest.fixture
+def con(data_dir):
+    connection = warehouse.connect(data_dir / "test.duckdb")
+    yield connection
+    connection.close()
+
+
+def _universe(tickers, delisted=None):
+    delisted = delisted or {}
+    return pd.DataFrame(
+        {
+            "ticker": tickers,
+            "name": tickers,
+            "sector": "Finance",
+            "board": "Main",
+            "listing_date": pd.Timestamp("2000-01-01"),
+            "delisted_on": [delisted.get(t) for t in tickers],
+            "source": "test",
+        }
+    )
+
+
+def _prices(ticker, dates):
+    return pd.DataFrame(
+        {
+            "ticker": ticker,
+            "date": pd.to_datetime(dates),
+            "open": 1.0,
+            "high": 1.0,
+            "low": 1.0,
+            "close": 1.0,
+            "adj_close": 1.0,
+            "volume": 100,
+        }
+    )
+
+
+def test_views_created_only_for_present_sources(con):
+    storage.write_raw(_universe(["BBCA"]), "universe", "load_date=2026-12-06", "universe")
+    (config.raw_dir() / "actions").mkdir(parents=True)  # empty source dir
+
+    views = warehouse.create_raw_views(con)
+
+    assert views == ["raw.universe"]
+    # Re-running must be safe.
+    assert warehouse.create_raw_views(con) == ["raw.universe"]
+
+
+def test_view_reads_hive_partition_column(con):
+    storage.write_raw(_prices("BBCA", ["2026-12-01"]), "prices", "load_date=2026-12-06", "BBCA")
+    warehouse.create_raw_views(con)
+
+    columns = [c[0] for c in con.execute("DESCRIBE raw.prices").fetchall()]
+
+    assert "load_date" in columns
+
+
+def test_coverage_flags_ticker_without_prices(con):
+    storage.write_raw(
+        _universe(["BBCA", "XXXX"]), "universe", "load_date=2026-12-06", "universe"
+    )
+    storage.write_raw(
+        _prices("BBCA", ["2026-12-01", "2026-12-02"]), "prices", "load_date=2026-12-06", "BBCA"
+    )
+    warehouse.create_raw_views(con)
+
+    report = coverage.coverage_report(con).set_index("ticker")
+
+    assert bool(report.loc["BBCA", "has_prices"]) is True
+    assert report.loc["BBCA", "price_rows"] == 2
+    assert pd.Timestamp(report.loc["BBCA", "last_price_date"]) == pd.Timestamp("2026-12-02")
+    assert bool(report.loc["XXXX", "has_prices"]) is False
+    assert report.loc["XXXX", "price_rows"] == 0
+
+
+def test_coverage_uses_only_latest_universe_load(con):
+    storage.write_raw(
+        _universe(["OLDD", "BBCA"]), "universe", "load_date=2026-12-05", "universe"
+    )
+    storage.write_raw(_universe(["BBCA"]), "universe", "load_date=2026-12-06", "universe")
+    warehouse.create_raw_views(con)
+
+    report = coverage.coverage_report(con)
+
+    assert list(report["ticker"]) == ["BBCA"]
+
+
+def test_summary_counts_delisted_coverage():
+    report = pd.DataFrame(
+        {
+            "ticker": ["AAAA", "BBBB", "CCCC", "DDDD"],
+            "delisted_on": [None, pd.Timestamp("2024-01-01"), pd.Timestamp("2023-01-01"), None],
+            "has_prices": [True, True, False, False],
+        }
+    )
+
+    assert coverage.summary(report) == {
+        "tickers": 4,
+        "with_prices": 2,
+        "delisted": 2,
+        "delisted_with_prices": 1,
+    }
