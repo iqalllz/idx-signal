@@ -21,7 +21,10 @@ models:
       - name: quarter
         description: Calendar quarter (1-4) of the date.
       - name: is_month_end_trading_day
-        description: True when this is the last trading day of its month (no next day, or the next day is in another month).
+        description: >
+          True when this is the last trading day of its month (the next trading
+          day is in another month), false otherwise. NULL on the last loaded day:
+          its next trading day is not known yet, so we cannot tell.
 
   - name: dim_company
     description: One row per universe ticker, with listing status and price-history coverage.
@@ -63,8 +66,9 @@ models:
   - name: fct_daily_price
     description: >
       One row per ticker per date with a price row, stocks and the IHSG index.
-      Keeps Yahoo's split-adjusted prices, and adds as-traded prices,
-      dividend-adjusted prices, value traded and a daily return.
+      Keeps Yahoo's split-adjusted prices, and adds reconstructed as-traded
+      prices (with a tick-grid check), dividend-adjusted prices, value traded
+      and a daily return.
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:
@@ -86,6 +90,18 @@ models:
             expression: "low <= close and close <= high and low <= open and open <= high"
           config:
             severity: warn   # Yahoo glitch rows (43 in real data): report, don't block
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "is_tick_consistent"
+          config:
+            where: "not is_index and has_trade"
+            severity: warn   # reconstructed prices that cannot have printed on IDX
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "abs(return_1d) <= 0.35"
+          config:
+            where: "not is_index and return_1d is not null"
+            severity: warn   # beyond IDX auto-reject limits: probably a data problem
     columns:
       - name: ticker
         description: Ticker code, e.g. BBCA; IHSG for the index.
@@ -122,28 +138,41 @@ models:
       - name: volume
         description: Shares traded as Yahoo gives it. Zero on padding rows for suspended stocks.
       - name: value_traded
-        description: close * volume, in rupiah. Split adjustment cancels out, so it is safe as a liquidity measure.
+        description: >
+          close * volume. For stocks this is rupiah traded; the split adjustment
+          cancels out, so it is safe as a liquidity measure. For the IHSG index it
+          is meaningless (index points times volume): do not use it.
       - name: has_trade
         description: True when volume is above zero; false for Yahoo padding rows.
       - name: split_factor_after
         description: >
-          Product of this ticker's split ratios for splits strictly after this date;
-          1.0 when there are none. Multiply a Yahoo price by it to get the price
-          that printed on IDX that day.
+          Product of this ticker's split ratios for splits strictly after this date,
+          rounded to 6 decimals; 1.0 when there are none. Multiply a Yahoo price by
+          it to reconstruct the price that printed on IDX that day.
         data_tests: [not_null]
       - name: open_traded
-        description: open * split_factor_after, the opening price as actually printed on IDX.
+        description: open * split_factor_after, rounded to 2 decimals. Best reconstruction of the printed open (see is_tick_consistent).
       - name: high_traded
-        description: high * split_factor_after, the high as actually printed on IDX.
+        description: high * split_factor_after, rounded to 2 decimals. Best reconstruction of the printed high.
       - name: low_traded
-        description: low * split_factor_after, the low as actually printed on IDX.
+        description: low * split_factor_after, rounded to 2 decimals. Best reconstruction of the printed low.
       - name: close_traded
-        description: close * split_factor_after, the close as actually printed on IDX.
+        description: >
+          close * split_factor_after, rounded to 2 decimals. Best reconstruction of
+          the printed close. Exact only when every Yahoo adjustment is a recorded
+          split; check is_tick_consistent.
       - name: volume_traded
         description: >
-          volume / split_factor_after, shares as actually traded. Assumes Yahoo
-          adjusts volume for splits the same way as price (inverse); value_traded
-          does not depend on this assumption.
+          volume / split_factor_after rounded to a whole number of shares. Assumes
+          Yahoo adjusts volume for splits the same way as price (inverse);
+          value_traded does not depend on this assumption.
+      - name: is_tick_consistent
+        description: >
+          True when close_traded is a whole number of IDX ticks for its price band
+          (below 200: Rp1; 200 to below 500: Rp2; 500 to below 2,000: Rp5; 2,000 to
+          below 5,000: Rp10; 5,000 and above: Rp25). False means the price cannot
+          have printed on IDX (Yahoo adjusted for an event that is not a recorded
+          split, such as a rights issue). NULL for the IHSG index.
       - name: adj_factor
         description: adj_close / close, the dividend adjustment; 1.0 or a little less.
         data_tests: [not_null]
@@ -158,4 +187,6 @@ models:
       - name: return_1d
         description: >
           adj_close / previous adj_close - 1 for the same ticker; NULL on each
-          ticker's first row, 0 on padding rows (flat adj_close).
+          ticker's first row. Usually 0 on padding rows (flat adj_close), but the
+          first padding day can carry a large move. A warn test lists stock rows
+          above 35% in size, beyond IDX auto-reject limits.

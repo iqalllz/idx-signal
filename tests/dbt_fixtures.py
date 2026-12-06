@@ -1,8 +1,9 @@
 """Small made-up raw dataset for the dbt tests.
 
 Eight trading days (2026-01-09 is a made-up holiday) for the IHSG index and
-two stocks with splits, plus a ticker with no prices and a delisted-only one.
-Later tasks only append to this dataset.
+four stocks with splits (AAAA, BBBB, and EEEE/FFFF with ratios that are not
+exact in binary floating point: 20 and 5/3), plus a ticker with no prices and a
+delisted-only one. Later tasks only append to this dataset.
 """
 
 import pandas as pd
@@ -43,8 +44,12 @@ def _bars(ticker, closes, adj_closes, volumes, flat=()):
     return rows
 
 
-def build_raw_fixture() -> None:
-    """Write the raw Parquet files into the current IDX_DATA_DIR and build views."""
+def build_raw_fixture(with_actions: bool = True) -> None:
+    """Write the raw Parquet files into the current IDX_DATA_DIR and build views.
+
+    with_actions=False writes no actions file at all, like a real run where no
+    ticker has any corporate action yet.
+    """
     ihsg_close = [7000.0 + 10 * i for i in range(8)]
     ihsg_volume = [
         0 if d == pd.Timestamp("2026-01-07") else 1_000_000_000 for d in DAYS
@@ -60,6 +65,22 @@ def build_raw_fixture() -> None:
     prices = pd.DataFrame(
         _bars("IHSG", ihsg_close, ihsg_close, ihsg_volume)
         + _bars("AAAA", aaaa_close, aaaa_adj, [1000] * 8)
+        # EEEE: 20:1 split on 2026-01-13. Yahoo shows the older prices divided by 20
+        # (640 = 12,800 / 20) and volume multiplied by 20 (29,400 = 1,470 x 20).
+        + _bars(
+            "EEEE",
+            [640.0] * 5 + [640.0, 645.0, 650.0],
+            [640.0] * 5 + [640.0, 645.0, 650.0],
+            [29400] * 5 + [1470] * 3,
+        )
+        # FFFF: 5-for-3 split on 2026-01-13 (ratio 1.6666...). Older Yahoo prices
+        # are 300 (500 / 1.667). After the split, 301 is off the Rp2 tick grid.
+        + _bars(
+            "FFFF",
+            [300.0] * 5 + [300.0, 301.0, 302.0],
+            [300.0] * 5 + [300.0, 301.0, 302.0],
+            [1000] * 5 + [600] * 3,
+        )
         + _bars(
             "BBBB",
             [200.0] * 8,
@@ -102,27 +123,48 @@ def build_raw_fixture() -> None:
     )
     universe = pd.DataFrame(
         {
-            "ticker": ["AAAA", "BBBB", "CCCC", "DDDD"],
-            "name": ["Alpha Tbk", "Beta Tbk", "Gamma Tbk", "Delta Tbk"],
-            "sector": [None] * 4,
-            "board": ["Main", "Development", "", "Main"],
+            "ticker": ["AAAA", "BBBB", "CCCC", "DDDD", "EEEE", "FFFF"],
+            "name": [
+                "Alpha Tbk",
+                "Beta Tbk",
+                "Gamma Tbk",
+                "Delta Tbk",
+                "Epsilon Tbk",
+                "Phi Tbk",
+            ],
+            "sector": [None] * 6,
+            "board": ["Main", "Development", "", "Main", "Main", "Main"],
             "listing_date": pd.to_datetime(
-                ["2000-01-01", "2005-06-01", "2010-01-01", "1999-01-01"]
+                [
+                    "2000-01-01",
+                    "2005-06-01",
+                    "2010-01-01",
+                    "1999-01-01",
+                    "2001-01-01",
+                    "2002-01-01",
+                ]
             ),
-            "delisted_on": [pd.NaT, pd.NaT, pd.NaT, pd.Timestamp("2025-06-30")],
-            "source": ["test"] * 4,
+            "delisted_on": [pd.NaT] * 3 + [pd.Timestamp("2025-06-30")] + [pd.NaT] * 2,
+            "source": ["test"] * 6,
         }
     )
 
     # yfinance convention: 0.0 means "no event" (no dividend / no split).
     actions = pd.DataFrame(
         {
-            "ticker": ["AAAA", "AAAA", "BBBB", "BBBB"],
+            "ticker": ["AAAA", "AAAA", "BBBB", "BBBB", "EEEE", "FFFF"],
             "date": pd.to_datetime(
-                ["2026-01-08", "2026-01-13", "2026-01-06", "2026-01-14"]
+                [
+                    "2026-01-08",
+                    "2026-01-13",
+                    "2026-01-06",
+                    "2026-01-14",
+                    "2026-01-13",
+                    "2026-01-13",
+                ]
             ),
-            "dividend": [0.0, 5.0, 0.0, 0.0],
-            "split_ratio": [2.0, 0.0, 0.5, 4.0],
+            "dividend": [0.0, 5.0, 0.0, 0.0, 0.0, 0.0],
+            "split_ratio": [2.0, 0.0, 0.5, 4.0, 20.0, 5 / 3],
         }
     )
 
@@ -130,7 +172,8 @@ def build_raw_fixture() -> None:
     storage.write_raw(universe, "universe", "load_date=2026-12-06", "universe")
     storage.write_raw(prices, "prices", "load_date=2026-12-06", "prices")
     storage.write_raw(prices_reload, "prices", "load_date=2026-12-07", "prices")
-    storage.write_raw(actions, "actions", "load_date=2026-12-06", "actions")
+    if with_actions:
+        storage.write_raw(actions, "actions", "load_date=2026-12-06", "actions")
 
     con = warehouse.connect()
     warehouse.create_raw_views(con)

@@ -1,11 +1,18 @@
+import json
+import re
 from datetime import date
 
 import duckdb
+import pandas as pd
 import pytest
 from dbt_fixtures import build_raw_fixture
+from typer.testing import CliRunner
 
-from idx_signal import config
-from idx_signal.transform import ensure_packages, run_dbt
+from idx_signal import cli, config, storage, warehouse
+from idx_signal.transform import PROJECT_DIR, ensure_packages, run_dbt
+
+# Status and failing-row count of every dbt test of the module's build, by test name.
+TEST_RESULTS: dict[str, tuple[str, int | None]] = {}
 
 
 def test_dbt_debug_connects(tmp_path, monkeypatch):
@@ -26,6 +33,16 @@ def built_warehouse(tmp_path_factory):
         build_raw_fixture()
         ensure_packages()
         assert run_dbt(["build"])
+        # target/ is shared and overwritten by later dbt runs, so read it now.
+        results = json.loads((PROJECT_DIR / "target" / "run_results.json").read_text())
+        TEST_RESULTS.clear()
+        TEST_RESULTS.update(
+            {
+                r["unique_id"].split(".")[2]: (r["status"], r["failures"])
+                for r in results["results"]
+                if r["unique_id"].startswith("test.")
+            }
+        )
         # Not read_only: dbt keeps its own connection open in-process, and
         # DuckDB rejects opening the same file with a different configuration.
         con = duckdb.connect(str(config.warehouse_path()))
@@ -41,7 +58,7 @@ def test_stg_universe_latest_load_only_and_board_blank_to_null(built_warehouse):
     rows = built_warehouse.execute(
         "SELECT ticker, board FROM staging.stg_universe"
     ).fetchall()
-    assert {t for t, _ in rows} == {"AAAA", "BBBB", "CCCC", "DDDD"}
+    assert {t for t, _ in rows} == {"AAAA", "BBBB", "CCCC", "DDDD", "EEEE", "FFFF"}
     assert dict(rows)["CCCC"] is None
 
 
@@ -80,7 +97,7 @@ def test_dim_company_padding_and_missing(built_warehouse):
         "FROM marts.dim_company"
     ).fetchall()
     by_ticker = {r[0]: r[1:] for r in rows}
-    assert set(by_ticker) == {"AAAA", "BBBB", "CCCC", "DDDD"}
+    assert set(by_ticker) == {"AAAA", "BBBB", "CCCC", "DDDD", "EEEE", "FFFF"}
     assert by_ticker["BBBB"][0] == date(2026, 1, 15)
     assert by_ticker["BBBB"][1] == 6
     assert by_ticker["CCCC"][2] is False
@@ -156,3 +173,118 @@ def test_value_traded_and_index_flag(built_warehouse):
     ).fetchall()
     assert len(ihsg) == 8
     assert all(r[0] is True and r[1] is not None for r in ihsg)
+
+
+def test_split_factor_and_traded_values_are_exact(built_warehouse):
+    # 20 and 5/3 are not exact in binary floating point: exp(ln(20)) is
+    # 19.999999999999996. Rounding the factor and the traded values fixes that,
+    # so these use exact == on purpose.
+    eeee = _fact(built_warehouse, "EEEE", "split_factor_after")
+    assert eeee[date(2026, 1, 5)] == 20.0
+    assert eeee[date(2026, 1, 13)] == 1.0
+    assert _fact(built_warehouse, "EEEE", "close_traded")[date(2026, 1, 5)] == 12800.0
+    volume = _fact(built_warehouse, "EEEE", "volume_traded")
+    assert volume[date(2026, 1, 5)] == 1470
+    assert volume[date(2026, 1, 13)] == 1470
+
+    ffff = _fact(built_warehouse, "FFFF", "split_factor_after")
+    assert ffff[date(2026, 1, 5)] == 1.666667
+    assert _fact(built_warehouse, "FFFF", "close_traded")[date(2026, 1, 5)] == 500.0
+    assert _fact(built_warehouse, "FFFF", "volume_traded")[date(2026, 1, 5)] == 600
+
+
+def test_volume_traded_is_a_whole_number(built_warehouse):
+    assert built_warehouse.execute(
+        "SELECT typeof(volume_traded) FROM marts.fct_daily_price LIMIT 1"
+    ).fetchone() == ("BIGINT",)
+    assert built_warehouse.execute(
+        "SELECT typeof(split_factor_after) FROM marts.fct_daily_price LIMIT 1"
+    ).fetchone() == ("DOUBLE",)
+
+
+def test_is_tick_consistent(built_warehouse):
+    rows = built_warehouse.execute(
+        "SELECT ticker, date FROM marts.fct_daily_price "
+        "WHERE NOT is_index AND NOT is_tick_consistent ORDER BY ticker, date"
+    ).fetchall()
+    # AAAA 2026-01-05: close 999 x 2 = 1998 is not a multiple of Rp5.
+    # FFFF 2026-01-14: close 301 is not a multiple of Rp2.
+    assert rows == [("AAAA", date(2026, 1, 5)), ("FFFF", date(2026, 1, 14))]
+    # On-grid rows: 12,800 (tick 25), 202 (tick 2) and the IHSG row is NULL.
+    assert all(_fact(built_warehouse, "EEEE", "is_tick_consistent").values())
+    assert _fact(built_warehouse, "AAAA", "is_tick_consistent")[date(2026, 1, 6)]
+    assert set(_fact(built_warehouse, "IHSG", "is_tick_consistent").values()) == {None}
+
+
+def test_month_end_flag_unknown_on_last_loaded_day(built_warehouse):
+    flags = dict(
+        built_warehouse.execute(
+            "SELECT date, is_month_end_trading_day FROM marts.dim_date"
+        ).fetchall()
+    )
+    assert flags[date(2026, 1, 15)] is None  # last loaded day: not known yet
+    assert [d for d, f in flags.items() if f] == []  # fixture has no month end
+    assert all(f is False for d, f in flags.items() if d != date(2026, 1, 15))
+
+
+def test_warn_tests_report_expected_rows(built_warehouse):
+    by_name = {
+        name: result
+        for name, result in TEST_RESULTS.items()
+        if "tick_consistent" in name or "return_1d" in name
+    }
+    tick = [r for n, r in by_name.items() if "tick_consistent" in n]
+    assert tick == [("warn", 2)]
+    big_moves = [r for n, r in by_name.items() if "return_1d" in n]
+    # AAAA 2026-01-06: close 101 after the reloaded close of 999 is a -90% move.
+    assert big_moves == [("warn", 1)]
+
+
+def test_models_use_portable_type_names():
+    # BigQuery has no varchar/double/real/text; dbt.type_*() macros pick the name.
+    forbidden = re.compile(
+        r"\b(varchar|double|real|float|text|bigint)\b|::", re.IGNORECASE
+    )
+    for sql_file in (PROJECT_DIR / "models").rglob("*.sql"):
+        code = "\n".join(
+            line.split("--")[0] for line in sql_file.read_text().splitlines()
+        )
+        assert not forbidden.search(code), f"{sql_file.name} uses an engine type name"
+
+
+def test_split_without_price_row_fails_build(tmp_path, monkeypatch):
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    build_raw_fixture()
+    orphan = pd.DataFrame(
+        {
+            "ticker": ["AAAA"],
+            "date": pd.to_datetime(["2026-01-09"]),  # holiday: no price row
+            "dividend": [0.0],
+            "split_ratio": [2.0],
+        }
+    )
+    storage.write_raw(orphan, "actions", "load_date=2026-12-08", "actions")
+    con = duckdb.connect(str(config.warehouse_path()))
+    warehouse.create_raw_views(con)
+    con.close()
+    ensure_packages()
+    assert not run_dbt(
+        ["build", "--select", "stg_prices", "stg_actions", "assert_split_has_price_row"]
+    )
+
+
+def test_transform_without_any_actions(tmp_path, monkeypatch):
+    """No ticker has an action yet: raw.actions has no files, dbt must still build."""
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    build_raw_fixture(with_actions=False)
+    result = CliRunner().invoke(cli.app, ["transform"])
+    assert result.exit_code == 0, result.output
+    # Not read_only: dbt's in-process connection is still open (see built_warehouse).
+    con = duckdb.connect(str(config.warehouse_path()))
+    try:
+        factors = con.execute(
+            "SELECT DISTINCT split_factor_after FROM marts.fct_daily_price"
+        ).fetchall()
+    finally:
+        con.close()
+    assert factors == [(1.0,)]

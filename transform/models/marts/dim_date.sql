@@ -31,10 +31,14 @@ select
     extract(year from date) as year,
     extract(month from date) as month,
     extract(quarter from date) as quarter,
-    -- The last trading day of a month has no successor, or one in a later month.
-    (
-        next_trading_date is null
-        or extract(month from next_trading_date) <> extract(month from date)
-        or extract(year from next_trading_date) <> extract(year from date)
-    ) as is_month_end_trading_day
+    -- The last trading day of a month has a successor in a later month. On the
+    -- last loaded day there is no successor yet, so we cannot know: NULL, not
+    -- false (and not true, which would flag a day that may not be a month end).
+    case
+        when next_trading_date is null then null
+        else (
+            extract(month from next_trading_date) <> extract(month from date)
+            or extract(year from next_trading_date) <> extract(year from date)
+        )
+    end as is_month_end_trading_day
 from numbered

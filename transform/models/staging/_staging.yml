@@ -21,7 +21,12 @@ models:
         description: Which upstream list the row came from.
 
   - name: stg_prices
-    description: Daily price bars (stocks and the IHSG index), deduplicated so the newest load wins.
+    description: >
+      Daily price bars (stocks and the IHSG index), deduplicated so the newest
+      load wins per (ticker, date). Assumes each load is one full-history
+      download per ticker: if a later load re-fetched only recent days, rows
+      from different Yahoo adjustment bases would be mixed (double-adjusted
+      older rows, return jumps at the load boundary).
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:

@@ -27,7 +27,7 @@ latest as (
 select
     ticker,
     name,
-    cast(sector as varchar) as sector,
+    cast(sector as {{ dbt.type_string() }}) as sector,
     nullif(trim(board), '') as board,
     cast(listing_date as date) as listing_date,
     cast(delisted_on as date) as delisted_on,
