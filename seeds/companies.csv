@@ -1,1 +1,944 @@
 ticker,name,sector,board,listing_date
+AALI,Astra Agro Lestari Tbk.,,Utama,1997-12-09
+ABBA,Mahaka Media Tbk.,,Pemantauan Khusus,2002-04-03
+ABDA,Asuransi Bina Dana Arta Tbk.,,Pengembangan,1989-07-06
+ABMM,ABM Investama Tbk.,,Utama,2011-12-06
+ACES,Aspirasi Hidup Indonesia Tbk.,,Utama,2007-11-06
+ACST,Acset Indonusa Tbk.,,Pemantauan Khusus,2013-06-24
+ADES,Akasha Wira International Tbk.,,Utama,1994-06-13
+IMPC,Impack Pratama Industri Tbk.,,Utama,2014-12-17
+INAF,Indofarma Tbk.,,Pemantauan Khusus,2001-04-17
+INAI,Indal Aluminium Industry Tbk.,,Pengembangan,1994-12-05
+INCI,Intanwijaya Internasional Tbk,,Pengembangan,1990-07-24
+INCO,Vale Indonesia Tbk.,,Utama,1990-05-16
+INDF,Indofood Sukses Makmur Tbk.,,Utama,1994-07-14
+INDR,Indo-Rama Synthetics Tbk.,,Pengembangan,1990-08-03
+INDS,Indospring Tbk.,,Pengembangan,1990-08-10
+DNAR,Bank Oke Indonesia Tbk.,,Pengembangan,2014-07-11
+DNET,Indoritel Makmur Internasional,,Pengembangan,2000-12-11
+DOID,BUMA Internasional Grup Tbk.,,Pengembangan,2001-06-15
+DPNS,Duta Pertiwi Nusantara Tbk.,,Pengembangan,1990-08-08
+DSFI,Dharma Samudera Fishing Indust,,Pengembangan,2000-03-24
+DSNG,Dharma Satya Nusantara Tbk.,,Utama,2013-06-14
+DSSA,Dian Swastatika Sentosa Tbk,,Utama,2009-12-10
+ADHI,Adhi Karya (Persero) Tbk.,,Pengembangan,2013-03-18
+ADMF,Adira Dinamika Multi Finance T,,Utama,2013-03-04
+ADMG,Polychem Indonesia Tbk,,Pengembangan,1993-10-20
+ADRO,Alamtri Resources Indonesia Tb,,Utama,2008-07-16
+AGII,Samator Indo Gas Tbk.,,Pengembangan,2016-09-28
+AGRO,Bank Raya Indonesia Tbk.,,Pengembangan,2017-07-10
+AGRS,Bank IBK Indonesia Tbk.,,Pengembangan,2014-12-22
+AHAP,Asuransi Harta Aman Pratama Tb,,Pengembangan,1990-09-14
+CANI,Capitol Nusantara Indonesia Tb,,Pemantauan Khusus,2014-01-16
+CASS,Cahaya Aero Services Tbk.,,Utama,2011-12-05
+CEKA,Wilmar Cahaya Indonesia Tbk.,,Pengembangan,1996-07-09
+CENT,Centratama Telekomunikasi Indo,,Pengembangan,2001-11-01
+CFIN,Clipan Finance Indonesia Tbk.,,Utama,1990-08-27
+CINT,Chitose Internasional Tbk.,,Pengembangan,2014-06-27
+CITA,Cita Mineral Investindo Tbk.,,Utama,2002-03-20
+INOV,Inocycle Technology Group Tbk.,,Pengembangan,2019-07-10
+ARKA,Arkha Jayanti Persada Tbk.,,Pengembangan,2019-07-10
+SMKL,Satyamitra Kemas Lestari Tbk.,,Pengembangan,2019-07-11
+HDIT,Hensel Davest Indonesia Tbk.,,Pengembangan,2019-07-12
+KEEN,Kencana Energi Lestari Tbk.,,Utama,2019-09-02
+BAPI,Bhakti Agung Propertindo Tbk.,,Pengembangan,2019-09-16
+TFAS,Telefast Indonesia Tbk.,,Pengembangan,2019-09-17
+BNII,Bank Maybank Indonesia Tbk.,,Utama,1989-11-21
+BNLI,Bank Permata Tbk.,,Utama,2013-12-27
+BOLT,Garuda Metalindo Tbk.,,Pengembangan,2015-07-07
+BPFI,Woori Finance Indonesia Tbk.,,Pengembangan,2013-07-04
+BPII,Batavia Prosperindo Internasio,,Pengembangan,2014-07-08
+BRAM,Indo Kordsa Tbk.,,Pengembangan,1990-09-05
+UCID,Uni-Charm Indonesia Tbk.,,Utama,2019-12-20
+GLVA,Galva Technologies Tbk.,,Pengembangan,2019-12-23
+PGJO,Bahtera Bumi Raya Tbk.,,Akselerasi,2020-01-08
+AMAR,Bank Amar Indonesia Tbk.,,Utama,2020-01-09
+CSRA,Cisadane Sawit Raya Tbk.,,Utama,2020-01-09
+INDO,Royalindo Investa Wijaya Tbk.,,Pengembangan,2020-01-13
+AMOR,Ashmore Asset Management Indon,,Pengembangan,2020-01-14
+TRIN,Perintis Triniti Properti Tbk.,,Pengembangan,2020-01-15
+POOL,Pool Advista Indonesia Tbk.,,Pengembangan,1991-05-20
+PPRO,PP Properti Tbk.,,Pengembangan,2015-05-19
+PSAB,J Resources Asia Pasifik Tbk.,,Pengembangan,2003-04-22
+SMMA,Sinarmas Multiartha Tbk.,,Pengembangan,1995-07-05
+SMMT,Golden Eagle Energy Tbk.,,Pengembangan,1997-12-01
+SMRA,Summarecon Agung Tbk.,,Utama,2013-12-12
+SMRU,SMR Utama Tbk.,,Pemantauan Khusus,2011-10-10
+SMSM,Selamat Sempurna Tbk.,,Utama,1996-09-09
+SOCI,Soechi Lines Tbk.,,Utama,2014-12-03
+SONA,Sona Topas Tourism Industry Tb,,Pengembangan,1992-07-21
+NELY,Pelayaran Nelly Dwi Putri Tbk.,,Pengembangan,2012-10-11
+NIKL,Pelat Timah Nusantara Tbk.,,Pengembangan,2009-12-14
+NIRO,City Retail Developments Tbk.,,Pengembangan,2012-09-13
+NISP,Bank OCBC NISP Tbk.,,Utama,1994-10-20
+NOBU,Bank Nationalnobu Tbk.,,Utama,2013-05-20
+NRCA,Nusa Raya Cipta Tbk.,,Utama,2013-06-27
+OCAP,Onix Capital Tbk.,,Pemantauan Khusus,2003-10-10
+OKAS,Ancora Indonesia Resources Tbk,,Pengembangan,2006-03-29
+BSSR,Baramulti Suksessarana Tbk.,,Utama,2012-11-08
+BSWD,Bank Of India Indonesia Tbk.,,Pengembangan,2002-05-01
+BTEK,Bumi Teknokultura Unggul Tbk,,Pengembangan,2004-05-14
+BTEL,Bakrie Telecom Tbk.,,Pemantauan Khusus,2006-02-03
+BTON,Betonjaya Manunggal Tbk.,,Pengembangan,2001-07-18
+BTPN,Bank SMBC Indonesia Tbk.,,Utama,2013-03-06
+BUDI,Budi Starch & Sweetener Tbk.,,Utama,1995-05-08
+FORU,Fortune Indonesia Tbk,,Pengembangan,2002-01-17
+FPNI,Lotte Chemical Titan Tbk.,,Pengembangan,2002-03-21
+GAMA,Aksara Global Development Tbk.,,Pengembangan,2012-07-11
+GDST,Gunawan Dianjaya Steel Tbk.,,Pengembangan,2009-12-23
+GDYR,Goodyear Indonesia Tbk.,,Pengembangan,1980-12-22
+GEMA,Gema Grahasarana Tbk.,,Pengembangan,2002-08-12
+GEMS,Golden Energy Mines Tbk.,,Utama,2011-11-17
+MNCN,Media Nusantara Citra Tbk.,,Utama,2007-06-22
+MPMX,Mitra Pinasthika Mustika Tbk.,,Utama,2013-05-29
+MPPA,Matahari Putra Prima Tbk.,,Pengembangan,1992-12-21
+MRAT,Mustika Ratu Tbk.,,Pengembangan,1995-07-27
+MREI,Maskapai Reasuransi Indonesia,,Pengembangan,1989-09-04
+MSKY,MNC Sky Vision Tbk.,,Pengembangan,2012-07-09
+MTDL,Metrodata Electronics Tbk.,,Utama,1990-04-09
+MTFN,Capitalinc Investment Tbk.,,Pengembangan,1990-04-16
+PEGE,Panca Global Kapital Tbk.,,Pengembangan,2005-06-24
+PGAS,Perusahaan Gas Negara (Persero,,Utama,2003-12-15
+PGLI,Pembangunan Graha Lestari Inda,,Pengembangan,2000-04-05
+PICO,Pelangi Indah Canindo Tbk,,Pengembangan,1996-09-23
+PJAA,Pembangunan Jaya Ancol Tbk.,,Pengembangan,2004-07-02
+PKPK,Paragon Karya Perkasa Tbk.,,Pengembangan,2007-07-11
+ASMI,Asuransi Maximus Graha Persada,,Pengembangan,2014-01-16
+ASRI,Alam Sutera Realty Tbk.,,Utama,2007-12-18
+ASRM,Asuransi Ramayana Tbk.,,Pengembangan,1990-03-19
+ASSA,Adi Sarana Armada Tbk.,,Utama,2012-11-12
+ATIC,Anabatic Technologies Tbk.,,Pengembangan,2015-07-08
+AUTO,Astra Otoparts Tbk.,,Utama,1998-06-15
+BABP,Bank MNC Internasional Tbk.,,Pengembangan,2002-07-15
+BACA,Bank Capital Indonesia Tbk.,,Utama,2007-10-04
+IPAC,Era Graharealty Tbk.,,Akselerasi,2021-06-30
+MASB,Bank Multiarta Sentosa Tbk.,,Utama,2021-06-30
+BMHS,Bundamedik Tbk.,,Utama,2021-07-06
+FLMC,Falmaco Nonwoven Industri Tbk.,,Akselerasi,2021-07-08
+NICL,PAM Mineral Tbk.,,Utama,2021-07-09
+UVCR,Trimegah Karya Pratama Tbk.,,Pengembangan,2021-07-27
+BUKA,Bukalapak.com Tbk.,,Pengembangan,2021-08-06
+AIMS,Artha Mahiya Investama Tbk.,,Pengembangan,2001-07-20
+AISA,FKS Food Sejahtera Tbk.,,Utama,1997-06-11
+AKKU,Anugerah Kagum Karya Utama Tbk,,Pengembangan,2004-11-01
+AKPI,Argha Karya Prima Industry Tbk,,Pengembangan,1992-12-18
+AKRA,AKR Corporindo Tbk.,,Utama,1994-10-03
+AKSI,Mineral Sumberdaya Mandiri Tbk,,Pengembangan,2001-07-13
+ALDO,Alkindo Naratama Tbk.,,Utama,2011-07-12
+ALKA,Alakasa Industrindo Tbk,,Pengembangan,1990-07-12
+ALMI,Alumindo Light Metal Industry,,Pengembangan,1997-01-02
+ALTO,Tri Banyan Tirta Tbk.,,Pengembangan,2012-07-10
+AMAG,Asuransi Multi Artha Guna Tbk.,,Utama,2005-12-23
+AMFG,Asahimas Flat Glass Tbk.,,Pengembangan,1995-11-08
+AMIN,Ateliers Mecaniques D Indonesi,,Pengembangan,2015-12-10
+AMRT,Sumber Alfaria Trijaya Tbk.,,Utama,2009-01-15
+ANJT,Austindo Nusantara Jaya Tbk.,,Pengembangan,2013-05-08
+ANTM,ANTAM (Persero) Tbk.,,Utama,1997-11-27
+APEX,Apexindo Pratama Duta Tbk.,,Pengembangan,2013-06-05
+APIC,Pacific Strategic Financial Tb,,Utama,2002-12-18
+APII,Arita Prima Indonesia Tbk.,,Pengembangan,2013-10-29
+APLI,Asiaplast Industries Tbk.,,Pengembangan,2000-05-01
+APLN,Agung Podomoro Land Tbk.,,Utama,2010-11-11
+ARGO,Argo Pantes Tbk,,Pengembangan,1991-01-07
+ARII,Atlas Resources Tbk.,,Pengembangan,2011-11-08
+ARNA,Arwana Citramulia Tbk.,,Utama,2001-07-17
+ARTA,Arthavest Tbk,,Pengembangan,2002-11-05
+ARTI,Ratu Prabu Energi Tbk,,Pemantauan Khusus,2003-04-30
+ARTO,Bank Jago Tbk.,,Utama,2016-01-12
+ASBI,Asuransi Bintang Tbk.,,Pengembangan,1989-11-29
+ASDM,Asuransi Dayin Mitra Tbk.,,Pengembangan,1989-12-15
+ASGR,Astra Graphia Tbk.,,Utama,1989-11-15
+ASII,Astra International Tbk.,,Utama,1990-04-04
+ASJT,Asuransi Jasa Tania Tbk.,,Pengembangan,2003-12-23
+BAJA,Saranacentral Bajatama Tbk.,,Pengembangan,2008-08-12
+BALI,Bali Towerindo Sentra Tbk.,,Utama,2014-03-13
+BAPA,Bekasi Asri Pemula Tbk.,,Pengembangan,2008-01-14
+BATA,Sepatu Bata Tbk.,,Pemantauan Khusus,1982-03-24
+BAYU,Bayu Buana Tbk,,Pengembangan,1989-10-30
+BBCA,Bank Central Asia Tbk.,,Utama,2000-05-31
+BBHI,Allo Bank Indonesia Tbk.,,Utama,2015-08-12
+BBKP,Bank KB Indonesia Tbk.,,Pengembangan,2006-07-10
+BBLD,Buana Finance Tbk.,,Pengembangan,1990-05-07
+BBMD,Bank Mestika Dharma Tbk.,,Pengembangan,2013-07-08
+BBNI,Bank Negara Indonesia (Persero,,Utama,1996-11-25
+BBRI,Bank Rakyat Indonesia (Persero,,Utama,2003-11-10
+BBRM,Pelayaran Nasional Bina Buana,,Pengembangan,2013-01-09
+BBTN,Bank Tabungan Negara (Persero),,Utama,2013-03-28
+BBYB,Bank Neo Commerce Tbk.,,Pengembangan,2015-01-13
+BCAP,MNC Kapital Indonesia Tbk.,,Utama,2001-06-08
+BCIC,Bank JTrust Indonesia Tbk.,,Pengembangan,1997-06-25
+BCIP,Bumi Citra Permai Tbk.,,Pengembangan,2009-12-11
+BDMN,Bank Danamon Indonesia Tbk.,,Utama,1989-12-06
+BEKS,Bank Pembangunan Daerah Banten,,Pengembangan,2001-07-13
+BEST,Bekasi Fajar Industrial Estate,,Utama,2012-04-10
+BFIN,BFI Finance  Indonesia Tbk.,,Utama,2014-03-10
+BGTG,Bank Ganesha Tbk.,,Utama,2016-05-12
+BHIT,MNC Asia Holding Tbk.,,Utama,1997-11-24
+BIKA,Binakarya Jaya Abadi Tbk.,,Pemantauan Khusus,2015-07-14
+BIMA,Primarindo Asia Infrastructure,,Pemantauan Khusus,1994-08-30
+BINA,Bank Ina Perdana Tbk.,,Utama,2014-01-16
+BIPI,Astrindo Nusantara Infrastrukt,,Pengembangan,2010-02-11
+BIPP,Bhuwanatala Indah Permai Tbk.,,Pengembangan,1995-10-23
+BIRD,Blue Bird Tbk.,,Utama,2014-11-05
+BISI,BISI International Tbk.,,Utama,2007-05-28
+BJBR,Bank Pembangunan Daerah Jawa B,,Utama,2010-07-08
+BJTM,Bank Pembangunan Daerah Jawa T,,Utama,2012-07-12
+BKDP,Bukit Darmo Property Tbk,,Pengembangan,2007-06-15
+BKSL,Sentul City Tbk.,,Utama,1997-07-28
+BKSW,Bank QNB Indonesia Tbk.,,Pengembangan,2002-11-21
+BLTA,Berlian Laju Tanker Tbk,,Pengembangan,1990-03-26
+BLTZ,Graha Layar Prima Tbk.,,Pengembangan,2014-04-10
+BMAS,Bank Kasikorn Indonesia Tbk.,,Utama,2013-07-11
+BMRI,Bank Mandiri (Persero) Tbk.,,Utama,2003-07-14
+BMSR,Bintang Mitra Semestaraya Tbk,,Pengembangan,1999-12-29
+BMTR,Global Mediacom Tbk.,,Utama,1995-07-17
+BNBA,Bank Bumi Arta Tbk.,,Pengembangan,2006-06-01
+BNBR,Bakrie & Brothers Tbk,,Pengembangan,1989-08-28
+BNGA,Bank CIMB Niaga Tbk.,,Utama,2013-11-21
+BRMS,Bumi Resources Minerals Tbk.,,Pengembangan,2010-12-09
+BRNA,Berlina Tbk.,,Pengembangan,1989-11-06
+BRPT,Barito Pacific Tbk.,,Utama,1993-10-01
+BSDE,Bumi Serpong Damai Tbk.,,Utama,2008-06-06
+BSIM,Bank Sinarmas Tbk.,,Utama,2010-12-13
+BUKK,Bukaka Teknik Utama Tbk.,,Pengembangan,2015-06-29
+BULL,Buana Lintas Lautan Tbk.,,Pengembangan,2011-05-23
+BUMI,Bumi Resources Tbk.,,Utama,1990-07-30
+BUVA,Bukit Uluwatu Villa Tbk.,,Pengembangan,2010-07-12
+BVIC,Bank Victoria International Tb,,Utama,2013-06-28
+BWPT,Eagle High Plantations Tbk.,,,1970-01-01
+BYAN,Bayan Resources Tbk.,,Utama,2011-12-21
+CLPI,Colorpak Indonesia Tbk.,,Pengembangan,2001-11-30
+CMNP,Citra Marga Nusaphala Persada,,Utama,1995-01-10
+CMPP,AirAsia Indonesia Tbk.,,Pemantauan Khusus,1994-12-08
+CNKO,Exploitasi Energi Indonesia Tb,,Pemantauan Khusus,2001-11-20
+CPIN,Charoen Pokphand Indonesia Tbk,,Utama,1991-03-18
+CPRO,Central Proteina Prima Tbk.,,Pengembangan,2006-11-28
+CSAP,Catur Sentosa Adiprana Tbk.,,Pengembangan,2007-12-12
+CTBN,Citra Tubindo Tbk.,,Utama,1989-11-28
+CTRA,Ciputra Development Tbk.,,Utama,1994-03-28
+CTTH,Citatah Tbk.,,Pengembangan,1996-07-03
+DART,Duta Anggada Realty Tbk.,,Pengembangan,1990-05-08
+DEFI,Danasupra Erapacific Tbk.,,Pengembangan,2001-07-06
+DEWA,Darma Henwa Tbk,,Utama,2007-09-26
+DGIK,Nusa Konstruksi Enjiniring Tbk,,Pengembangan,2007-12-19
+DILD,Intiland Development Tbk.,,Utama,1991-09-04
+DKFT,Central Omega Resources Tbk.,,Utama,1997-11-21
+DLTA,Delta Djakarta Tbk.,,Pengembangan,1984-02-27
+DMAS,Puradelta Lestari Tbk.,,Utama,2015-05-29
+DUTI,Duta Pertiwi Tbk,,Pengembangan,1994-11-02
+DVLA,Darya-Varia Laboratoria Tbk.,,Pengembangan,1994-11-11
+DYAN,Dyandra Media International Tb,,Pengembangan,2013-03-25
+ECII,Electronic City Indonesia Tbk.,,Pengembangan,2013-07-03
+EKAD,Ekadharma International Tbk.,,Pengembangan,1990-08-14
+ELSA,Elnusa Tbk.,,Utama,2008-02-06
+ELTY,Bakrieland Development Tbk.,,Pengembangan,1995-10-30
+EMDE,Megapolitan Developments Tbk.,,Pengembangan,2011-01-12
+EMTK,Elang Mahkota Teknologi Tbk.,,Utama,2010-01-12
+ENRG,Energi Mega Persada Tbk.,,Pengembangan,2004-06-07
+EPMT,Enseval Putera Megatrading Tbk,,Utama,1994-08-01
+ERAA,Erajaya Swasembada Tbk.,,Utama,2011-12-14
+ERTX,Eratex Djaja Tbk.,,Pengembangan,1990-08-21
+ESSA,ESSA Industries Indonesia Tbk.,,Utama,2012-02-01
+ESTI,Ever Shine Tex Tbk.,,Pengembangan,1992-10-13
+ETWA,Eterindo Wahanatama Tbk,,Pemantauan Khusus,1997-05-16
+EXCL,XLSMART Telecom Sejahtera Tbk.,,Utama,2005-09-29
+FAST,Fast Food Indonesia Tbk.,,Pengembangan,1993-05-11
+FASW,Fajar Surya Wisesa Tbk.,,Pengembangan,1994-12-19
+FISH,FKS Multi Agro Tbk.,,Pengembangan,2002-01-18
+FMII,Fortune Mate Indonesia Tbk,,Pengembangan,2000-06-30
+GGRM,Gudang Garam Tbk.,,Utama,1990-08-27
+GIAA,Garuda Indonesia (Persero) Tbk,,Pemantauan Khusus,2011-02-11
+GJTL,Gajah Tunggal Tbk.,,Utama,1990-05-08
+GLOB,Globe Kita Terang Tbk.,,Pemantauan Khusus,2012-07-10
+GMTD,Gowa Makassar Tourism Developm,,Pengembangan,2000-12-11
+GOLD,Visi Telekomunikasi Infrastruk,,Pengembangan,2010-07-07
+GPRA,Perdana Gapuraprima Tbk.,,Pengembangan,2007-10-10
+GSMF,Equity Development Investment,,Pengembangan,1989-10-23
+GTBO,Garda Tujuh Buana Tbk,,Pemantauan Khusus,2009-07-09
+GWSA,Greenwood Sejahtera Tbk.,,Pengembangan,2011-12-23
+GZCO,Gozco Plantations Tbk.,,Pengembangan,2008-05-15
+HADE,Himalaya Energi Perkasa Tbk.,,Pengembangan,2004-04-12
+HDFA,Radana Bhaskara Finance Tbk.,,Pengembangan,2011-05-10
+HERO,DFI Retail Nusantara Tbk.,,Pengembangan,1989-08-21
+HEXA,Hexindo Adiperkasa Tbk.,,Utama,1995-02-13
+HITS,Humpuss Intermoda Transportasi,,Pengembangan,1997-12-15
+HMSP,H.M. Sampoerna Tbk.,,Utama,1990-08-15
+HOME,Hotel Mandarine Regency Tbk.,,Pengembangan,2008-07-17
+IGAR,Champion Pacific Indonesia Tbk,,Pengembangan,1990-11-05
+IIKP,Inti Agri Resources Tbk,,Pengembangan,2002-10-14
+IKAI,Intikeramik Alamasri Industri,,Pengembangan,1997-06-04
+IKBI,Sumi Indo Kabel Tbk.,,Pengembangan,1991-01-21
+IMAS,Indomobil Sukses Internasional,,Utama,1993-11-15
+IMJS,Indomobil Multi Jasa Tbk.,,Pengembangan,2013-12-10
+INDX,Tanah Laut Tbk,,Pengembangan,2001-05-17
+INDY,Indika Energy Tbk.,,Utama,2008-06-11
+INKP,Indah Kiat Pulp & Paper Tbk.,,Utama,1990-07-16
+INPC,Bank Artha Graha Internasional,,Pengembangan,1990-08-23
+INPP,Indonesian Paradise Property T,,Pengembangan,2004-01-12
+INRU,Toba Pulp Lestari Tbk.,,Pengembangan,1990-06-18
+INTA,Intraco Penta Tbk.,,Pemantauan Khusus,1993-08-23
+INTD,Inter Delta Tbk,,Pengembangan,1989-12-18
+INTP,Indocement Tunggal Prakarsa Tb,,Utama,1989-12-05
+IPOL,Indopoly Swakarsa Industry Tbk,,Pengembangan,2010-07-09
+ISAT,Indosat Tbk.,,Utama,1994-10-19
+ISSP,Steel Pipe Industry of Indones,,Utama,2013-02-22
+ITMA,Sumber Energi Andalan Tbk.,,Pengembangan,1990-12-10
+ITMG,Indo Tambangraya Megah Tbk.,,Utama,2007-12-18
+JAWA,Jaya Agra Wattie Tbk.,,Pengembangan,2011-05-30
+JECC,Jembo Cable Company Tbk.,,Pengembangan,1992-11-18
+JIHD,Jakarta International Hotels &,,Pengembangan,1984-02-29
+JKON,Jaya Konstruksi Manggala Prata,,Utama,2007-12-04
+JPFA,Japfa Comfeed Indonesia Tbk.,,Utama,1989-10-23
+JRPT,Jaya Real Property Tbk.,,Utama,1994-06-29
+JSMR,Jasa Marga (Persero) Tbk.,,Utama,2013-09-30
+JSPT,Jakarta Setiabudi Internasiona,,Utama,1998-01-12
+JTPE,Jasuindo Tiga Perkasa Tbk.,,Utama,2002-04-16
+KAEF,Kimia Farma (Persero) Tbk.,,Pengembangan,2001-07-04
+KARW,Meratus Jasa Prima Tbk.,,Pemantauan Khusus,1994-12-20
+KBLI,KMI Wire & Cable Tbk.,,Utama,1992-07-06
+KBLM,Kabelindo Murni Tbk.,,Pengembangan,1992-06-01
+KBLV,First Media Tbk.,,Pengembangan,2000-02-25
+KBRI,Kertas Basuki Rachmat Indonesi,,Pemantauan Khusus,2008-07-11
+KDSI,Kedawung Setia Industrial Tbk.,,Pengembangan,1996-07-29
+KIAS,Keramika Indonesia Assosiasi T,,Pengembangan,1994-12-08
+KICI,Kedaung Indah Can Tbk,,Pengembangan,1993-10-28
+KIJA,Kawasan Industri Jababeka Tbk.,,Utama,1995-01-10
+KKGI,Resource Alam Indonesia Tbk.,,Utama,1991-07-01
+KLBF,Kalbe Farma Tbk.,,Utama,1991-07-30
+KOBX,Kobexindo Tractors Tbk.,,Pengembangan,2012-07-05
+KOIN,Kokoh Inti Arebama Tbk,,Pemantauan Khusus,2008-04-09
+KONI,Perdana Bangun Pusaka Tbk,,Pengembangan,1995-08-22
+KOPI,Mitra Energi Persada Tbk.,,Pengembangan,2015-05-04
+KPIG,MNC Tourism Indonesia Tbk.,,Utama,2000-03-30
+KRAS,Krakatau Steel (Persero) Tbk.,,Pengembangan,2010-11-10
+KREN,Quantum Clovera Investama Tbk.,,Pengembangan,2002-06-28
+LAPD,JSI Sinergi Internasional Tbk.,,Pemantauan Khusus,2001-07-17
+LEAD,Logindo Samudramakmur Tbk.,,Pengembangan,2013-12-11
+LINK,Link Net Tbk.,,Pengembangan,2014-06-02
+LION,Lion Metal Works Tbk.,,Pengembangan,1993-08-20
+LMPI,Langgeng Makmur Industri Tbk.,,Pengembangan,1994-10-17
+LMSH,Lionmesh Prima Tbk.,,Pengembangan,1990-06-04
+LPCK,Lippo Cikarang Tbk,,Utama,1997-07-24
+LPGI,Lippo General Insurance Tbk.,,Pengembangan,1997-07-22
+LPIN,Multi Prima Sejahtera Tbk,,Pengembangan,1990-02-05
+LPKR,Lippo Karawaci Tbk.,,Utama,1996-06-28
+LPLI,Star Pacific Tbk,,Pengembangan,1989-10-23
+LPPF,MDS Retailing Tbk.,,Utama,1989-10-09
+LPPS,Lenox Pasifik Investama Tbk.,,Pengembangan,1994-03-28
+LRNA,Eka Sari Lorena Transport Tbk.,,Pengembangan,2014-04-15
+LSIP,PP London Sumatra Indonesia Tb,,Utama,1996-07-05
+LTLS,Lautan Luas Tbk.,,Utama,2013-06-20
+MAGP,Multi Agro Gemilang Plantation,,Pengembangan,2013-01-16
+MAIN,Malindo Feedmill Tbk.,,Utama,2006-02-10
+MAPI,Mitra Adiperkasa Tbk.,,Utama,2004-11-10
+MAYA,Bank Mayapada Internasional Tb,,Utama,1997-08-29
+MBAP,Mitrabara Adiperdana Tbk.,,Pengembangan,2014-07-10
+MBSS,Mitrabahtera Segara Sejati Tbk,,Utama,2011-04-06
+MBTO,Martina Berto Tbk.,,Pengembangan,2011-01-13
+MCOR,Bank China Construction Bank I,,Utama,2007-07-03
+MDIA,Intermedia Capital Tbk.,,Pengembangan,2014-04-11
+MDKA,Merdeka Copper Gold Tbk.,,Utama,2015-06-19
+MDLN,Modernland Realty Tbk.,,Pengembangan,1993-01-18
+MDRN,Modern Internasional Tbk.,,Pemantauan Khusus,1991-07-16
+MEDC,Medco Energi Internasional Tbk,,Utama,1994-10-12
+MEGA,Bank Mega Tbk.,,Utama,2000-04-17
+MERK,Merck Tbk.,,Utama,1981-07-23
+META,Nusantara Infrastructure Tbk.,,Pengembangan,2001-07-18
+MFMI,Multifiling Mitra Indonesia Tb,,Pengembangan,2010-12-29
+MGNA,Magna Investama Mandiri Tbk.,,Pengembangan,2014-07-08
+MICE,Multi Indocitra Tbk.,,Pengembangan,2005-12-21
+MIDI,Midi Utama Indonesia Tbk.,,Utama,2010-11-30
+MIKA,Mitra Keluarga Karyasehat Tbk.,,Utama,2015-03-24
+MIRA,Mitra International Resources,,Pengembangan,1997-01-30
+MITI,Mitra Investindo Tbk.,,Pengembangan,1997-07-16
+MKPI,Metropolitan Kentjana Tbk.,,Pengembangan,2009-07-10
+MLBI,Multi Bintang Indonesia Tbk.,,Utama,1981-12-15
+MLIA,Mulia Industrindo Tbk,,Pengembangan,1994-01-17
+MLPL,Multipolar Tbk.,,Utama,1989-11-06
+MLPT,Multipolar Technology Tbk.,,Utama,2013-07-08
+MMLP,Mega Manunggal Property Tbk.,,Pengembangan,2015-06-12
+MTLA,Metropolitan Land Tbk.,,Utama,2011-06-20
+MTSM,Metro Realty Tbk.,,Pengembangan,1992-01-08
+MYOH,Samindo Resources Tbk.,,Utama,2000-07-27
+MYOR,Mayora Indah Tbk.,,Utama,1990-07-04
+MYTX,Asia Pacific Investama Tbk.,,Pemantauan Khusus,1989-10-10
+OMRE,Indonesia Prima Property Tbk,,Pengembangan,1994-08-22
+PADI,Minna Padi Investama Sekuritas,,Pengembangan,2012-01-09
+PALM,Provident Investasi Bersama Tb,,Utama,2012-10-08
+PANR,Panorama Sentrawisata Tbk.,,Pengembangan,2001-09-18
+PANS,Panin Sekuritas Tbk.,,Utama,2000-05-31
+PBRX,Pan Brothers Tbk.,,Pengembangan,1990-08-16
+PDES,Destinasi Tirta Nusantara Tbk,,Pengembangan,2008-07-08
+PLIN,Plaza Indonesia Realty Tbk.,,Pengembangan,1992-06-15
+PNBN,Bank Pan Indonesia Tbk,,Utama,1982-12-29
+PNBS,Bank Panin Dubai Syariah Tbk.,,Pengembangan,2014-01-15
+PNIN,Paninvest Tbk.,,Utama,1983-09-20
+PNLF,Panin Financial Tbk.,,Utama,1983-06-14
+PNSE,Pudjiadi & Sons Tbk.,,Pengembangan,1990-05-01
+POLY,Asia Pacific Fibers Tbk,,Pemantauan Khusus,1991-03-12
+PSDN,Prasidha Aneka Niaga Tbk,,Pengembangan,1994-10-18
+PSKT,Red Planet Indonesia Tbk.,,Pengembangan,1995-09-19
+PTBA,Bukit Asam (Persero) Tbk.,,Utama,2002-12-23
+PTIS,Indo Straits Tbk.,,Pengembangan,2011-07-12
+PTPP,PP (Persero) Tbk.,,Pengembangan,2013-03-20
+PTRO,Petrosea Tbk.,,Utama,1990-05-21
+PTSN,Sat Nusapersada Tbk,,Pengembangan,2007-11-08
+PTSP,Pioneerindo Gourmet Internatio,,Pengembangan,1994-05-30
+PUDP,Pudjiadi Prestige Tbk.,,Pengembangan,1994-11-18
+PWON,Pakuwon Jati Tbk.,,Utama,1989-10-09
+PYFA,Pyridam Farma Tbk,,Pengembangan,2001-10-16
+RAJA,Rukun Raharja Tbk.,,Utama,2006-04-19
+RALS,Ramayana Lestari Sentosa Tbk.,,Utama,1996-07-24
+RANC,Supra Boga Lestari Tbk.,,Pengembangan,2012-06-07
+RBMS,Ristia Bintang Mahkotasejati T,,Pengembangan,1997-12-19
+RDTX,Roda Vivatex Tbk,,Pengembangan,1990-05-14
+RELI,Reliance Sekuritas Indonesia T,,Pengembangan,2005-07-13
+RICY,Ricky Putra Globalindo Tbk,,Pengembangan,1998-01-22
+RIGS,Rig Tenders Indonesia Tbk.,,Pengembangan,1990-03-05
+RIMO,Rimo International Lestari Tbk,,Pengembangan,2000-11-10
+RODA,Pikko Land Development Tbk.,,Pengembangan,2001-10-22
+ROTI,Nippon Indosari Corpindo Tbk.,,Pengembangan,2013-06-12
+RUIS,Radiant Utama Interinsco Tbk.,,Pengembangan,2006-07-12
+SAFE,Steady Safe Tbk,,Pengembangan,1994-08-15
+SAME,Sarana Meditama Metropolitan T,,Pengembangan,2013-01-11
+SCCO,Supreme Cable Manufacturing &,,Pengembangan,1982-07-20
+SCMA,Surya Citra Media Tbk.,,Utama,2002-07-16
+SCPI,Organon Pharma Indonesia Tbk.,,Pengembangan,1990-06-08
+SDMU,Sidomulyo Selaras Tbk.,,Pengembangan,2011-07-12
+SDPC,Millennium Pharmacon Internati,,Pengembangan,1990-05-07
+SDRA,Bank Woori Saudara Indonesia 1,,Pengembangan,2006-12-15
+SGRO,Prime Agri Resources Tbk.,,Utama,2007-06-18
+SHID,Hotel Sahid Jaya International,,Pengembangan,1990-05-08
+SMAR,Sinar Mas Agro Resources and T,,Utama,1992-11-20
+SMBR,Semen Baturaja (Persero) Tbk.,,Pengembangan,2013-06-28
+SMCB,Solusi Bangun Indonesia Tbk.,,Pengembangan,1977-08-10
+SMDM,Suryamas Dutamakmur Tbk.,,Pengembangan,1995-10-12
+SMDR,Samudera Indonesia  Tbk.,,Utama,1999-07-05
+SMGR,Semen Indonesia (Persero) Tbk.,,Utama,2017-06-21
+SPMA,Suparma Tbk.,,Pengembangan,1994-11-16
+SQMI,Wilton Makmur Indonesia Tbk.,,Pengembangan,2004-07-15
+SRAJ,Sejahteraraya Anugrahjaya Tbk.,,Pengembangan,2011-04-11
+SRSN,Indo Acidatama Tbk,,Pengembangan,1993-01-11
+SRTG,Saratoga Investama Sedaya Tbk.,,Utama,2013-06-26
+SSIA,Surya Semesta Internusa Tbk.,,Utama,1997-03-27
+TALF,Tunas Alfin Tbk.,,Pengembangan,2014-01-17
+TARA,Agung Semesta Sejahtera Tbk.,,Pengembangan,2014-07-11
+TAXI,Express Transindo Utama Tbk.,,Pengembangan,2014-06-25
+TBIG,Tower Bersama Infrastructure T,,Utama,2013-12-13
+TBLA,Tunas Baru Lampung Tbk.,,Utama,2000-02-14
+TBMS,Tembaga Mulia Semanan Tbk.,,Pengembangan,1990-05-23
+TCID,Mandom Indonesia Tbk.,,Pengembangan,1993-09-30
+TFCO,Tifico Fiber Indonesia Tbk.,,Pengembangan,1980-02-26
+TGKA,Tigaraksa Satria Tbk.,,Pengembangan,1990-06-11
+TIFA,KDB Tifa Finance Tbk.,,Pengembangan,2011-07-08
+TINS,TIMAH (Persero) Tbk.,,Utama,1995-10-19
+TIRA,Tira Austenite Tbk,,Pengembangan,1993-07-27
+TIRT,Tirta Mahakam Resources Tbk,,Pengembangan,1999-12-13
+TKIM,Pabrik Kertas Tjiwi Kimia Tbk.,,Utama,1990-04-03
+TLKM,Telkom Indonesia (Persero) Tbk,,Utama,2015-06-24
+TMAS,Temas Tbk.,,Utama,2003-07-09
+TMPO,Tempo Intimedia Tbk.,,Pengembangan,2001-01-08
+TOBA,TBS Energi Utama Tbk.,,Utama,2012-07-06
+TOTL,Total Bangun Persada Tbk.,,Utama,2006-07-25
+TRIM,Trimegah Sekuritas Indonesia T,,Utama,2000-01-31
+TRIO,Trikomsel Oke Tbk.,,Pemantauan Khusus,2009-04-14
+TRIS,Trisula International Tbk.,,Pengembangan,2012-06-28
+TRST,Trias Sentosa Tbk.,,Pengembangan,1990-07-02
+TRUS,Trust Finance Indonesia Tbk,,Pengembangan,2002-11-28
+TSPC,Tempo Scan Pacific Tbk.,,Utama,1994-06-17
+ULTJ,Ultrajaya Milk Industry & Trad,,Utama,1990-07-02
+UNIC,Unggul Indah Cahaya Tbk.,,Pengembangan,1989-11-06
+UNSP,Bakrie Sumatera Plantations Tb,,Pengembangan,1990-03-06
+UNTR,United Tractors Tbk.,,Utama,1989-09-19
+UNVR,Unilever Indonesia Tbk.,,Utama,1982-01-11
+VICO,Victoria Investama Tbk.,,Utama,2013-07-08
+VINS,Victoria Insurance Tbk.,,Pengembangan,2015-09-28
+VIVA,Visi Media Asia Tbk.,,Pengembangan,2011-11-21
+VOKS,Voksel Electric Tbk.,,Pengembangan,1990-12-20
+VRNA,Mizuho Leasing Indonesia Tbk.,,Pengembangan,2008-06-25
+WAPO,Wahana Pronatural Tbk.,,Pengembangan,2001-06-22
+WEHA,WEHA Transportasi Indonesia Tb,,Pengembangan,2007-05-31
+WICO,Wicaksana Overseas Internation,,Pemantauan Khusus,1994-08-08
+WIIM,Wismilak Inti Makmur Tbk.,,Utama,2012-12-18
+WIKA,Wijaya Karya (Persero) Tbk.,,Pengembangan,2007-10-29
+WINS,Wintermar Offshore Marine Tbk.,,Utama,2010-11-29
+WOMF,Wahana Ottomitra Multiartha Tb,,Pengembangan,2014-06-26
+WSKT,Waskita Karya (Persero) Tbk.,,Pengembangan,2014-11-19
+WTON,Wijaya Karya Beton Tbk.,,Utama,2014-04-08
+YPAS,Yanaprima Hastapersada Tbk,,Pengembangan,2008-03-05
+YULE,Yulie Sekuritas Indonesia Tbk.,,Pengembangan,2004-12-10
+ZBRA,Dosni Roha Indonesia Tbk.,,Pemantauan Khusus,1991-08-01
+SHIP,Sillo Maritime Perdana Tbk.,,Utama,2016-06-16
+CASA,Capital Financial Indonesia Tb,,Pengembangan,2016-07-19
+DAYA,Duta Intidaya Tbk.,,Pengembangan,2016-06-28
+DPUM,Dua Putra Utama Makmur Tbk.,,Pengembangan,2015-12-08
+IDPR,Indonesia Pondasi Raya Tbk.,,Pengembangan,2015-12-10
+JGLE,Graha Andrasentra Propertindo,,Pengembangan,2016-06-29
+KINO,Kino Indonesia Tbk.,,Pengembangan,2015-12-11
+MARI,Mahaka Radio Integra Tbk.,,Pemantauan Khusus,2016-02-11
+MKNT,Remitra Global International T,,Pengembangan,2015-10-26
+OASA,Maharaksa Biru Energi Tbk.,,Pengembangan,2016-07-18
+POWR,Cikarang Listrindo Tbk.,,Utama,2016-06-14
+INCF,Indo Komoditi Korpora Tbk.,,Pengembangan,2016-09-06
+WSBP,Waskita Beton Precast Tbk.,,Pemantauan Khusus,2016-09-20
+PBSA,Paramita Bangun Sarana Tbk.,,Utama,2016-09-28
+PRDA,Prodia Widyahusada Tbk.,,Utama,2016-12-07
+BOGA,Apollo Global Interactive Tbk.,,Pengembangan,2016-12-19
+BRIS,Bank Syariah Indonesia (Perser,,Utama,2016-11-17
+PORT,Nusantara Pelabuhan Handal Tbk,,Pengembangan,2017-03-16
+CARS,Industri dan Perdagangan Bintr,,Utama,2017-04-10
+MINA,Sanurhasta Mitra Tbk.,,Pengembangan,2017-04-28
+CLEO,Sariguna Primatirta Tbk.,,Utama,2017-05-05
+TAMU,Pelayaran Tamarin Samudra Tbk.,,Pengembangan,2017-05-10
+CSIS,Cahayasakti Investindo Sukses,,Pengembangan,2017-05-10
+TGRA,Terregra Asia Energy Tbk.,,Pemantauan Khusus,2017-05-16
+FIRE,Alfa Energi Investama Tbk.,,Pengembangan,2017-06-09
+TOPS,Totalindo Eka Persada Tbk.,,Pemantauan Khusus,2017-06-16
+KMTR,Kirana Megatara Tbk.,,Pengembangan,2017-06-19
+ARMY,Armidian Karyatama Tbk.,,Pengembangan,2017-06-21
+MAPB,MAP Boga Adiperkasa Tbk.,,Pengembangan,2017-06-21
+WOOD,Integra Indocabinet Tbk.,,Utama,2017-06-21
+HRTA,Hartadinata Abadi Tbk.,,Utama,2017-06-21
+HOKI,Buyung Poetra Sembada Tbk.,,Pengembangan,2017-06-22
+MPOW,Megapower Makmur Tbk.,,Pengembangan,2017-07-05
+MARK,Mark Dynamics Indonesia Tbk.,,Utama,2017-07-12
+NASA,Andalan Perkasa Abadi Tbk.,,Pengembangan,2017-08-07
+MDKI,Emdeki Utama Tbk.,,Pengembangan,2017-09-25
+BELL,Trisula Textile Industries Tbk,,Pengembangan,2017-10-03
+KIOS,Kioson Komersial Indonesia Tbk,,Pengembangan,2017-10-05
+GMFI,Garuda Maintenance Facility Ae,,Pengembangan,2017-10-10
+MTWI,Malacca Trust Wuwungan Insuran,,Pengembangan,2017-10-12
+ZINC,Kapuas Prima Coal Tbk.,,Pemantauan Khusus,2017-10-16
+MCAS,M Cash Integrasi Tbk.,,Pengembangan,2017-11-01
+PPRE,PP Presisi Tbk.,,Pengembangan,2017-11-24
+WEGE,Wijaya Karya Bangunan Gedung T,,Pengembangan,2017-11-30
+PSSI,IMC Pelita Logistik Tbk.,,Utama,2017-12-05
+MORA,Ekamas Mora Republik Tbk.,,Utama,2022-08-08
+DWGL,Dwi Guna Laksana Tbk.,,Pengembangan,2017-12-13
+PBID,Panca Budi Idaman Tbk.,,Utama,2017-12-13
+JMAS,Asuransi Jiwa Syariah Jasa Mit,,Pengembangan,2017-12-18
+CAMP,Campina Ice Cream Industry Tbk,,Pengembangan,2017-12-19
+IPCM,Jasa Armada Indonesia Tbk.,,Pengembangan,2017-12-22
+PCAR,Prima Cakrawala Abadi Tbk.,,Pengembangan,2017-12-29
+LCKM,LCK Global Kedaton Tbk.,,Pemantauan Khusus,2018-01-16
+BOSS,Borneo Olah Sarana Sukses Tbk.,,Pengembangan,2018-02-15
+HELI,Jaya Trishindo Tbk.,,Pengembangan,2018-03-27
+JSKY,Sky Energy Indonesia Tbk.,,Pemantauan Khusus,2018-03-28
+INPS,Indah Prakasa Sentosa Tbk.,,Pemantauan Khusus,2018-04-06
+GHON,Gihon Telekomunikasi Indonesia,,Pengembangan,2018-04-09
+DFAM,Dafam Property Indonesia Tbk.,,Pengembangan,2018-04-27
+NICK,Charnic Capital Tbk.,,Pengembangan,2018-05-02
+BTPS,Bank BTPN Syariah Tbk.,,Utama,2018-05-08
+SPTO,Surya Pertiwi Tbk.,,Utama,2018-05-14
+PRIM,Royal Prima Tbk.,,Pengembangan,2018-05-15
+HEAL,Medikaloka Hermina Tbk.,,Utama,2018-05-16
+TRUK,Guna Timur Raya Tbk.,,Pengembangan,2018-05-23
+PZZA,Sarimelati Kencana Tbk.,,Pengembangan,2018-05-23
+TUGU,Asuransi Tugu Pratama Indonesi,,Utama,2018-05-28
+MSIN,MNC Digital Entertainment Tbk.,,Utama,2018-06-08
+SWAT,Sriwahana Adityakarta Tbk.,,Pemantauan Khusus,2018-06-08
+TNCA,Trimuda Nuansa Citra Tbk.,,Pengembangan,2018-06-28
+MAPA,Map Aktif Adiperkasa Tbk.,,Utama,2018-07-05
+MGRO,Mahkota Group Tbk.,,Pengembangan,2018-07-12
+NUSA,Sinergi Megah Internusa Tbk.,,Pengembangan,2018-07-12
+FILM,MD Entertainment Tbk.,,Pengembangan,2018-08-07
+ANDI,Andira Agro Tbk.,,Pengembangan,2018-08-16
+LAND,Trimitra Propertindo Tbk.,,Pengembangan,2018-08-23
+MOLI,Madusari Murni Indah Tbk.,,Pengembangan,2018-08-30
+PANI,Pantai Indah Kapuk Dua Tbk.,,Utama,2018-09-18
+DIGI,Arkadia Digital Media Tbk.,,Pengembangan,2018-09-18
+CITY,Natura City Developments Tbk.,,Pengembangan,2018-09-28
+SAPX,Satria Antaran Prima Tbk.,,Pengembangan,2018-10-03
+SURE,Super Energy Tbk.,,Pengembangan,2018-10-05
+HKMU,HK Metals Utama Tbk.,,Pemantauan Khusus,2018-10-09
+MPRO,Maha Properti Indonesia Tbk.,,Pengembangan,2018-10-09
+GOOD,Garudafood Putra Putri Jaya Tb,,Utama,2018-10-10
+SKRN,Superkrane Mitra Utama Tbk.,,Pengembangan,2018-10-11
+YELO,Yelooo Integra Datanet Tbk.,,Pengembangan,2018-10-29
+CAKK,Cahayaputra Asa Keramik Tbk.,,Pengembangan,2018-10-31
+SATU,Kota Satu Properti Tbk.,,Pengembangan,2018-11-05
+SOSS,ALSOK Indonesia Services Tbk.,,Pengembangan,2018-11-06
+DEAL,Dewata Freightinternational Tb,,Pemantauan Khusus,2018-11-11
+POLA,Pool Advista Finance Tbk.,,Pengembangan,2018-11-16
+DIVA,Distribusi Voucher Nusantara T,,Pengembangan,2018-11-27
+LUCK,Sentral Mitra Informatika Tbk.,,Pengembangan,2018-11-28
+URBN,Urban Jakarta Propertindo Tbk.,,Pengembangan,2018-12-10
+SOTS,Satria Mega Kencana Tbk.,,Pengembangan,2018-12-10
+ZONE,Mega Perintis Tbk.,,Pengembangan,2018-12-12
+PEHA,Phapros Tbk.,,Pengembangan,2018-12-26
+FOOD,Sentra Food Indonesia Tbk.,,Pemantauan Khusus,2019-01-08
+BEEF,Estika Tata Tiara Tbk.,,Pengembangan,2019-01-10
+POLI,Pollux Hotels Group Tbk.,,Pengembangan,2019-01-10
+CLAY,Citra Putra Realty Tbk.,,Pengembangan,2019-01-18
+NATO,Olympus Strategic Indonesia Tb,,Pengembangan,2019-01-18
+JAYA,Armada Berjaya Trans Tbk.,,Pengembangan,2019-02-21
+COCO,Wahana Interfood Nusantara Tbk,,Pengembangan,2019-03-20
+MTPS,Meta Epsi Tbk.,,Pengembangan,2019-04-10
+CPRI,Capri Nusa Satu Properti Tbk.,,Pengembangan,2019-04-11
+HRME,Menteng Heritage Realty Tbk.,,Pengembangan,2019-04-12
+POSA,Bliss Properti Indonesia Tbk.,,Pemantauan Khusus,2019-05-10
+JAST,Jasnita Telekomindo Tbk.,,Pengembangan,2019-05-16
+FITT,Fortune Resources Investment T,,Pengembangan,2019-06-11
+BOLA,Bali Bintang Sejahtera Tbk.,,Utama,2019-06-17
+CCSI,Communication Cable Systems In,,Pengembangan,2019-06-18
+SFAN,Surya Fajar Capital Tbk.,,Pengembangan,2019-06-19
+POLU,Golden Flower Tbk.,,Pengembangan,2019-06-26
+KJEN,Krida Jaringan Nusantara Tbk.,,Pengembangan,2019-07-01
+KAYU,Darmi Bersaudara Tbk.,,Pemantauan Khusus,2019-07-04
+ITIC,Indonesian Tobacco Tbk.,,Pengembangan,2019-07-04
+PAMG,Bima Sakti Pertiwi Tbk.,,Pengembangan,2019-07-05
+IPTV,MNC Vision Networks Tbk.,,Pengembangan,2019-07-08
+BLUE,Berkah Prima Perkasa Tbk.,,Pengembangan,2019-07-08
+EAST,Eastparc Hotel Tbk.,,Pengembangan,2019-07-09
+LIFE,MSIG Life Insurance Indonesia,,Pengembangan,2019-07-09
+FUJI,Fuji Finance Indonesia Tbk.,,Pengembangan,2019-07-09
+KOTA,DMS Propertindo Tbk.,,Utama,2019-07-09
+GGRP,Gunung Raja Paksi Tbk.,,Pengembangan,2019-09-19
+OPMS,Optima Prima Metal Sinergi Tbk,,Pengembangan,2019-09-23
+NZIA,Nusantara Almazia Tbk.,,Pengembangan,2019-09-25
+SLIS,Gaya Abadi Sempurna Tbk.,,Pengembangan,2019-10-07
+PURE,Trinitan Metals and Minerals T,,Pemantauan Khusus,2019-10-09
+IRRA,Itama Ranoraya Tbk.,,Pengembangan,2019-10-15
+DMMX,Digital Mediatama Maxima Tbk.,,Pengembangan,2019-10-21
+SINI,Singaraja Putra Tbk.,,Pengembangan,2019-11-08
+WOWS,Ginting Jaya Energi Tbk.,,Pengembangan,2019-11-08
+ESIP,Sinergi Inti Plastindo Tbk.,,Pengembangan,2019-11-14
+TEBE,Dana Brata Luhur Tbk.,,Utama,2019-11-18
+KEJU,Mulia Boga Raya Tbk.,,Utama,2019-11-25
+PSGO,Palma Serasih Tbk.,,Utama,2019-11-25
+AGAR,Asia Sejahtera Mina Tbk.,,Pengembangan,2019-12-02
+IFSH,Ifishdeco Tbk.,,Pengembangan,2019-12-05
+REAL,Repower Asia Indonesia Tbk.,,Pengembangan,2019-12-06
+IFII,Indonesia Fibreboard Industry,,Pengembangan,2019-12-10
+PMJS,Putra Mandiri Jembar Tbk.,,Pengembangan,2019-12-18
+DMND,Diamond Food Indonesia Tbk.,,Utama,2020-01-22
+PURA,Putra Rajawali Kencana Tbk.,,Pengembangan,2020-01-29
+PTPW,Pratama Widya Tbk.,,Pengembangan,2020-02-07
+TAMA,Lancartama Sejati Tbk.,,Pengembangan,2020-02-10
+IKAN,Era Mandiri Cemerlang Tbk.,,Pengembangan,2020-02-12
+AYLS,Arkayana Lestari Grup Tbk.,,Pengembangan,2020-02-12
+DADA,Diamond Citra Propertindo Tbk.,,Pengembangan,2020-02-14
+ASPI,Andalan Sakti Primaindo Tbk.,,Pengembangan,2020-02-17
+ESTA,Esta Multi Usaha Tbk.,,Pengembangan,2020-03-09
+BESS,Batulicin Nusantara Maritim Tb,,Pengembangan,2020-03-09
+AMAN,Makmur Berkah Amanda Tbk.,,Pengembangan,2020-03-13
+CARE,Metro Healthcare Indonesia Tbk,,Pengembangan,2020-03-13
+SAMF,Saraswanti Anugerah Makmur Tbk,,Utama,2020-03-31
+KBAG,Karya Bersama Anugerah Tbk.,,Pengembangan,2020-04-08
+CBMF,Cahaya Bintang Medan Tbk.,,Pengembangan,2020-04-09
+RONY,Aracord Nusantara Group Tbk.,,Pengembangan,2020-04-09
+CSMI,Cipta Selera Murni Tbk.,,Pengembangan,2020-04-09
+BBSS,Bumi Benowo Sukses Sejahtera T,,Pengembangan,2020-04-15
+BHAT,Bhakti Multi Artha Tbk.,,Pengembangan,2020-04-15
+CASH,Cashlez Worldwide Indonesia Tb,,Akselerasi,2020-05-04
+TECH,Indosterling Technomedia Tbk.,,Pengembangan,2020-06-04
+EPAC,Megalestari Epack Sentosaraya,,Pengembangan,2020-07-01
+UANG,Pakuan Tbk.,,Pengembangan,2020-07-06
+PGUN,Pradiksi Gunatama Tbk.,,Utama,2020-07-07
+SOFA,Solusi Environment Asia Tbk.,,Akselerasi,2020-07-07
+PPGL,Prima Globalindo Logistik Tbk.,,Akselerasi,2020-07-20
+SGER,Sumber Global Energy Tbk.,,Utama,2020-08-10
+TRJA,Transkon Jaya Tbk.,,Pengembangan,2020-08-27
+PNGO,AEP Pinago Plantations Tbk.,,Pengembangan,2020-08-31
+SCNP,Selaras Citra Nusantara Perkas,,Pengembangan,2020-09-07
+BBSI,Krom Bank Indonesia Tbk.,,Pengembangan,2020-09-07
+KMDS,Kurniamitra Duta Sentosa Tbk.,,Pengembangan,2020-09-07
+PURI,Puri Global Sukses Tbk.,,Pengembangan,2020-09-08
+SOHO,Soho Global Health Tbk.,,Pengembangan,2020-09-08
+HOMI,Grand House Mulia Tbk.,,Pengembangan,2020-09-10
+ROCK,Rockfields Properti Indonesia,,Pengembangan,2020-09-10
+ENZO,Morenzo Abadi Perkasa Tbk.,,Pengembangan,2020-09-14
+PLAN,Planet Properindo Jaya Tbk.,,Akselerasi,2020-09-15
+PTDU,Djasa Ubersakti Tbk.,,Pemantauan Khusus,2020-12-08
+ATAP,Trimitra Prawara Goldland Tbk.,,Pengembangan,2020-12-11
+VICI,Victoria Care Indonesia Tbk.,,Pengembangan,2020-12-17
+PMMP,Panca Mitra Multiperdana Tbk.,,Pemantauan Khusus,2020-12-18
+BANK,Bank Aladin Syariah Tbk.,,Pengembangan,2021-02-01
+WMUU,Widodo Makmur Unggas Tbk.,,Pengembangan,2021-02-02
+UNIQ,Ulima Nitra Tbk.,,Pengembangan,2021-03-08
+BEBS,Berkah Beton Sadaya Tbk.,,Pengembangan,2021-03-10
+SNLK,Sunter Lakeside Hotel Tbk.,,Pengembangan,2021-03-29
+ZYRX,Zyrexindo Mandiri Buana Tbk.,,Pengembangan,2021-03-30
+LFLO,Imago Mulia Persada Tbk.,,Akselerasi,2021-04-07
+FIMP,Fimperkasa Utama Tbk.,,Akselerasi,2021-04-09
+TAPG,Triputra Agro Persada Tbk.,,Utama,2021-04-12
+NPGF,Nusa Palapa Gemilang Tbk.,,Pengembangan,2021-04-14
+LUCY,Lima Dua Lima Tiga Tbk.,,Akselerasi,2021-05-05
+ADCP,Adhi Commuter Properti Tbk.,,Pengembangan,2021-05-21
+HOPE,Harapan Duta Pertiwi Tbk.,,Pengembangan,2021-05-24
+MGLV,NexAI Digital Infrastruktur Tb,,Akselerasi,2021-06-08
+TRUE,Triniti Dinamik Tbk.,,Pengembangan,2021-06-10
+LABA,Green Power Group Tbk.,,Pengembangan,2021-06-10
+ARCI,Archi Indonesia Tbk.,,Utama,2021-06-28
+HAIS,Hasnur Internasional Shipping,,Pengembangan,2021-09-01
+OILS,Indo Oil Perkasa Tbk.,,Pengembangan,2021-09-06
+GPSO,Geoprima Solusi Tbk.,,Pengembangan,2021-09-06
+MCOL,Prima Andalan Mandiri Tbk.,,Utama,2021-09-07
+RSGK,Kedoya Adyaraya Tbk.,,Pengembangan,2021-09-08
+RUNS,Global Sukses Solusi Tbk.,,Akselerasi,2021-09-08
+SBMA,Surya Biru Murni Acetylene Tbk,,Pengembangan,2021-09-08
+CMNT,Cemindo Gemilang Tbk.,,Pengembangan,2021-09-08
+GTSI,GTS Internasional Tbk.,,Pengembangan,2021-09-08
+IDEA,Idea Indonesia Akademi Tbk.,,Akselerasi,2021-09-09
+KUAS,Ace Oldfields Tbk.,,Pengembangan,2021-10-25
+BOBA,Formosa Ingredient Factory Tbk,,Pengembangan,2021-11-01
+MTEL,Dayamitra Telekomunikasi Tbk.,,Utama,2021-11-22
+DEPO,Caturkarda Depo Bangunan Tbk.,,Pengembangan,2021-11-25
+BINO,Perma Plasindo Tbk.,,Pengembangan,2021-11-25
+CMRY,Cisarua Mountain Dairy Tbk.,,Utama,2021-12-06
+WGSH,Wira Global Solusi Tbk.,,Akselerasi,2021-12-06
+TAYS,Jaya Swarasa Agung Tbk.,,Pengembangan,2021-12-06
+WMPP,Widodo Makmur Perkasa Tbk.,,Pengembangan,2021-12-06
+RMKE,RMK Energy Tbk.,,Utama,2021-12-07
+OBMD,OBM Drilchem Tbk.,,Pengembangan,2021-12-08
+AVIA,Avia Avian Tbk.,,Utama,2021-12-08
+IPPE,Indo Pureco Pratama Tbk.,,Pengembangan,2021-12-09
+NASI,Wahana Inti Makmur Tbk.,,Pengembangan,2021-12-13
+BSML,Bintang Samudera Mandiri Lines,,Pengembangan,2021-12-16
+DRMA,Dharma Polimetal Tbk.,,Utama,2021-12-20
+ADMR,Alamtri Minerals Indonesia Tbk,,Utama,2022-01-03
+SEMA,Semacom Integrated Tbk.,,Pengembangan,2022-01-10
+ASLC,Autopedia Sukses Lestari Tbk.,,Pengembangan,2022-01-25
+NETV,MDTV Media Technologies Tbk.,,Pengembangan,2022-01-26
+BAUT,Mitra Angkasa Sejahtera Tbk.,,Pengembangan,2022-01-28
+ENAK,Champ Resto Indonesia Tbk.,,Pengembangan,2022-02-08
+NTBK,Nusatama Berkah Tbk.,,Pengembangan,2022-02-09
+SMKM,Sumber Mas Konstruksi Tbk.,,Akselerasi,2022-03-09
+STAA,Sumber Tani Agung Resources Tb,,Utama,2022-03-10
+NANO,Nanotech Indonesia Global Tbk.,,Akselerasi,2022-03-10
+BIKE,Bhineka Inovasi Ketahanan Ener,,Pengembangan,2022-03-21
+WIRG,WIR ASIA Tbk.,,Pengembangan,2022-04-04
+SICO,Sigma Energy Compressindo Tbk.,,Pengembangan,2022-04-08
+GOTO,GoTo Gojek Tokopedia Tbk.,,Pengembangan,2022-04-11
+TLDN,Teladan Prima Agro Tbk.,,Utama,2022-04-12
+MTMH,Murni Sadar Tbk.,,Pengembangan,2022-04-20
+WINR,Winner Nusantara Jaya Tbk.,,Pengembangan,2022-04-25
+IBOS,Indo Boga Sukses Tbk.,,Akselerasi,2022-04-25
+OLIV,Atlas Nexus Group Tbk.,,Akselerasi,2022-05-17
+ASHA,Cilacap Samudera Fishing Indus,,Pengembangan,2022-05-27
+SWID,Saraswanti Indoland Developmen,,Pengembangan,2022-07-07
+TRGU,Cerestar Indonesia Tbk.,,Pengembangan,2022-07-08
+ARKO,Arkora Hydro Tbk.,,Pengembangan,2022-07-08
+CHEM,Chemstar Indonesia Tbk.,,Pengembangan,2026-05-12
+DEWI,Dewi Shri Farmindo Tbk.,,Pengembangan,2022-07-18
+AXIO,Tera Data Indonusa Tbk.,,Pengembangan,2022-07-20
+KRYA,Bangun Karya Perkasa Jaya Tbk.,,Pengembangan,2022-07-25
+HATM,Habco Trans Maritima Tbk.,,Utama,2022-07-26
+RCCC,Utama Radar Cahaya Tbk.,,Akselerasi,2022-08-02
+GULA,Aman Agrindo Tbk.,,Pengembangan,2022-08-03
+JARR,Jhonlin Agro Raya Tbk.,,Utama,2022-08-04
+AMMS,Agung Menjangan Mas Tbk.,,Akselerasi,2022-08-04
+RAFI,Sari Kreasi Boga Tbk.,,Pengembangan,2022-08-05
+KKES,Kusuma Kemindo Sentosa Tbk.,,Pengembangan,2022-08-08
+ELPI,Pelayaran Nasional Ekalya Purn,,Utama,2022-08-08
+EURO,Estee Gold Feet Tbk.,,Akselerasi,2022-08-08
+KLIN,Klinko Karya Imaji Tbk.,,Akselerasi,2022-08-09
+TOOL,Rohartindo Nusantara Luas Tbk.,,Pengembangan,2022-08-09
+BUAH,Segar Kumala Indonesia Tbk.,,Pengembangan,2022-08-09
+CRAB,Toba Surimi Industries Tbk.,,Pengembangan,2022-08-10
+MEDS,Hetzer Medical Indonesia Tbk.,,Pengembangan,2022-08-10
+COAL,Black Diamond Resources Tbk.,,Pemantauan Khusus,2022-09-07
+PRAY,Famon Awal Bros Sedaya Tbk.,,Utama,2022-11-08
+CBUT,Citra Borneo Utama Tbk.,,Utama,2022-11-08
+BELI,Global Digital Niaga Tbk.,,Pengembangan,2022-11-08
+MKTR,Menthobi Karyatama Raya Tbk.,,Utama,2022-11-08
+OMED,Jayamas Medica Industri Tbk.,,Utama,2022-11-08
+BSBK,Wulandari Bangun Laksana Tbk.,,Pengembangan,2022-11-08
+PDPP,Primadaya Plastisindo Tbk.,,Pengembangan,2022-11-09
+KDTN,Puri Sentul Permai Tbk.,,Pengembangan,2022-11-09
+ZATA,Bersama Zatta Jaya Tbk.,,Pengembangan,2022-11-10
+NINE,Techno9 Indonesia Tbk.,,Akselerasi,2022-12-05
+MMIX,Multi Medika Internasional Tbk,,Pengembangan,2022-12-06
+PADA,Personel Alih Daya Tbk.,,Pengembangan,2022-12-08
+ISAP,Isra Presisi Indonesia Tbk.,,Akselerasi,2022-12-09
+VTNY,Venteny Fortuna International,,Pengembangan,2022-12-15
+SOUL,Mitra Tirta Buwana Tbk.,,Akselerasi,2023-01-06
+ELIT,Data Sinergitama Jaya Tbk.,,Pengembangan,2023-01-06
+BEER,Jobubu Jarum Minahasa Tbk.,,Pengembangan,2023-01-06
+CBPE,Citra Buana Prasida Tbk.,,Pengembangan,2023-01-06
+SUNI,Sunindo Pratama Tbk.,,Utama,2023-01-09
+CBRE,Cakra Buana Resources Energi T,,Pengembangan,2023-01-09
+WINE,Hatten Bali Tbk.,,Pengembangan,2023-01-10
+BMBL,Lavender Bina Cendikia Tbk.,,Akselerasi,2023-01-11
+PEVE,Penta Valent Tbk.,,Pengembangan,2023-01-24
+LAJU,Jasa Berdikari Logistics Tbk.,,Pengembangan,2023-01-27
+FWCT,Wijaya Cahaya Timber Tbk.,,Pengembangan,2023-02-01
+NAYZ,Hassana Boga Sejahtera Tbk.,,Akselerasi,2023-02-06
+IRSX,Folago Global Nusantara Tbk.,,Pengembangan,2023-02-07
+PACK,Abadi Nusantara Hijau Investam,,Akselerasi,2023-02-08
+VAST,Vastland Indonesia Tbk.,,Pengembangan,2023-02-08
+CHIP,Pelita Teknologi Global Tbk.,,Akselerasi,2023-02-08
+SAGE,Saptausaha Gemilangindah Tbk.,,Pengembangan,2023-03-08
+TRON,Teknologi Karya Digital Nusa T,,Pengembangan,2023-03-08
+CUAN,Petrindo Jaya Kreasi Tbk.,,Utama,2023-03-08
+NSSS,Nusantara Sawit Sejahtera Tbk.,,Pengembangan,2023-03-10
+GTRA,Grahaprima Suksesmandiri Tbk.,,Pengembangan,2023-03-30
+HAJJ,Arsy Buana Travelindo Tbk.,,Akselerasi,2023-04-05
+PIPA,Oxala Energy International Tbk,,Pengembangan,2023-04-10
+NCKL,Trimegah Bangun Persada Tbk.,,Utama,2023-04-12
+MENN,Menn Teknologi Indonesia Tbk.,,Pemantauan Khusus,2023-04-18
+AWAN,Era Digital Media Tbk.,,Pengembangan,2023-04-18
+MBMA,Merdeka Battery Materials Tbk.,,,2023-04-18
+RAAM,Tripar Multivision Plus Tbk.,,Pengembangan,2023-05-08
+DOOH,Era Media Sejahtera Tbk.,,Pengembangan,2023-05-08
+JATI,Informasi Teknologi Indonesia,,Pengembangan,2023-05-08
+TYRE,King Tire Indonesia Tbk.,,Pengembangan,2023-05-08
+MPXL,MPX Logistics International Tb,,Pengembangan,2023-05-09
+SMIL,Sarana Mitra Luas Tbk.,,Pengembangan,2023-05-12
+KLAS,Pelayaran Kurnia Lautan Semest,,Pengembangan,2023-06-12
+MAXI,Maxindo Karya Anugerah Tbk.,,Pengembangan,2023-06-12
+INET,Sinergi Inti Andalan Prima Tbk,,Pengembangan,2023-07-24
+MAHA,Mandiri Herindo Adiperkasa Tbk,,Utama,2023-07-25
+RMKO,Royaltama Mulia Kontraktorindo,,Pengembangan,2023-07-31
+CNMA,Nusantara Sejahtera Raya Tbk.,,Utama,2023-08-02
+FOLK,Multi Garam Utama Tbk.,,Pengembangan,2023-08-07
+HBAT,Minahasa Membangun Hebat Tbk.,,Akselerasi,2023-08-07
+GRIA,Ingria Pratama Capitalindo Tbk,,Pengembangan,2023-08-08
+PPRI,Paperocks Indonesia Tbk.,,Pengembangan,2023-08-08
+ERAL,Sinar Eka Selaras Tbk.,,Utama,2023-08-08
+CYBR,ITSEC Asia Tbk.,,Pengembangan,2023-08-08
+MUTU,Mutuagung Lestari Tbk.,,Pengembangan,2023-08-09
+LMAX,Lupromax Pelumas Indonesia Tbk,,Akselerasi,2023-08-09
+HUMI,Humpuss Maritim Internasional,,Pengembangan,2023-08-09
+MSIE,Multisarana Intan Eduka Tbk.,,Akselerasi,2023-08-10
+RSCH,Charlie Hospital Semarang Tbk.,,Pengembangan,2023-08-28
+BABY,Multitrend Indo Tbk.,,Pengembangan,2023-09-07
+AEGS,Anugerah Spareparts Sejahtera,,Akselerasi,2023-09-11
+IOTF,Sumber Sinergi Makmur Tbk.,,Pengembangan,2023-10-06
+KOCI,Kokoh Exa Nusantara Tbk.,,Pengembangan,2023-10-07
+PTPS,Pulau Subur Tbk.,,Pengembangan,2023-10-09
+BREN,Barito Renewables Energy Tbk.,,Utama,2023-10-09
+STRK,Lovina Beach Brewery Tbk.,,Pengembangan,2023-10-10
+KOKA,Koka Indonesia Tbk.,,Pengembangan,2023-10-11
+LOPI,Logisticsplus International Tb,,Akselerasi,2023-10-11
+UDNG,Agro Bahari Nusantara Tbk.,,Akselerasi,2023-10-31
+RGAS,Kian Santang Muliatama Tbk.,,Pengembangan,2023-11-08
+MSTI,Mastersystem Infotama Tbk.,,Utama,2023-11-08
+IKPM,Ikapharmindo Putramas Tbk.,,Pengembangan,2023-11-08
+AYAM,Janu Putra Sejahtera Tbk.,,Pengembangan,2023-11-30
+SURI,Maja Agung Latexindo Tbk.,,Pengembangan,2023-12-07
+ASLI,Asri Karya Lestari Tbk.,,Pengembangan,2024-01-05
+GRPH,Griptha Putra Persada Tbk.,,Pengembangan,2024-01-17
+SMGA,Sumber Mineral Global Abadi Tb,,Pengembangan,2024-01-30
+UNTD,Terang Dunia Internusa Tbk.,,Pengembangan,2024-02-07
+TOSK,Topindo Solusi Komunika Tbk.,,Pengembangan,2024-02-07
+MPIX,Mitra Pedagang Indonesia Tbk.,,Pengembangan,2024-02-07
+ALII,Ancara Logistics Indonesia Tbk,,Utama,2024-02-07
+MKAP,Multikarya Asia Pasifik Raya T,,Pengembangan,2024-02-12
+MEJA,Harta Djaya Karya Tbk.,,Akselerasi,2024-02-12
+LIVE,Homeco Victoria Makmur Tbk.,,Pengembangan,2024-02-12
+HYGN,Ecocare Indo Pasifik Tbk.,,Pengembangan,2024-02-13
+BAIK,Bersama Mencapai Puncak Tbk.,,Pengembangan,2024-02-15
+VISI,Satu Visi Putra Tbk.,,Pengembangan,2024-02-27
+AREA,Dunia Virtual Online Tbk.,,Pengembangan,2024-04-01
+MHKI,Multi Hanna Kreasindo Tbk.,,Pengembangan,2024-04-16
+ATLA,Atlantis Subsea Indonesia Tbk.,,Pengembangan,2024-04-16
+DATA,Remala Abadi Tbk.,,Pengembangan,2024-05-07
+SOLA,Xolare RCR Energy Tbk.,,Pengembangan,2024-05-08
+BATR,Benteng Api Technic Tbk.,,Pengembangan,2024-06-10
+SPRE,Soraya Berjaya Indonesia Tbk.,,Akselerasi,2024-07-03
+PART,Cipta Perdana Lancar Tbk.,,Pengembangan,2024-07-05
+GOLF,Intra Golflink Resorts Tbk.,,Utama,2024-07-08
+ISEA,Indo American Seafoods Tbk.,,Pengembangan,2024-07-08
+BLES,Superior Prima Sukses Tbk.,,Pengembangan,2024-07-08
+GUNA,Gunanusa Eramandiri Tbk.,,Pengembangan,2024-07-09
+LABS,UBC Medical Indonesia Tbk.,,Pengembangan,2024-07-10
+DOSS,Global Sukses Digital Tbk.,,Pengembangan,2024-08-07
+NEST,Esta Indonesia Tbk.,,Pengembangan,2024-08-08
+PTMR,Master Print Tbk.,,Pengembangan,2024-10-08
+VERN,Verona Indah Pictures Tbk.,,Pengembangan,2024-10-08
+DAAZ,Daaz Bara Lestari Tbk.,,Utama,2024-11-11
+BOAT,Newport Marine Services Tbk.,,Pengembangan,2024-11-12
+NAIK,Adiwarna Anugerah Abadi Tbk.,,Pengembangan,2024-11-13
+AADI,Adaro Andalan Indonesia Tbk.,,Utama,2024-12-05
+MDIY,Daya Intiguna Yasa Tbk.,,Utama,2024-12-19
+KSIX,Kentanix Supra International T,,Pengembangan,2025-01-08
+RATU,Raharja Energi Cepu Tbk.,,Utama,2025-01-08
+YOII,Asuransi Digital Bersama Tbk.,,Pengembangan,2025-01-08
+HGII,Hero Global Investment Tbk.,,Pengembangan,2025-01-09
+BRRC,Raja Roti Cemerlang Tbk.,,Pengembangan,2025-01-09
+DGWG,Delta Giri Wacana Tbk.,,Utama,2025-01-13
+CBDK,Bangun Kosambi Sukses Tbk.,,Utama,2025-01-13
+OBAT,Brigit Biofarmaka Teknologi Tb,,Pengembangan,2025-01-13
+MINE,Sinar Terang Mandiri Tbk.,,Pengembangan,2025-03-10
+KAQI,Jantra Grupo Indonesia Tbk.,,Pengembangan,2025-03-10
+YUPI,Yupi Indo Jelly Gum Tbk.,,Utama,2025-03-25
+FORE,Fore Kopi Indonesia Tbk.,,Pengembangan,2025-04-14
+MDLA,Medela Potentia Tbk.,,Utama,2025-04-15
+DKHH,Cipta Sarana Medika Tbk.,,Pengembangan,2025-05-08
+ASPR,Asia Pramulia Tbk.,,Pengembangan,2025-07-08
+PSAT,Pancaran Samudera Transport Tb,,Pengembangan,2025-07-08
+COIN,Indokripto Koin Semesta Tbk.,,Pengembangan,2025-07-09
+CDIA,Chandra Daya Investasi Tbk.,,Pengembangan,2025-07-09
+BLOG,Trimitra Trans Persada Tbk.,,Utama,2025-07-10
+MERI,Merry Riana Edukasi Tbk.,,Pengembangan,2025-07-10
+CHEK,Diastika Biotekindo Tbk.,,Pengembangan,2025-07-10
+PMUI,Prima Multi Usaha Indonesia Tb,,Pengembangan,2025-07-10
+EMAS,Merdeka Gold Resources Tbk.,,Pengembangan,2025-09-23
+PJHB,Pelayaran Jaya Hidup Baru Tbk.,,Pengembangan,2025-11-06
+RLCO,Abadi Lestari Indonesia Tbk.,,Pengembangan,2025-12-08
+SUPA,Super Bank Indonesia Tbk.,,Pengembangan,2025-12-17
+WBSA,BSA Logistics Indonesia Tbk.,,Pengembangan,2026-04-10
+JECX,Nitrasanata Dharma Tbk.,,Utama,2026-07-07
+JELI,Niramas Utama Tbk.,,Pengembangan,2026-07-07
+EMMI,Esa Medika Mandiri Tbk.,,Pengembangan,2026-07-08
+BACH,Bach Multi Global Tbk.,,Utama,2026-07-08
+PRDL,Prodia Diagnostic Line Tbk.,,Pengembangan,2026-07-09
+RANS,Rans Entertainmen Indonesia Tb,,Pengembangan,2026-07-10
+TOTO,Surya Toto Indonesia Tbk.,,Pengembangan,1990-10-30
+TOWR,Sarana Menara Nusantara Tbk.,,Utama,2010-03-08
+TPIA,Chandra Asri Pacific Tbk.,,Utama,2016-12-23
+TPMA,Trans Power Marine Tbk.,,Utama,2013-02-20
+TRAM,Trada Alam Minera Tbk.,,Pengembangan,2008-09-10
+CGAS,Citra Nusantara Gemilang Tbk.,,Pengembangan,2024-01-08
+NICE,Adhi Kartiko Pratama Tbk.,,Pengembangan,2024-01-09
+MSJA,Multi Spunindo Jaya Tbk.,,Pengembangan,2024-01-10
+SMLE,Sinergi Multi Lestarindo Tbk.,,Pengembangan,2024-01-10
+ACRO,Samcro Hyosung Adilestari Tbk.,,Pengembangan,2024-01-11
+MANG,Manggung Polahraya Tbk.,,Akselerasi,2024-01-11
+WIFI,Solusi Sinergi Digital Tbk.,,Pengembangan,2020-12-30
+FAPA,FAP Agri Tbk.,,Pengembangan,2021-01-04
+DCII,DCI Indonesia Tbk.,,Pengembangan,2021-01-06
+KETR,Ketrosden Triasmitra Tbk.,,Pengembangan,2021-01-11
+DGNS,Diagnos Laboratorium Utama Tbk,,Pengembangan,2021-01-15
+UFOE,Damai Sejahtera Abadi Tbk.,,Pengembangan,2021-02-01
+VKTR,VKTR Teknologi Mobilitas Tbk.,,Pengembangan,2023-06-19
+RELF,Graha Mitra Asia Tbk.,,Akselerasi,2023-06-22
+AMMN,Amman Mineral Internasional Tb,,Utama,2023-07-07
+CRSN,Carsurin Tbk.,,Pengembangan,2023-07-10
+GRPM,Graha Prima Mentari Tbk.,,Akselerasi,2023-07-10
+WIDI,Widiant Jaya Krenindo Tbk.,,Akselerasi,2023-07-10
+TGUK,Platinum Wahab Nusantara Tbk.,,Pengembangan,2023-07-10
+HALO,Haloni Jane Tbk.,,Pengembangan,2023-02-08
+KING,Hoffmen Cleanindo Tbk.,,Akselerasi,2023-02-16
+PGEO,Pertamina Geothermal Energy Tb,,Utama,2023-02-24
+FUTR,Futura Energi Global Tbk.,,Pengembangan,2023-02-27
+HILL,Hillcon Tbk.,,Pemantauan Khusus,2023-03-01
+BDKR,Berdikari Pondasi Perkasa Tbk.,,Pengembangan,2023-03-03
+PTMP,Mitra Pack Tbk.,,Pengembangan,2023-03-06
+SSMS,Sawit Sumbermas Sarana Tbk.,,Utama,2013-12-12
+SSTM,Sunson Textile Manufacture Tbk,,Pengembangan,1997-08-20
+STAR,Calculus Global Ventures Tbk.,,Pengembangan,2011-07-13
+STTP,Siantar Top Tbk.,,Pengembangan,1996-12-16
+SULI,SLJ Global Tbk.,,Pengembangan,1994-03-21
+SUPR,Solusi Tunas Pratama Tbk.,,Pengembangan,2011-10-11
+HOTL,Saraswati Griya Lestari Tbk.,,Pemantauan Khusus,2013-01-10
+HRUM,Harum Energy Tbk.,,Utama,2010-10-06
+IATA,Karya Pacific Energy Tbk.,,Pengembangan,2006-09-13
+IBFN,Intan Baru Prana Tbk.,,Pemantauan Khusus,2014-12-22
+IBST,Inti Bangun Sejahtera Tbk.,,Pengembangan,2012-08-31
+ICBP,Indofood CBP Sukses Makmur Tbk,,Utama,2010-10-07
+ICON,Island Concepts Indonesia Tbk.,,Pengembangan,2005-07-08
+TCPI,Transcoal Pacific Tbk.,,Utama,2018-07-06
+IPCC,Indonesia Kendaraan Terminal T,,Utama,2018-07-09
+RISE,Jaya Sukses Makmur Sentosa Tbk,,Utama,2018-07-09
+BPTR,Batavia Prosperindo Trans Tbk.,,Pengembangan,2018-07-09
+POLL,Pollux Properties Indonesia Tb,,Pengembangan,2018-07-11
+NFCX,NFC Indonesia Tbk.,,Pengembangan,2018-07-12
+SIDO,Industri Jamu dan Farmasi Sido,,Utama,2013-12-18
+SILO,Siloam International Hospitals,,Utama,2013-09-12
+SIMA,Siwani Makmur Tbk,,Pemantauan Khusus,1994-06-03
+SIMP,Salim Ivomas Pratama Tbk.,,Utama,2011-06-09
+SIPD,Sreeya Sewu Indonesia Tbk.,,Pengembangan,1996-12-27
+SKBM,Sekar Bumi Tbk.,,Pengembangan,2012-09-28
+SKLT,Sekar Laut Tbk.,,Pengembangan,1993-09-08
