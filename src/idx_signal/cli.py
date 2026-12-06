@@ -206,7 +206,14 @@ def _failure_line(result) -> str:
             error = event.step_failure_data.error
             # error wraps Dagster's step error; its cause is the op's own exception.
             root = error.cause or error
-            return f"{root.cls_name}: {root.message.strip()}"
+            name = root.cls_name.rsplit(".", 1)[-1]
+            # message is Python's own "pkg.mod.Class: text"; drop that prefix
+            # (we print the short class name) and fold newlines into spaces.
+            text = root.message
+            head, sep, rest = text.partition(": ")
+            if sep and head.rsplit(".", 1)[-1] == name:
+                text = rest
+            return f"{name}: {' '.join(text.split())}"
     return "daily job failed"
 
 

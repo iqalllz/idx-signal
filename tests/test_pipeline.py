@@ -1,4 +1,5 @@
 from datetime import date
+from types import SimpleNamespace
 
 import pandas as pd
 import pytest
@@ -101,11 +102,25 @@ def test_cli_daily_failure_exit_code(calls, monkeypatch):
     monkeypatch.setattr(pipeline.prices, "update_prices", blocked)
     result = CliRunner().invoke(cli.app, ["daily", "--load-date", "2026-12-04"])
     assert result.exit_code == 1
-    assert "FetchLooksBlocked: only 3 of 900 tickers returned" in result.output
-    assert "Traceback" not in result.output
-    assert len(result.output.strip().splitlines()) == 1
+    assert result.output == "FetchLooksBlocked: only 3 of 900 tickers returned\n"
+
+
+def test_cli_daily_failure_multiline_message_is_one_line(calls, monkeypatch):
+    def broken(*args, **kwargs):
+        raise ValueError("first line\nsecond line")
+
+    monkeypatch.setattr(pipeline.prices, "update_prices", broken)
+    result = CliRunner().invoke(cli.app, ["daily", "--load-date", "2026-12-04"])
+    assert result.exit_code == 1
+    assert result.output == "ValueError: first line second line\n"
+
+
+def test_failure_line_fallback_without_failure_event():
+    no_events = SimpleNamespace(all_node_events=[])
+    assert cli._failure_line(no_events) == "daily job failed"
 
 
 def test_cli_daily_success(calls):
     result = CliRunner().invoke(cli.app, ["daily", "--load-date", "2026-12-04"])
     assert result.exit_code == 0, result.output
+    assert "Daily run succeeded." in result.output
