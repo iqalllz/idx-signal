@@ -1,0 +1,69 @@
+version: 2
+
+models:
+  - name: stg_universe
+    description: Current universe, one row per ticker, from the latest raw load only.
+    columns:
+      - name: ticker
+        description: IDX ticker code, e.g. BBCA.
+        data_tests: [unique, not_null]
+      - name: name
+        description: Company name.
+      - name: sector
+        description: Sector (varchar; currently always NULL in the raw data).
+      - name: board
+        description: Listing board; blank values are turned into NULL.
+      - name: listing_date
+        description: Date the ticker was listed.
+      - name: delisted_on
+        description: Date the ticker was delisted, NULL if still listed.
+      - name: source
+        description: Which upstream list the row came from.
+
+  - name: stg_prices
+    description: Daily price bars (stocks and the IHSG index), deduplicated so the newest load wins.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [ticker, date]
+    columns:
+      - name: ticker
+        description: IDX ticker code, or IHSG for the index.
+        data_tests: [not_null]
+      - name: date
+        description: Trading date.
+        data_tests: [not_null]
+      - name: open
+        description: Opening price (Yahoo, adjusted for splits).
+      - name: high
+        description: Highest price of the day (adjusted for splits).
+      - name: low
+        description: Lowest price of the day (adjusted for splits).
+      - name: close
+        description: Closing price (adjusted for splits, not for dividends).
+        data_tests: [not_null]
+      - name: adj_close
+        description: Close adjusted for splits and dividends.
+      - name: volume
+        description: Shares traded (bigint). 0 on padding rows of suspended stocks.
+        data_tests: [not_null]
+      - name: is_index
+        description: True for the IHSG index, false for stocks.
+      - name: load_date
+        description: Date of the raw load this row was taken from.
+
+  - name: stg_actions
+    description: Dividends and splits, deduplicated so the newest load wins.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [ticker, date]
+    columns:
+      - name: ticker
+        description: IDX ticker code.
+      - name: date
+        description: Date of the action.
+      - name: dividend
+        description: Cash dividend per share (0 if none).
+      - name: split_ratio
+        description: Split ratio (2.0 is a 2:1 split, below 1 is a reverse split).
