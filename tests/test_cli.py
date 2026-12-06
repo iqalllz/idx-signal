@@ -26,10 +26,11 @@ def test_backfill_prices_uses_latest_universe(tmp_path, monkeypatch):
     seen = {}
 
     def fake_backfill(tickers, start, end, load_date):
-        seen.update(tickers=tickers, start=start, end=end)
+        seen.update(tickers=tickers, start=start, end=end, load=load_date)
         return ["GOTO"]
 
     monkeypatch.setattr(cli, "backfill_prices", fake_backfill)
+    monkeypatch.setattr(cli, "_today", lambda: date(2026, 12, 6))
     result = runner.invoke(
         cli.app, ["backfill-prices", "--start", "2026-11-23", "--end", "2026-11-30"]
     )
@@ -38,6 +39,34 @@ def test_backfill_prices_uses_latest_universe(tmp_path, monkeypatch):
     assert seen["start"] == date(2026, 11, 23)
     assert seen["end"] == date(2026, 11, 30)
     assert "1 empty" in result.output
+    assert seen["load"] == date(2026, 12, 6)
+    assert "--load-date 2026-12-06" in result.output
+
+
+def test_backfill_prices_passes_load_date(tmp_path, monkeypatch):
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    _write_universe(["BBCA"])
+    seen = {}
+    monkeypatch.setattr(
+        cli,
+        "backfill_prices",
+        lambda tickers, start, end, load_date: seen.update(load=load_date) or [],
+    )
+    result = runner.invoke(cli.app, ["backfill-prices", "--load-date", "2026-12-01"])
+    assert result.exit_code == 0, result.output
+    assert seen["load"] == date(2026, 12, 1)
+
+
+def test_backfill_prices_rejects_bad_dates(tmp_path, monkeypatch):
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    bad = runner.invoke(cli.app, ["backfill-prices", "--start", "12/01/2021"])
+    assert bad.exit_code == 2
+    assert "12/01/2021" in bad.output
+    order = runner.invoke(
+        cli.app, ["backfill-prices", "--start", "2026-12-02", "--end", "2026-12-01"]
+    )
+    assert order.exit_code == 2
+    assert "after" in order.output
 
 
 def test_universe_command(monkeypatch):

@@ -28,6 +28,14 @@ def _today() -> date:
     return datetime.now(ZoneInfo(config.TZ)).date()
 
 
+def _parse_date(option: str, text: str) -> date:
+    """Parse YYYY-MM-DD, turning a bad value into a clean CLI error."""
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        raise typer.BadParameter(f"{option}: {text!r} is not YYYY-MM-DD") from None
+
+
 @app.command()
 def universe() -> None:
     """Fetch today's list of IDX tickers (including delisted ones) and save it."""
@@ -43,12 +51,25 @@ def backfill_prices_cmd(
     end: Annotated[
         str | None, typer.Option(help="Last day, YYYY-MM-DD; default today.")
     ] = None,
+    load_date: Annotated[
+        str | None,
+        typer.Option(
+            help="Folder date for saved files, YYYY-MM-DD; default today. "
+            "Pass the original run's date to resume an interrupted run."
+        ),
+    ] = None,
 ) -> None:
     """Download daily prices for every ticker in the latest universe plus IHSG.
 
-    Safe to rerun: tickers already saved today are skipped.
+    Tickers already saved under the same load date are skipped, so an
+    interrupted run can be resumed with --load-date set to the original date
+    (the default, today, changes at midnight Jakarta time).
     """
-    end_date = date.fromisoformat(end) if end else _today()
+    start_date = _parse_date("--start", start)
+    end_date = _parse_date("--end", end) if end else _today()
+    load = _parse_date("--load-date", load_date) if load_date else _today()
+    if start_date > end_date:
+        raise typer.BadParameter(f"--start {start_date} is after --end {end_date}")
     con = warehouse.connect()
     views = create_raw_views(con)
     # Check the view exists first: querying a missing `raw.universe` would make
@@ -74,10 +95,12 @@ def backfill_prices_cmd(
         raise typer.Exit(code=1)
 
     tickers = [r[0] for r in rows]
-    empty = backfill_prices(tickers, date.fromisoformat(start), end_date, _today())
+    empty = backfill_prices(tickers, start_date, end_date, load)
     typer.echo(
         f"Done: {len(tickers)} tickers requested, {len(empty)} empty "
-        "(expected for delisted companies)."
+        "(expected for delisted companies).\n"
+        f"load_date used: {load}. To resume an interrupted run, "
+        f"pass --load-date {load}."
     )
 
 
