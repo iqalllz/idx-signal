@@ -352,3 +352,29 @@ def test_transform_without_any_actions(tmp_path, monkeypatch):
     finally:
         con.close()
     assert factors == [(1.0,)]
+
+
+def test_transform_with_phase1_files_without_load_kind(tmp_path, monkeypatch):
+    """Phase 1 files have no load_kind at all: the views add it, rows count as full."""
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    build_raw_fixture()
+    # Drop the column from every file, as if written before Phase 3.
+    for path in (config.raw_dir()).rglob("*.parquet"):
+        frame = pd.read_parquet(path)
+        if "load_kind" in frame:
+            frame.drop(columns="load_kind").to_parquet(path, index=False)
+    result = CliRunner().invoke(cli.app, ["transform"])
+    assert result.exit_code == 0, result.output
+    con = duckdb.connect(str(config.warehouse_path()))
+    try:
+        # Newest full load per ticker wins: HHHH's 12-09 load has 5 rows; the
+        # GGGG's "daily" load (2 rows) is now its newest full load and replaces the rest.
+        counts = dict(
+            con.execute(
+                "SELECT ticker, count(*) FROM staging.stg_prices "
+                "WHERE ticker IN ('GGGG', 'HHHH', 'IIII') GROUP BY ticker"
+            ).fetchall()
+        )
+    finally:
+        con.close()
+    assert counts == {"GGGG": 2, "HHHH": 5, "IIII": 1}

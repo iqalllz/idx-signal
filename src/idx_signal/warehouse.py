@@ -10,6 +10,9 @@ import duckdb
 
 from idx_signal import config
 
+# Raw sources whose staging model reads the load_kind column.
+_LOAD_KIND_SOURCES = ("prices", "actions")
+
 
 def connect(path: Path | None = None) -> duckdb.DuckDBPyConnection:
     """Open the warehouse database (default: config.warehouse_path())."""
@@ -42,16 +45,22 @@ def create_raw_views(con: duckdb.DuckDBPyConnection) -> list[str]:
     for source in _sources_with_files():
         pattern = (config.raw_dir() / source / "*" / "*.parquet").as_posix()
         pattern = pattern.replace("'", "''")  # escape for the SQL string literal
-        con.execute(
-            f"""
-            CREATE OR REPLACE VIEW raw.{source} AS
-            SELECT *
-            FROM read_parquet(
+        read = f"""read_parquet(
                 '{pattern}',
                 hive_partitioning = true,
                 union_by_name = true
-            )
-            """
+            )"""
+        extra = ""
+        if source in _LOAD_KIND_SOURCES:
+            # Files written before Phase 3 have no load_kind. The staging models
+            # read it, so a view over only such files must still expose it (NULL
+            # = 'full' there).
+            described = con.execute(f"DESCRIBE SELECT * FROM {read}").fetchall()
+            cols = {row[0] for row in described}
+            if "load_kind" not in cols:
+                extra = ", CAST(NULL AS VARCHAR) AS load_kind"
+        con.execute(
+            f"CREATE OR REPLACE VIEW raw.{source} AS SELECT *{extra} FROM {read}"
         )
         views.append(f"raw.{source}")
     return views
@@ -80,6 +89,7 @@ def ensure_actions_view(con: duckdb.DuckDBPyConnection) -> None:
             CAST(NULL AS DATE) AS date,
             CAST(NULL AS DOUBLE) AS dividend,
             CAST(NULL AS DOUBLE) AS split_ratio,
+            CAST(NULL AS VARCHAR) AS load_kind,
             CAST(NULL AS DATE) AS load_date,
             CAST(NULL AS TIMESTAMPTZ) AS _loaded_at
         WHERE false
