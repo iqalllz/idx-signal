@@ -7,7 +7,10 @@
 -- STITCHING RULE, per ticker:
 --   1. base_load = the newest full load.
 --   2. base_end  = the last date in that load.
---   3. Keep every row of base_load, plus rows of later loads dated AFTER base_end.
+--   3. Keep every row of base_load, plus rows of later loads dated ON OR AFTER
+--      base_end. On base_end itself the newest load wins: a backfill run during
+--      trading hours stores a partial last bar there, and a later daily load must
+--      be able to correct it.
 --   4. If a date is still duplicated, the newest load_date wins (tie: _loaded_at).
 --   A ticker with no full load keeps all its daily rows (deduplicated the same
 --   way); the warn test warn_ticker_without_full_load lists those tickers.
@@ -20,7 +23,12 @@
 -- happened since: the daily fetch triggers a full reload of a ticker whenever
 -- an action falls inside its window, and that reload becomes the new base_load.
 -- So an appended row has no split/dividend after it and its basis equals the
--- base's. Older loads of a ticker are ignored once a newer full load exists.
+-- base's.
+--
+-- COVERAGE CONDITION: this guarantee holds only if each daily load's window
+-- reaches back to the ticker's base_end (otherwise an action could fall in the
+-- gap, unseen). The daily job ensures it: its window starts at the last loaded
+-- trading day, and any action inside the window forces a full reload. Older loads of a ticker are ignored once a newer full load exists.
 -- Volume is cast to bigint; is_index flags the IHSG benchmark.
 
 with prices as (
@@ -79,7 +87,7 @@ kept as (
         or prices.load_date = base_end.base_load
         or (
             prices.load_date > base_end.base_load
-            and prices.date > base_end.base_end
+            and prices.date >= base_end.base_end
         )
 
 ),

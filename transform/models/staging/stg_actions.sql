@@ -1,8 +1,8 @@
 -- One row per (ticker, date): a corporate action (dividend and/or split).
 -- Why: raw.actions keeps every load, so the same action can appear more than once.
 -- Same stitching rule as stg_prices, keyed the same way (see the header there):
--- keep the newest full load of the ticker plus actions of later loads dated after
--- that load's last date, then newest load wins per (ticker, date). A missing
+-- keep the newest full load of the ticker plus actions of later loads dated on or after
+-- that load's last date (on or after it: newest load wins on that day), then newest load wins per (ticker, date). A missing
 -- load_kind counts as 'full'.
 --
 -- Actions files exist only for tickers that have an action, so "the newest full
@@ -61,7 +61,7 @@ kept as (
         or actions.load_date = base_end.base_load
         or (
             actions.load_date > base_end.base_load
-            and actions.date > base_end.base_end
+            and actions.date >= base_end.base_end
         )
 
 ),

@@ -97,7 +97,7 @@ def test_stitch_full_plus_later_daily(built_warehouse):
         date(2026, 1, 8),
         date(2026, 1, 12),
     ]
-    assert closes[date(2026, 1, 8)] == 53.0  # the daily 99 is not after base_end
+    assert closes[date(2026, 1, 8)] == 99.0  # on base_end the newest load wins
     assert closes[date(2026, 1, 12)] == 54.0
 
 
@@ -105,13 +105,6 @@ def test_newest_full_load_wins_whole_series(built_warehouse):
     closes = _closes(built_warehouse, "HHHH")
     assert len(closes) == 5
     assert set(closes.values()) == {5.0}
-
-
-def test_missing_load_kind_treated_as_full(built_warehouse):
-    # AAAA's Phase 2 rows were written without load_kind: all 8 days survive.
-    closes = _closes(built_warehouse, "AAAA")
-    assert len(closes) == 8
-    assert closes[date(2026, 1, 5)] == 999.0
 
 
 def test_daily_only_ticker_kept(built_warehouse):
@@ -296,7 +289,9 @@ def test_warn_tests_report_expected_rows(built_warehouse):
     assert tick == [("warn", 2)]
     big_moves = [r for n, r in by_name.items() if "return_1d" in n]
     # AAAA 2026-01-06: close 101 after the reloaded close of 999 is a -90% move.
-    assert big_moves == [("warn", 1)]
+    # GGGG 2026-01-08 (53 -> 99, +87%) and 2026-01-12 (99 -> 54, -45%): the daily
+    # load's corrected 99 wins on base_end, so both neighbours jump.
+    assert big_moves == [("warn", 3)]
 
 
 def test_warns_about_ticker_without_full_load(built_warehouse):
@@ -354,7 +349,7 @@ def test_transform_without_any_actions(tmp_path, monkeypatch):
     assert factors == [(1.0,)]
 
 
-def test_transform_with_phase1_files_without_load_kind(tmp_path, monkeypatch):
+def test_missing_load_kind_treated_as_full(tmp_path, monkeypatch):
     """Phase 1 files have no load_kind at all: the views add it, rows count as full."""
     monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
     build_raw_fixture()
@@ -377,4 +372,8 @@ def test_transform_with_phase1_files_without_load_kind(tmp_path, monkeypatch):
         )
     finally:
         con.close()
+    # Distinguishes the semantics: if NULL meant 'daily', no ticker would have a
+    # base, nothing would be dropped and GGGG would keep all 5 dates (HHHH 5, IIII 1
+    # would not tell them apart). With NULL = 'full', GGGG's newest load (2 rows)
+    # is the base and its older load is ignored.
     assert counts == {"GGGG": 2, "HHHH": 5, "IIII": 1}

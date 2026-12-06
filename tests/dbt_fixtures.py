@@ -194,8 +194,8 @@ def build_raw_fixture(with_actions: bool = True) -> None:
         return frame
 
     jan = ["2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08"]
-    # GGGG: a full load, then a daily load that repeats 01-08 (with a bogus 99 that
-    # must lose) and adds 01-12 (must be kept).
+    # GGGG: a full load, then a daily load that repeats 01-08 (with a corrected 99 that
+    # must WIN: base_end itself is overridden by the newest load) and adds 01-12 (kept).
     storage.write_raw(
         _simple("GGGG", jan, [50.0, 51.0, 52.0, 53.0], "full"),
         "prices",
