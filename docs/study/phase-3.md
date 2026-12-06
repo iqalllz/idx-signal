@@ -291,13 +291,13 @@ twice at once: DuckDB allows one process on the file.
 ### 2. Open the Dagster UI
 
 ```
-uv run --with dagster-webserver dagster dev -m idx_signal.pipeline
+uv run dagster dev -m idx_signal.pipeline
 ```
 
 Open the URL it prints (usually http://localhost:3000), choose the job
 `daily_job` and look at the five ops and their order. (This was checked to
-start and serve the page. `--with dagster-webserver` is needed because the
-project installs `dagster` but not its web UI package.) Stop it with Ctrl-C.
+start and serve the page; the web UI package `dagster-webserver` is in the
+dev dependencies.) Stop it with Ctrl-C.
 Running from the UI means filling in each op's `target` and `load_date`;
 `idx daily` does that for you.
 

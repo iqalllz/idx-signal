@@ -206,12 +206,12 @@ duplicated.
 **See the job graph in the Dagster UI:**
 
 ```
-uv run --with dagster-webserver dagster dev -m idx_signal.pipeline
+uv run dagster dev -m idx_signal.pipeline
 ```
 
 Open the URL it prints (usually http://localhost:3000), pick `daily_job`, and
-look at the five steps. `--with dagster-webserver` is needed because the
-project depends on `dagster` but not on its web UI package. In the UI's launchpad you
+look at the five steps. (The web UI package, `dagster-webserver`, is in the
+dev dependencies, so `uv sync` installs it.) In the UI's launchpad you
 must supply the run config (`target`, `load_date` for each op); the easy way to
 run the job is `idx daily`.
 

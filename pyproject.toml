@@ -19,7 +19,12 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest", "responses", "ruff"]
+dev = [
+    "dagster-webserver>=1.13.32",
+    "pytest",
+    "responses",
+    "ruff",
+]
 
 [project.scripts]
 idx = "idx_signal.cli:app"
