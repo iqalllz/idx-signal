@@ -22,11 +22,14 @@ models:
 
   - name: stg_prices
     description: >
-      Daily price bars (stocks and the IHSG index), deduplicated so the newest
-      load wins per (ticker, date). Assumes each load is one full-history
-      download per ticker: if a later load re-fetched only recent days, rows
-      from different Yahoo adjustment bases would be mixed (double-adjusted
-      older rows, return jumps at the load boundary).
+      Daily price bars (stocks and the IHSG index), stitched from full and daily
+      loads. Per ticker: all rows of the newest full load (load_kind 'full' or
+      missing), plus rows of later loads dated after that load's last date; the
+      newest load wins any remaining duplicate. All rows up to the base load's
+      last date come from one download, so they share Yahoo's adjustment basis;
+      later daily rows are only appended when no action happened since (the
+      daily fetch reloads the full history when one does). A ticker with only
+      daily loads keeps them all and triggers warn_ticker_without_full_load.
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:
@@ -58,7 +61,9 @@ models:
         description: Date of the raw load this row was taken from.
 
   - name: stg_actions
-    description: Dividends and splits, deduplicated so the newest load wins.
+    description: >
+      Dividends and splits, stitched like stg_prices (newest full load plus
+      later loads dated after its last date; newest load wins duplicates).
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:

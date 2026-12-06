@@ -26,6 +26,9 @@ PRICE_COLUMNS = [
     "volume",
 ]
 ACTION_COLUMNS = ["ticker", "date", "dividend", "split_ratio"]
+# Added when a batch is written, not by reshape_download: the reshaped frames
+# stay "what Yahoo returned"; load_kind describes the load, not the data.
+LOAD_KIND_FULL = "full"
 
 _PRICE_FIELDS = {
     "Open": "open",
@@ -158,6 +161,10 @@ def _write_batch(raw, mapping, partition) -> list[str]:
     redoes the ticker instead of silently losing its actions.
     """
     prices, actions, empty = reshape_download(raw, mapping)
+    # Every backfill download is a whole history ("full"). staging uses this to
+    # tell it apart from small incremental "daily" loads (see stg_prices.sql).
+    prices["load_kind"] = LOAD_KIND_FULL
+    actions["load_kind"] = LOAD_KIND_FULL
     actions_by_ticker = dict(tuple(actions.groupby("ticker")))
     for ticker, frame in prices.groupby("ticker"):
         if ticker in actions_by_ticker:

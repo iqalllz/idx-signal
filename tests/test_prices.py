@@ -216,3 +216,11 @@ def test_backfill_resume_after_crash_on_actions_write(monkeypatch):
     monkeypatch.setattr(storage, "write_raw", real_write)
     run(["BBCA"], Div(), [])
     assert storage.raw_exists("actions", f"load_date={LOAD}", "BBCA")
+
+
+def test_write_batch_marks_full():
+    raw = make_yf_frame(symbols=["BBCA.JK"], dividends={"BBCA.JK": 10.0})
+    prices._write_batch(raw, {"BBCA.JK": "BBCA"}, f"load_date={LOAD}")
+    for source in ("prices", "actions"):
+        path = storage._raw_path(source, f"load_date={LOAD}", "BBCA")
+        assert set(pd.read_parquet(path)["load_kind"]) == {"full"}

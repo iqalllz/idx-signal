@@ -58,7 +58,17 @@ def test_stg_universe_latest_load_only_and_board_blank_to_null(built_warehouse):
     rows = built_warehouse.execute(
         "SELECT ticker, board FROM staging.stg_universe"
     ).fetchall()
-    assert {t for t, _ in rows} == {"AAAA", "BBBB", "CCCC", "DDDD", "EEEE", "FFFF"}
+    assert {t for t, _ in rows} == {
+        "AAAA",
+        "BBBB",
+        "CCCC",
+        "DDDD",
+        "EEEE",
+        "FFFF",
+        "GGGG",
+        "HHHH",
+        "IIII",
+    }
     assert dict(rows)["CCCC"] is None
 
 
@@ -67,6 +77,45 @@ def test_stg_prices_latest_load_wins(built_warehouse):
         "SELECT close FROM staging.stg_prices WHERE ticker = 'AAAA' AND date = DATE '2026-01-05'"
     ).fetchall()
     assert rows == [(999.0,)]
+
+
+def _closes(con, ticker):
+    return dict(
+        con.execute(
+            "SELECT date, close FROM staging.stg_prices WHERE ticker = ? ORDER BY date",
+            [ticker],
+        ).fetchall()
+    )
+
+
+def test_stitch_full_plus_later_daily(built_warehouse):
+    closes = _closes(built_warehouse, "GGGG")
+    assert sorted(closes) == [
+        date(2026, 1, 5),
+        date(2026, 1, 6),
+        date(2026, 1, 7),
+        date(2026, 1, 8),
+        date(2026, 1, 12),
+    ]
+    assert closes[date(2026, 1, 8)] == 53.0  # the daily 99 is not after base_end
+    assert closes[date(2026, 1, 12)] == 54.0
+
+
+def test_newest_full_load_wins_whole_series(built_warehouse):
+    closes = _closes(built_warehouse, "HHHH")
+    assert len(closes) == 5
+    assert set(closes.values()) == {5.0}
+
+
+def test_missing_load_kind_treated_as_full(built_warehouse):
+    # AAAA's Phase 2 rows were written without load_kind: all 8 days survive.
+    closes = _closes(built_warehouse, "AAAA")
+    assert len(closes) == 8
+    assert closes[date(2026, 1, 5)] == 999.0
+
+
+def test_daily_only_ticker_kept(built_warehouse):
+    assert _closes(built_warehouse, "IIII") == {date(2026, 1, 12): 7.0}
 
 
 def test_stg_types(built_warehouse):
@@ -97,7 +146,17 @@ def test_dim_company_padding_and_missing(built_warehouse):
         "FROM marts.dim_company"
     ).fetchall()
     by_ticker = {r[0]: r[1:] for r in rows}
-    assert set(by_ticker) == {"AAAA", "BBBB", "CCCC", "DDDD", "EEEE", "FFFF"}
+    assert set(by_ticker) == {
+        "AAAA",
+        "BBBB",
+        "CCCC",
+        "DDDD",
+        "EEEE",
+        "FFFF",
+        "GGGG",
+        "HHHH",
+        "IIII",
+    }
     assert by_ticker["BBBB"][0] == date(2026, 1, 15)
     assert by_ticker["BBBB"][1] == 6
     assert by_ticker["CCCC"][2] is False
@@ -240,6 +299,11 @@ def test_warn_tests_report_expected_rows(built_warehouse):
     assert big_moves == [("warn", 1)]
 
 
+def test_warns_about_ticker_without_full_load(built_warehouse):
+    # Only IIII (daily load only) has no full base.
+    assert TEST_RESULTS["warn_ticker_without_full_load"] == ("warn", 1)
+
+
 def test_models_use_portable_type_names():
     # BigQuery has no varchar/double/real/text; dbt.type_*() macros pick the name.
     forbidden = re.compile(
@@ -258,7 +322,7 @@ def test_split_without_price_row_fails_build(tmp_path, monkeypatch):
     orphan = pd.DataFrame(
         {
             "ticker": ["AAAA"],
-            "date": pd.to_datetime(["2026-01-09"]),  # holiday: no price row
+            "date": pd.to_datetime(["2026-01-16"]),  # after AAAA's last price: no row
             "dividend": [0.0],
             "split_ratio": [2.0],
         }

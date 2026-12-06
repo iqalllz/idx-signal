@@ -94,21 +94,12 @@ def build_raw_fixture(with_actions: bool = True) -> None:
             flat=(pd.Timestamp("2026-01-12"), pd.Timestamp("2026-01-13")),
         )
     )
-    # Second load of AAAA on 2026-01-05 (different values): must beat the first load.
-    prices_reload = pd.DataFrame(
-        [
-            {
-                "ticker": "AAAA",
-                "date": pd.Timestamp("2026-01-05"),
-                "open": 999.0,
-                "high": 999.0,
-                "low": 999.0,
-                "close": 999.0,
-                "adj_close": 999.0 * 0.95,
-                "volume": 1000,
-            }
-        ]
-    )
+    # Second load of AAAA on 2026-12-07: a full re-download (no load_kind column,
+    # so it counts as 'full'). Only 2026-01-05 differs (999): it must beat the first
+    # load, and the other seven days must survive the "newest full load" rule.
+    prices_reload = pd.DataFrame(_bars("AAAA", aaaa_close, aaaa_adj, [1000] * 8))
+    prices_reload.loc[0, ["open", "high", "low", "close"]] = 999.0
+    prices_reload.loc[0, "adj_close"] = 999.0 * 0.95
 
     old_universe = pd.DataFrame(
         {
@@ -123,7 +114,17 @@ def build_raw_fixture(with_actions: bool = True) -> None:
     )
     universe = pd.DataFrame(
         {
-            "ticker": ["AAAA", "BBBB", "CCCC", "DDDD", "EEEE", "FFFF"],
+            "ticker": [
+                "AAAA",
+                "BBBB",
+                "CCCC",
+                "DDDD",
+                "EEEE",
+                "FFFF",
+                "GGGG",
+                "HHHH",
+                "IIII",
+            ],
             "name": [
                 "Alpha Tbk",
                 "Beta Tbk",
@@ -131,9 +132,12 @@ def build_raw_fixture(with_actions: bool = True) -> None:
                 "Delta Tbk",
                 "Epsilon Tbk",
                 "Phi Tbk",
+                "Gimel Tbk",
+                "Heta Tbk",
+                "Iota Tbk",
             ],
-            "sector": [None] * 6,
-            "board": ["Main", "Development", "", "Main", "Main", "Main"],
+            "sector": [None] * 9,
+            "board": ["Main", "Development", "", "Main", "Main", "Main"] + ["Main"] * 3,
             "listing_date": pd.to_datetime(
                 [
                     "2000-01-01",
@@ -142,10 +146,13 @@ def build_raw_fixture(with_actions: bool = True) -> None:
                     "1999-01-01",
                     "2001-01-01",
                     "2002-01-01",
+                    "2003-01-01",
+                    "2004-01-01",
+                    "2005-01-01",
                 ]
             ),
-            "delisted_on": [pd.NaT] * 3 + [pd.Timestamp("2025-06-30")] + [pd.NaT] * 2,
-            "source": ["test"] * 6,
+            "delisted_on": [pd.NaT] * 3 + [pd.Timestamp("2025-06-30")] + [pd.NaT] * 5,
+            "source": ["test"] * 9,
         }
     )
 
@@ -168,12 +175,74 @@ def build_raw_fixture(with_actions: bool = True) -> None:
         }
     )
 
+    # Phase 3: full + daily stitching. Daily loads carry load_kind='daily'.
+    def _simple(ticker, days, closes, kind=None):
+        frame = pd.DataFrame(
+            {
+                "ticker": ticker,
+                "date": pd.to_datetime(days),
+                "open": closes,
+                "high": closes,
+                "low": closes,
+                "close": closes,
+                "adj_close": closes,
+                "volume": 1000,
+            }
+        )
+        if kind:
+            frame["load_kind"] = kind
+        return frame
+
+    jan = ["2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08"]
+    # GGGG: a full load, then a daily load that repeats 01-08 (with a bogus 99 that
+    # must lose) and adds 01-12 (must be kept).
+    storage.write_raw(
+        _simple("GGGG", jan, [50.0, 51.0, 52.0, 53.0], "full"),
+        "prices",
+        "load_date=2026-12-06",
+        "GGGG",
+    )
+    storage.write_raw(
+        _simple("GGGG", ["2026-01-08", "2026-01-12"], [99.0, 54.0], "daily"),
+        "prices",
+        "load_date=2026-12-08",
+        "GGGG",
+    )
+    # HHHH: a newer full load replaces the older one entirely (a split re-adjusted
+    # the history: 10 became 5).
+    storage.write_raw(
+        _simple("HHHH", jan, [10.0] * 4, "full"),
+        "prices",
+        "load_date=2026-12-06",
+        "HHHH",
+    )
+    storage.write_raw(
+        _simple("HHHH", jan + ["2026-01-12"], [5.0] * 5, "full"),
+        "prices",
+        "load_date=2026-12-09",
+        "HHHH",
+    )
+    # IIII: only a daily load (no full base) is kept as is.
+    storage.write_raw(
+        _simple("IIII", ["2026-01-12"], [7.0], "daily"),
+        "prices",
+        "load_date=2026-12-08",
+        "IIII",
+    )
     storage.write_raw(old_universe, "universe", "load_date=2026-12-05", "universe")
     storage.write_raw(universe, "universe", "load_date=2026-12-06", "universe")
     storage.write_raw(prices, "prices", "load_date=2026-12-06", "prices")
     storage.write_raw(prices_reload, "prices", "load_date=2026-12-07", "prices")
     if with_actions:
         storage.write_raw(actions, "actions", "load_date=2026-12-06", "actions")
+        # AAAA's 12-07 reload is a full download, so it carries AAAA's whole action
+        # history too (the newest full load is the only source for its actions).
+        storage.write_raw(
+            actions[actions["ticker"] == "AAAA"],
+            "actions",
+            "load_date=2026-12-07",
+            "actions",
+        )
 
     con = warehouse.connect()
     warehouse.create_raw_views(con)
