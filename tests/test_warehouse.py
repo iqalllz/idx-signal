@@ -48,7 +48,9 @@ def _prices(ticker, dates):
 
 
 def test_views_created_only_for_present_sources(con):
-    storage.write_raw(_universe(["BBCA"]), "universe", "load_date=2026-12-06", "universe")
+    storage.write_raw(
+        _universe(["BBCA"]), "universe", "load_date=2026-12-06", "universe"
+    )
     (config.raw_dir() / "actions").mkdir(parents=True)  # empty source dir
 
     views = warehouse.create_raw_views(con)
@@ -59,7 +61,9 @@ def test_views_created_only_for_present_sources(con):
 
 
 def test_view_reads_hive_partition_column(con):
-    storage.write_raw(_prices("BBCA", ["2026-12-01"]), "prices", "load_date=2026-12-06", "BBCA")
+    storage.write_raw(
+        _prices("BBCA", ["2026-12-01"]), "prices", "load_date=2026-12-06", "BBCA"
+    )
     warehouse.create_raw_views(con)
 
     columns = [c[0] for c in con.execute("DESCRIBE raw.prices").fetchall()]
@@ -72,7 +76,10 @@ def test_coverage_flags_ticker_without_prices(con):
         _universe(["BBCA", "XXXX"]), "universe", "load_date=2026-12-06", "universe"
     )
     storage.write_raw(
-        _prices("BBCA", ["2026-12-01", "2026-12-02"]), "prices", "load_date=2026-12-06", "BBCA"
+        _prices("BBCA", ["2026-12-01", "2026-12-02"]),
+        "prices",
+        "load_date=2026-12-06",
+        "BBCA",
     )
     warehouse.create_raw_views(con)
 
@@ -80,7 +87,9 @@ def test_coverage_flags_ticker_without_prices(con):
 
     assert bool(report.loc["BBCA", "has_prices"]) is True
     assert report.loc["BBCA", "price_rows"] == 2
-    assert pd.Timestamp(report.loc["BBCA", "last_price_date"]) == pd.Timestamp("2026-12-02")
+    assert pd.Timestamp(report.loc["BBCA", "last_price_date"]) == pd.Timestamp(
+        "2026-12-02"
+    )
     assert bool(report.loc["XXXX", "has_prices"]) is False
     assert report.loc["XXXX", "price_rows"] == 0
 
@@ -89,7 +98,9 @@ def test_coverage_uses_only_latest_universe_load(con):
     storage.write_raw(
         _universe(["OLDD", "BBCA"]), "universe", "load_date=2026-12-05", "universe"
     )
-    storage.write_raw(_universe(["BBCA"]), "universe", "load_date=2026-12-06", "universe")
+    storage.write_raw(
+        _universe(["BBCA"]), "universe", "load_date=2026-12-06", "universe"
+    )
     warehouse.create_raw_views(con)
 
     report = coverage.coverage_report(con)
@@ -101,7 +112,12 @@ def test_summary_counts_delisted_coverage():
     report = pd.DataFrame(
         {
             "ticker": ["AAAA", "BBBB", "CCCC", "DDDD"],
-            "delisted_on": [None, pd.Timestamp("2024-01-01"), pd.Timestamp("2023-01-01"), None],
+            "delisted_on": [
+                None,
+                pd.Timestamp("2024-01-01"),
+                pd.Timestamp("2023-01-01"),
+                None,
+            ],
             "has_prices": [True, True, False, False],
         }
     )
