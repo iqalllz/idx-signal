@@ -59,3 +59,103 @@ models:
         description: Number of dates with volume above zero; 0 if no prices.
       - name: has_prices
         description: True when at least one price row exists.
+
+  - name: fct_daily_price
+    description: >
+      One row per ticker per date with a price row, stocks and the IHSG index.
+      Keeps Yahoo's split-adjusted prices, and adds as-traded prices,
+      dividend-adjusted prices, value traded and a daily return.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [ticker, date]
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "high >= low"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "close > 0"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "volume >= 0"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "adj_factor <= 1.0001"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "low <= close and close <= high and low <= open and open <= high"
+          config:
+            severity: warn   # Yahoo glitch rows (43 in real data): report, don't block
+    columns:
+      - name: ticker
+        description: Ticker code, e.g. BBCA; IHSG for the index.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_company')
+                field: ticker
+              config:
+                where: "not is_index"
+      - name: date
+        description: Trading date.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date
+      - name: trading_day_index
+        description: Position of the date in the trading calendar (from dim_date).
+        data_tests: [not_null]
+      - name: is_index
+        description: True for the IHSG index row, false for stocks.
+      - name: open
+        description: Opening price as Yahoo gives it, adjusted for splits (not dividends).
+      - name: high
+        description: Daily high as Yahoo gives it, adjusted for splits.
+      - name: low
+        description: Daily low as Yahoo gives it, adjusted for splits.
+      - name: close
+        description: Closing price as Yahoo gives it, adjusted for splits (not dividends).
+        data_tests: [not_null]
+      - name: volume
+        description: Shares traded as Yahoo gives it. Zero on padding rows for suspended stocks.
+      - name: value_traded
+        description: close * volume, in rupiah. Split adjustment cancels out, so it is safe as a liquidity measure.
+      - name: has_trade
+        description: True when volume is above zero; false for Yahoo padding rows.
+      - name: split_factor_after
+        description: >
+          Product of this ticker's split ratios for splits strictly after this date;
+          1.0 when there are none. Multiply a Yahoo price by it to get the price
+          that printed on IDX that day.
+        data_tests: [not_null]
+      - name: open_traded
+        description: open * split_factor_after, the opening price as actually printed on IDX.
+      - name: high_traded
+        description: high * split_factor_after, the high as actually printed on IDX.
+      - name: low_traded
+        description: low * split_factor_after, the low as actually printed on IDX.
+      - name: close_traded
+        description: close * split_factor_after, the close as actually printed on IDX.
+      - name: volume_traded
+        description: >
+          volume / split_factor_after, shares as actually traded. Assumes Yahoo
+          adjusts volume for splits the same way as price (inverse); value_traded
+          does not depend on this assumption.
+      - name: adj_factor
+        description: adj_close / close, the dividend adjustment; 1.0 or a little less.
+        data_tests: [not_null]
+      - name: adj_open
+        description: open * adj_factor, dividend-adjusted open.
+      - name: adj_high
+        description: high * adj_factor, dividend-adjusted high.
+      - name: adj_low
+        description: low * adj_factor, dividend-adjusted low.
+      - name: adj_close
+        description: Yahoo's adjusted close (splits and dividends).
+      - name: return_1d
+        description: >
+          adj_close / previous adj_close - 1 for the same ticker; NULL on each
+          ticker's first row, 0 on padding rows (flat adj_close).

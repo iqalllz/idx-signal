@@ -95,3 +95,64 @@ def test_stg_dates_are_dates(built_warehouse):
         "FROM staging.stg_prices p, staging.stg_actions a LIMIT 1"
     ).fetchone()
     assert types == ("DATE", "DATE")
+
+
+def _fact(con, ticker, column):
+    """Return {date: value} of one fct_daily_price column for one ticker."""
+    rows = con.execute(
+        f"SELECT date, {column} FROM marts.fct_daily_price WHERE ticker = ? ORDER BY date",
+        [ticker],
+    ).fetchall()
+    return dict(rows)
+
+
+def test_split_as_traded_prices(built_warehouse):
+    aaaa = _fact(built_warehouse, "AAAA", "split_factor_after")
+    for day in (5, 6, 7):
+        assert aaaa[date(2026, 1, day)] == pytest.approx(2.0)
+    for day in (8, 12, 13, 14, 15):
+        assert aaaa[date(2026, 1, day)] == pytest.approx(1.0)
+    assert _fact(built_warehouse, "AAAA", "close_traded")[
+        date(2026, 1, 6)
+    ] == pytest.approx(202.0)
+
+    bbbb = _fact(built_warehouse, "BBBB", "split_factor_after")
+    assert bbbb[date(2026, 1, 5)] == pytest.approx(2.0)  # 0.5 x 4
+    for day in (6, 7, 8, 12, 13):
+        assert bbbb[date(2026, 1, day)] == pytest.approx(4.0)
+    assert bbbb[date(2026, 1, 14)] == pytest.approx(1.0)
+    assert bbbb[date(2026, 1, 15)] == pytest.approx(1.0)
+    assert _fact(built_warehouse, "BBBB", "volume_traded")[
+        date(2026, 1, 5)
+    ] == pytest.approx(250)
+
+
+def test_dividend_adjustment(built_warehouse):
+    factor = _fact(built_warehouse, "AAAA", "adj_factor")
+    for d, value in factor.items():
+        expected = 0.95 if d < date(2026, 1, 13) else 1.0
+        assert value == pytest.approx(expected, abs=1e-9)
+
+
+def test_padding_rows_flagged_and_return_zero(built_warehouse):
+    has_trade = _fact(built_warehouse, "BBBB", "has_trade")
+    ret = _fact(built_warehouse, "BBBB", "return_1d")
+    for day in (12, 13):
+        assert has_trade[date(2026, 1, day)] is False
+        assert ret[date(2026, 1, day)] == 0.0
+    firsts = built_warehouse.execute(
+        "SELECT ticker, return_1d FROM marts.fct_daily_price "
+        "WHERE (ticker, date) IN (SELECT ticker, MIN(date) FROM marts.fct_daily_price GROUP BY ticker)"
+    ).fetchall()
+    assert firsts and all(r[1] is None for r in firsts)
+
+
+def test_value_traded_and_index_flag(built_warehouse):
+    assert _fact(built_warehouse, "AAAA", "value_traded")[
+        date(2026, 1, 6)
+    ] == pytest.approx(101 * 1000)
+    ihsg = built_warehouse.execute(
+        "SELECT is_index, trading_day_index FROM marts.fct_daily_price WHERE ticker = 'IHSG'"
+    ).fetchall()
+    assert len(ihsg) == 8
+    assert all(r[0] is True and r[1] is not None for r in ihsg)
