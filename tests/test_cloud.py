@@ -32,10 +32,16 @@ class FakeClient:
         self.datasets = []
         self.rows = rows or []
         self.error = error
+        self.missing = set()
 
     def load_table_from_dataframe(self, df, destination, job_config=None):
         self.loads.append((df.copy(), destination, job_config))
         return FakeJob()
+
+    def get_table(self, table):
+        if table in self.missing:
+            raise NotFound("no table")
+        return object()
 
     def create_dataset(self, dataset, exists_ok=False):
         self.datasets.append((dataset, exists_ok))
@@ -67,6 +73,7 @@ def test_load_partition_truncates_one_partition():
     assert config.write_disposition == bigquery.WriteDisposition.WRITE_TRUNCATE
     assert config.time_partitioning.field == "load_date"
     assert config.time_partitioning.type_ == bigquery.TimePartitioningType.DAY
+    assert {f.name for f in config.schema} == {"date", "load_date"}
     assert config.schema_update_options == [
         bigquery.SchemaUpdateOption.ALLOW_FIELD_ADDITION
     ]
@@ -174,3 +181,39 @@ def test_latest_ihsg_date():
 def test_latest_ihsg_date_empty_or_missing():
     assert cloud.latest_ihsg_date(FakeClient(rows=[{"d": None}])) is None
     assert cloud.latest_ihsg_date(FakeClient(error=NotFound("x"))) is None
+
+
+def test_first_load_into_missing_table_uses_bare_id():
+    _write("prices", "2026-12-06")
+    bq = FakeClient()
+    bq.missing = {"proj.raw.prices"}
+    cloud.load_partition(bq, "prices", date(2026, 12, 6))
+    assert bq.loads[0][1] == "proj.raw.prices"
+
+
+def test_universe_types_infer_string_and_date():
+    from google.cloud.bigquery import _pandas_helpers
+
+    raw = pd.DataFrame(
+        {
+            "ticker": ["AAA", "BBB"],
+            "sector": [None, None],
+            "board": ["", ""],
+            "listing_date": [date(2020, 1, 2), None],
+            "delisted_on": [pd.NaT, pd.NaT],
+        }
+    )
+    df = cloud.prepare(raw, "universe", date(2026, 12, 6))
+    # The library infers the rest; date columns are pinned explicitly because an
+    # all-null one would be inferred as STRING.
+    explicit = cloud.date_schema(df)
+    schema = {
+        f.name: f.field_type
+        for f in _pandas_helpers.dataframe_to_bq_schema(df, explicit)
+    }
+    assert schema["sector"] == "STRING"
+    assert schema["board"] == "STRING"
+    for col in ("listing_date", "delisted_on", "load_date"):
+        assert schema[col] == "DATE", col
+    assert all(type(v) is date for v in df["load_date"])
+    assert df["delisted_on"].isna().all()

@@ -19,6 +19,8 @@ RAW_DATASET = "raw"
 RAW_SOURCES = ("universe", "prices", "actions")
 # Only these carry load_kind; Phase 1 files predate it and were all full loads.
 _LOAD_KIND_SOURCES = ("prices", "actions")
+# Columns that must arrive as DATE.
+DATE_COLUMNS = ("date", "listing_date", "delisted_on", "load_date")
 
 
 def client(project: str | None = None) -> bigquery.Client:
@@ -46,12 +48,9 @@ def _partition_dirs(source: str) -> list:
     return sorted(root.glob("load_date=*")) if root.exists() else []
 
 
-def _load_dir(bq, source: str, folder, load_date: date) -> int:
-    """Load one local partition folder into its BigQuery day-partition."""
-    files = sorted(folder.glob("*.parquet"))
-    if not files:
-        return 0
-    df = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
+def prepare(df: pd.DataFrame, source: str, load_date: date) -> pd.DataFrame:
+    """Shape a raw frame for BigQuery (separate so tests can check what is sent)."""
+    df = df.copy()
     # The hive folder name is not inside the files, so add it as a column.
     df["load_date"] = load_date
     if source in _LOAD_KIND_SOURCES:
@@ -59,19 +58,50 @@ def _load_dir(bq, source: str, folder, load_date: date) -> int:
             df["load_kind"] = "full"
         df["load_kind"] = df["load_kind"].fillna("full")
     # BigQuery infers DATE only from python dates; Timestamps would become
-    # TIMESTAMP and break date comparisons in the models.
-    if "date" in df.columns:
-        df["date"] = pd.to_datetime(df["date"]).dt.date
+    # TIMESTAMP/DATETIME and break date comparisons in the models.
+    for col in DATE_COLUMNS:
+        if col in df.columns:
+            df[col] = [None if pd.isna(v) else pd.Timestamp(v).date() for v in df[col]]
+            df[col] = df[col].astype(object)
+    return df
+
+
+def date_schema(df: pd.DataFrame) -> list[bigquery.SchemaField]:
+    """Explicit DATE fields for the date columns present in df."""
+    return [bigquery.SchemaField(c, "DATE") for c in DATE_COLUMNS if c in df.columns]
+
+
+def _load_dir(bq, source: str, folder, load_date: date) -> int:
+    """Load one local partition folder into its BigQuery day-partition."""
+    files = sorted(folder.glob("*.parquet"))
+    if not files:
+        return 0
+    df = prepare(
+        pd.concat([pd.read_parquet(f) for f in files], ignore_index=True),
+        source,
+        load_date,
+    )
 
     job_config = bigquery.LoadJobConfig(
+        # Pin DATE columns: an all-null one (delisted_on) would otherwise be
+        # inferred as STRING. The library infers the remaining columns.
+        schema=date_schema(df),
         write_disposition=bigquery.WriteDisposition.WRITE_TRUNCATE,
         time_partitioning=bigquery.TimePartitioning(
             field="load_date", type_=bigquery.TimePartitioningType.DAY
         ),
         schema_update_options=[bigquery.SchemaUpdateOption.ALLOW_FIELD_ADDITION],
     )
-    # The $YYYYMMDD decorator targets one partition, so truncate only replaces it.
-    destination = f"{bq.project}.{RAW_DATASET}.{source}${load_date.strftime('%Y%m%d')}"
+    table = f"{bq.project}.{RAW_DATASET}.{source}"
+    try:
+        bq.get_table(table)
+        # The $YYYYMMDD decorator targets one partition, so truncate only
+        # replaces that day.
+        destination = f"{table}${load_date.strftime('%Y%m%d')}"
+    except NotFound:
+        # A decorator on a missing table fails; loading to the bare id creates
+        # it partitioned by load_date (the first run only).
+        destination = table
     bq.load_table_from_dataframe(df, destination, job_config=job_config).result()
     return len(df)
 
