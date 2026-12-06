@@ -10,3 +10,8 @@ transform/target/
 transform/logs/
 transform/dbt_packages/
 transform/.user.yml
+
+# Cloud credentials: a service-account key must never be committed.
+*-key.json
+gcp-*.json
+key.json
