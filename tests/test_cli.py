@@ -140,3 +140,40 @@ def test_init_warehouse_prints_views(tmp_path, monkeypatch):
     result = runner.invoke(cli.app, ["init-warehouse"])
     assert result.exit_code == 0, result.output
     assert "raw.universe" in result.output
+
+
+def _write_raw_universe_and_prices():
+    _write_universe(["BBCA"])
+    prices = pd.DataFrame({"ticker": ["BBCA"], "date": ["2026-12-01"], "close": [1.0]})
+    storage.write_raw(prices, "prices", "load_date=2026-12-01", "BBCA")
+
+
+def test_transform_requires_raw_data(tmp_path, monkeypatch):
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    result = runner.invoke(cli.app, ["transform"])
+    assert result.exit_code == 1
+    assert "run `idx universe` and `idx backfill-prices` first" in result.output
+
+
+def test_transform_runs_build_and_passes_select(tmp_path, monkeypatch):
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    _write_raw_universe_and_prices()
+    calls = []
+    monkeypatch.setattr(cli, "ensure_packages", lambda: calls.append("deps"))
+    monkeypatch.setattr(cli, "run_dbt", lambda args: calls.append(args) or True)
+    result = runner.invoke(cli.app, ["transform", "--select", "fct_daily_price"])
+    assert result.exit_code == 0, result.output
+    assert calls == ["deps", ["build", "--select", "fct_daily_price"]]
+    calls.clear()
+    runner.invoke(cli.app, ["transform"])
+    assert calls[-1] == ["build"]
+
+
+def test_transform_exit_code_on_failure(tmp_path, monkeypatch):
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    _write_raw_universe_and_prices()
+    monkeypatch.setattr(cli, "ensure_packages", lambda: None)
+    monkeypatch.setattr(cli, "run_dbt", lambda args: False)
+    result = runner.invoke(cli.app, ["transform"])
+    assert result.exit_code == 1
+    assert "dbt build failed" in result.output

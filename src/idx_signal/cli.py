@@ -14,6 +14,7 @@ import typer
 from idx_signal import config, warehouse
 from idx_signal.coverage import coverage_report, summary
 from idx_signal.prices import backfill_prices
+from idx_signal.transform import ensure_packages, run_dbt
 from idx_signal.universe import (
     SEEDS_DIR,
     load_daftar_saham,
@@ -26,6 +27,9 @@ app = typer.Typer(help="Collect Indonesian stock data into raw Parquet files.")
 
 SEED_COMPANIES_PATH = SEEDS_DIR / "companies.csv"
 NO_UNIVERSE_MESSAGE = "No universe found: run `idx universe` first."
+NO_RAW_DATA_MESSAGE = (
+    "No raw data found: run `idx universe` and `idx backfill-prices` first."
+)
 
 
 def _today() -> date:
@@ -154,3 +158,27 @@ def coverage_cmd() -> None:
     report.to_csv(path, index=False)
     typer.echo(summary(report))
     typer.echo(f"Wrote {path}")
+
+
+@app.command("transform")
+def transform(
+    select: Annotated[
+        str | None,
+        typer.Option(help="dbt selector, e.g. fct_daily_price; default builds all."),
+    ] = None,
+) -> None:
+    """Build the staging views and marts tables with dbt, running tests too."""
+    con = warehouse.connect()
+    try:
+        views = create_raw_views(con)
+    finally:
+        # Close before dbt starts: DuckDB allows only one process on the file.
+        con.close()
+    if "raw.universe" not in views or "raw.prices" not in views:
+        typer.echo(NO_RAW_DATA_MESSAGE)
+        raise typer.Exit(code=1)
+    ensure_packages()
+    if not run_dbt(["build"] + (["--select", select] if select else [])):
+        typer.echo("dbt build failed: see the dbt output above.")
+        raise typer.Exit(code=1)
+    typer.echo("dbt build succeeded.")
