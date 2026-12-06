@@ -4,13 +4,14 @@ Each command is a thin wrapper that wires config and dates to a module
 function, so the logic stays testable without going through the CLI.
 """
 
+import os
 from datetime import date
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
-from idx_signal import config, warehouse
+from idx_signal import cloud, config, warehouse
 from idx_signal.coverage import coverage_report, summary
 from idx_signal.prices import backfill_prices
 from idx_signal.transform import ensure_packages, run_dbt
@@ -242,3 +243,35 @@ def daily(
         typer.echo(_failure_line(result))
         raise typer.Exit(code=1)
     typer.echo("Daily run succeeded.")
+
+
+@app.command("cloud-bootstrap")
+def cloud_bootstrap() -> None:
+    """Copy every local raw partition to BigQuery, then build prod with dbt.
+
+    Safe to re-run: each (source, load_date) partition is truncated and
+    re-loaded, so repeating the command replaces rather than duplicates data.
+    """
+    try:
+        bq = cloud.client()
+    except RuntimeError as error:  # GCP_PROJECT_ID is not set
+        typer.echo(str(error))
+        raise typer.Exit(code=1) from None
+    # Same default as profiles.yml, so the dataset and dbt use one location.
+    cloud.ensure_dataset(bq, os.environ.get("BQ_LOCATION", "asia-southeast2"))
+    for source, rows in cloud.bootstrap(bq).items():
+        typer.echo(f"{source}: {rows} rows")
+    try:
+        ensure_packages()
+    except RuntimeError as error:
+        typer.echo(f"Cannot install dbt packages (are you offline?): {error}")
+        raise typer.Exit(code=1) from None
+    try:
+        ok = run_dbt(["build"], "prod")
+    except RuntimeError as error:
+        typer.echo(str(error))
+        raise typer.Exit(code=1) from None
+    if not ok:
+        typer.echo("dbt build failed: see the dbt output above.")
+        raise typer.Exit(code=1)
+    typer.echo("Cloud bootstrap succeeded.")

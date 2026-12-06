@@ -229,3 +229,49 @@ def test_transform_cli_target_prod_skips_duckdb(monkeypatch):
     result = runner.invoke(cli.app, ["transform", "--target", "prod"])
     assert result.exit_code == 0
     assert calls == [(["build"], "prod")]
+
+
+def test_cloud_bootstrap_requires_project(monkeypatch):
+    """Without GCP_PROJECT_ID nothing may touch BigQuery or dbt."""
+    monkeypatch.delenv("GCP_PROJECT_ID", raising=False)
+
+    def must_not_run(*args, **kwargs):
+        raise AssertionError("cloud-bootstrap must stop before any cloud work")
+
+    monkeypatch.setattr(cli.cloud, "ensure_dataset", must_not_run)
+    monkeypatch.setattr(cli.cloud, "bootstrap", must_not_run)
+    monkeypatch.setattr(cli, "run_dbt", must_not_run)
+    result = runner.invoke(cli.app, ["cloud-bootstrap"])
+    assert result.exit_code == 1
+    assert "GCP_PROJECT_ID" in result.output
+    assert "Traceback" not in result.output
+
+
+def test_cloud_bootstrap_loads_then_builds_prod(monkeypatch):
+    monkeypatch.setenv("GCP_PROJECT_ID", "demo-project")
+    monkeypatch.delenv("BQ_LOCATION", raising=False)
+    calls = []
+    monkeypatch.setattr(cli.cloud, "client", lambda: "fake-bq")
+
+    def fake_ensure_dataset(bq, location):
+        calls.append(("dataset", bq, location))
+
+    def fake_bootstrap(bq):
+        calls.append(("bootstrap", bq))
+        return {"universe": 1, "prices": 2, "actions": 0}
+
+    monkeypatch.setattr(cli.cloud, "ensure_dataset", fake_ensure_dataset)
+    monkeypatch.setattr(cli.cloud, "bootstrap", fake_bootstrap)
+    monkeypatch.setattr(cli, "ensure_packages", lambda: calls.append(("deps",)))
+    monkeypatch.setattr(
+        cli, "run_dbt", lambda args, target="dev": calls.append((args, target)) or True
+    )
+    result = runner.invoke(cli.app, ["cloud-bootstrap"])
+    assert result.exit_code == 0, result.output
+    assert "prices: 2 rows" in result.output
+    assert calls == [
+        ("dataset", "fake-bq", "asia-southeast2"),
+        ("bootstrap", "fake-bq"),
+        ("deps",),
+        (["build"], "prod"),
+    ]
