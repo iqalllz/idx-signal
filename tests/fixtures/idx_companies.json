@@ -1,0 +1,82 @@
+{
+  "draw": 0,
+  "recordsTotal": 5,
+  "recordsFiltered": 5,
+  "data": [
+    {
+      "id": 0,
+      "KodeEmiten": "AADI",
+      "NamaEmiten": "PT Adaro Andalan Indonesia Tbk",
+      "TanggalPencatatan": "2024-12-05T00:00:00",
+      "PapanPencatatan": "Utama",
+      "Sektor": "Energy",
+      "SubSektor": "",
+      "Industri": "",
+      "SubIndustri": "",
+      "NPKP": "",
+      "NPWP": "",
+      "Alamat": "",
+      "Website": ""
+    },
+    {
+      "id": 0,
+      "KodeEmiten": "AALI",
+      "NamaEmiten": "PT Astra Agro Lestari Tbk",
+      "TanggalPencatatan": "1997-12-09T00:00:00",
+      "PapanPencatatan": "Utama",
+      "Sektor": "Consumer Non-Cyclicals",
+      "SubSektor": "",
+      "Industri": "",
+      "SubIndustri": "",
+      "NPKP": "",
+      "NPWP": "",
+      "Alamat": "",
+      "Website": ""
+    },
+    {
+      "id": 0,
+      "KodeEmiten": "ABBA",
+      "NamaEmiten": "PT Mahaka Media Tbk",
+      "TanggalPencatatan": "2002-04-03T00:00:00",
+      "PapanPencatatan": "Pengembangan",
+      "Sektor": "Consumer Cyclicals",
+      "SubSektor": "",
+      "Industri": "",
+      "SubIndustri": "",
+      "NPKP": "",
+      "NPWP": "",
+      "Alamat": "",
+      "Website": ""
+    },
+    {
+      "id": 0,
+      "KodeEmiten": "BBCA",
+      "NamaEmiten": "PT Bank Central Asia Tbk",
+      "TanggalPencatatan": "2000-05-31T00:00:00",
+      "PapanPencatatan": "Utama",
+      "Sektor": "Financials",
+      "SubSektor": "",
+      "Industri": "",
+      "SubIndustri": "",
+      "NPKP": "",
+      "NPWP": "",
+      "Alamat": "",
+      "Website": ""
+    },
+    {
+      "id": 0,
+      "KodeEmiten": "TLKM",
+      "NamaEmiten": "PT Telkom Indonesia (Persero) Tbk",
+      "TanggalPencatatan": "1995-11-14T00:00:00",
+      "PapanPencatatan": "Utama",
+      "Sektor": "Infrastructures",
+      "SubSektor": "",
+      "Industri": "",
+      "SubIndustri": "",
+      "NPKP": "",
+      "NPWP": "",
+      "Alamat": "",
+      "Website": ""
+    }
+  ]
+}
