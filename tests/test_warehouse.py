@@ -149,3 +149,24 @@ def test_price_rows_counts_each_date_once_across_load_dates(con):
     assert pd.Timestamp(report.loc["BBCA", "first_price_date"]) == pd.Timestamp(
         "2026-12-01"
     )
+
+
+def test_full_load_and_ihsg_helpers_empty_without_prices(con):
+    warehouse.create_raw_views(con)
+    assert warehouse.tickers_with_full_load(con) == set()
+    assert warehouse.latest_ihsg_date(con) is None
+
+
+def test_full_load_and_ihsg_helpers_read_prices(con):
+    frame = pd.DataFrame(
+        {
+            "ticker": ["BBCA", "GOTO", "IHSG"],
+            "date": pd.to_datetime(["2026-12-01", "2026-12-01", "2026-12-03"]),
+            "close": 1.0,
+            "load_kind": [None, "daily", "full"],
+        }
+    )
+    storage.write_raw(frame, "prices", "load_date=2026-12-04", "prices")
+    warehouse.create_raw_views(con)
+    assert warehouse.tickers_with_full_load(con) == {"BBCA", "IHSG"}
+    assert str(warehouse.latest_ihsg_date(con)) == "2026-12-03"

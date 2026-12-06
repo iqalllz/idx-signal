@@ -4,6 +4,7 @@ Raw files stay the single source of truth. DuckDB only *reads* them through
 views, so the database file holds no data and can be deleted and rebuilt.
 """
 
+from datetime import date
 from pathlib import Path
 
 import duckdb
@@ -95,3 +96,38 @@ def ensure_actions_view(con: duckdb.DuckDBPyConnection) -> None:
         WHERE false
         """
     )
+
+
+def _view_exists(con: duckdb.DuckDBPyConnection, name: str) -> bool:
+    return bool(
+        con.execute(
+            "SELECT count(*) FROM information_schema.tables "
+            "WHERE table_schema = 'raw' AND table_name = ?",
+            [name],
+        ).fetchone()[0]
+    )
+
+
+def tickers_with_full_load(con: duckdb.DuckDBPyConnection) -> set[str]:
+    """Tickers that already have a full-history prices load (local twin of cloud's).
+
+    Files written before Phase 3 have no load_kind; those count as full.
+    Empty set if there is no prices view yet.
+    """
+    if not _view_exists(con, "prices"):
+        return set()
+    rows = con.execute(
+        "SELECT DISTINCT ticker FROM raw.prices "
+        "WHERE coalesce(load_kind, 'full') = 'full'"
+    ).fetchall()
+    return {r[0] for r in rows}
+
+
+def latest_ihsg_date(con: duckdb.DuckDBPyConnection) -> date | None:
+    """Newest IHSG date in raw.prices, or None if nothing is loaded yet."""
+    if not _view_exists(con, "prices"):
+        return None
+    row = con.execute(
+        "SELECT max(CAST(date AS DATE)) FROM raw.prices WHERE ticker = 'IHSG'"
+    ).fetchone()
+    return row[0]

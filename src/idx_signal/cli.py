@@ -4,10 +4,9 @@ Each command is a thin wrapper that wires config and dates to a module
 function, so the logic stays testable without going through the CLI.
 """
 
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 from typing import Annotated
-from zoneinfo import ZoneInfo
 
 import typer
 
@@ -33,12 +32,8 @@ NO_RAW_DATA_MESSAGE = (
 
 
 def _today() -> date:
-    """Today's date in Jakarta, not the machine's local date.
-
-    IDX trading days follow Jakarta time; a machine in another timezone could
-    otherwise be a day off around midnight.
-    """
-    return datetime.now(ZoneInfo(config.TZ)).date()
+    """Today in Jakarta (see config.today_jakarta); a seam tests can patch."""
+    return config.today_jakarta()
 
 
 def _parse_date(option: str, text: str) -> date:
@@ -202,3 +197,41 @@ def transform(
         typer.echo("dbt build failed: see the dbt output above.")
         raise typer.Exit(code=1)
     typer.echo("dbt build succeeded.")
+
+
+def _failure_line(result) -> str:
+    """`ExceptionClass: message` of the first failed op's underlying error."""
+    for event in result.all_node_events:
+        if event.is_failure:
+            error = event.step_failure_data.error
+            # error wraps Dagster's step error; its cause is the op's own exception.
+            root = error.cause or error
+            return f"{root.cls_name}: {root.message.strip()}"
+    return "daily job failed"
+
+
+@app.command("daily")
+def daily(
+    target: Annotated[
+        str, typer.Option(help="dev (local DuckDB) or prod (BigQuery).")
+    ] = "dev",
+    load_date: Annotated[
+        str | None,
+        typer.Option(help="Folder date for saved files, YYYY-MM-DD; default today."),
+    ] = None,
+) -> None:
+    """Run the whole daily pipeline: universe, prices, load, dbt, summary."""
+    if target not in ("dev", "prod"):
+        raise typer.BadParameter("--target must be dev or prod")
+    load = _parse_date("--load-date", load_date) if load_date else _today()
+    # Imported here: Dagster is slow to import and other commands don't need it.
+    from idx_signal import pipeline
+
+    cfg = pipeline.run_config(target, load)
+    # Silence Dagster's own logging so a failure prints one line, not a dump.
+    cfg["loggers"] = {"console": {"config": {"log_level": "CRITICAL"}}}
+    result = pipeline.daily_job.execute_in_process(run_config=cfg, raise_on_error=False)
+    if not result.success:
+        typer.echo(_failure_line(result))
+        raise typer.Exit(code=1)
+    typer.echo("Daily run succeeded.")

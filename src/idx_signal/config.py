@@ -5,8 +5,9 @@ paths are easy to find, review and change without hunting through the code.
 """
 
 import os
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 # First day of history we backfill. End date is always "today" in Jakarta.
 BACKFILL_START = date(2021, 12, 1)
@@ -43,3 +44,12 @@ def raw_dir() -> Path:
 def warehouse_path() -> Path:
     """Location of the DuckDB database file."""
     return data_dir() / "warehouse.duckdb"
+
+
+def today_jakarta() -> date:
+    """Today's date in Jakarta, not the machine's local date.
+
+    IDX trading days follow Jakarta time; a machine in another timezone (a
+    GitHub runner is UTC) could otherwise be a day off around midnight.
+    """
+    return datetime.now(ZoneInfo(TZ)).date()
