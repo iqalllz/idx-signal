@@ -71,8 +71,8 @@ to explain all of it in an interview.
 - **Cost:** free, except two small, capped costs:
   - an AI API bill for the business-profile extraction, hard-capped at
     USD 50 a year;
-  - a Google Cloud billing account with a budget alert at USD 1, kept inside
-    the free tier.
+  - the cloud warehouse is MotherDuck's free Lite plan, with no card on file,
+    so it cannot bill at all (see "Amendment 2026-12-07").
 - **Owner skill:** some Python and SQL. Code is written to be studied.
 - **Legal:**
   - **Data:** Yahoo and IDX data are for personal use, which is fine for a
@@ -102,7 +102,7 @@ early (phase 3), not last.
   - **dbt** for transformations and data tests;
   - **Dagster** for orchestration;
   - **Streamlit** for the dashboard;
-  - **BigQuery** in production.
+  - **MotherDuck** (cloud DuckDB) in production (was BigQuery; see "Amendment 2026-12-07").
 - **Claude writes the code; the owner studies it.**
 - **Backtest many strategies, and send daily live signals** with entry points
   and historical outcomes.
@@ -163,8 +163,9 @@ data is the only source the daily signals strictly depend on.
   - a freshness check: today's prices must be present before signals run.
   - A failed test stops the signal job and sends an alert instead of a
     digest.
-- **Two dbt targets:** DuckDB for development, BigQuery for production. Models
-  use portable SQL and dbt's cross-database macros.
+- **Two dbt targets:** a local DuckDB file for development, MotherDuck for
+  production. Models use portable SQL and dbt's cross-database macros, so a
+  later move to BigQuery or another warehouse stays possible.
 
 ### Backtesting engine
 
@@ -296,7 +297,7 @@ Each phase ends with a demo and a study guide.
 3. **Automate in the cloud.**
    - Dagster jobs.
    - A daily run on a schedule in the cloud: GitHub Actions cron running
-     the pipeline against BigQuery.
+     the pipeline against MotherDuck.
    - Failure alerts, and CI (pytest plus `dbt build` on made-up sample data).
    - *Demo:* a green daily run history.
 4. **Backtest.**
@@ -330,6 +331,24 @@ The code itself is commented where the *why* isn't obvious.
 - Replace Yahoo and scraped IDX data with a licensed data feed.
 - Open sign-up and authentication, terms of service, and rate limits.
 - Cost review for running at public scale.
+
+## Amendment 2026-12-07: MotherDuck instead of BigQuery
+
+- **Why:** Google Cloud would not link billing without a payment card (and an
+  IDR 400,000 card hold). The owner declined. The BigQuery sandbox needs no
+  card but deletes every table after 60 days, which would erase the price
+  history.
+- **Decision (owner):** production runs on MotherDuck's free Lite plan, with no
+  card. Without a card MotherDuck throttles instead of billing, so the
+  "free" constraint holds by construction.
+- **What changes:** the cloud raw layer becomes tables `raw.universe`,
+  `raw.prices` and `raw.actions` in the MotherDuck database `idx_signal`, with
+  the same columns as the local raw views. Re-running a day deletes and
+  re-inserts that `load_date` in one transaction. The dbt `prod` target is
+  dbt-duckdb pointed at `md:idx_signal`. GitHub Actions authenticates with a
+  MotherDuck access token stored as a repository secret.
+- **What does not change:** raw Parquet on the laptop stays the source of
+  truth, the models, the daily fetch, Dagster and the schedule.
 
 ## CV deliverables
 
