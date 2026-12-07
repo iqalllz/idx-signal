@@ -188,6 +188,30 @@ def test_holiday_returns_no_new_data_without_block_check():
     assert not (config.raw_dir() / "prices").exists()
 
 
+def _window_days():
+    """Every weekday in the fetch window, as the fake serves them."""
+    start = TODAY - timedelta(days=prices.DAILY_WINDOW_DAYS)
+    return [
+        start + timedelta(days=i)
+        for i in range((TODAY - start).days + 1)
+        if (start + timedelta(days=i)).weekday() < 5
+    ]
+
+
+def test_all_empty_window_raises_blocked_not_holiday():
+    # Yahoo throttled us: every symbol, IHSG included, has no row all window.
+    gone = {s: _window_days() for s in ("AAAA.JK", "BBBB.JK", "^JKSE")}
+    with pytest.raises(prices.FetchLooksBlocked, match="no rows"):
+        run(FakeDownload(missing=gone))
+    assert not (config.raw_dir() / "prices").exists()
+
+
+def test_ihsg_missing_whole_window_raises_even_if_stocks_return():
+    gone = {"^JKSE": _window_days()}
+    with pytest.raises(prices.FetchLooksBlocked, match="IHSG"):
+        run(FakeDownload(missing=gone))
+
+
 def test_blocked_fetch_raises():
     tickers = [f"T{i:03d}" for i in range(40)]
     gone = {f"{t}.JK": [TODAY] for t in tickers[:30]}

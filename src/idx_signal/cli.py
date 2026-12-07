@@ -200,14 +200,26 @@ def transform(
     typer.echo("dbt build succeeded.")
 
 
-def _failure_line(result) -> str:
-    """`ExceptionClass: message` of the first failed op's underlying error."""
+def _failure_line(result, target: str = "dev") -> str:
+    """`ExceptionClass: message` of the first failed op's underlying error.
+
+    For prod, a DuckDB error keeps only its class name: the driver's text comes
+    from a cloud connection and is not worth the risk of echoing a secret.
+    """
     for event in result.all_node_events:
         if event.is_failure:
             error = event.step_failure_data.error
             # error wraps Dagster's step error; its cause is the op's own exception.
             root = error.cause or error
             name = root.cls_name.rsplit(".", 1)[-1]
+            # Dagster keeps only the class name, so look it up on the module.
+            kind = getattr(duckdb, name, None)
+            if (
+                target == "prod"
+                and isinstance(kind, type)
+                and issubclass(kind, duckdb.Error)
+            ):
+                return f"{name}: MotherDuck database error (details hidden)."
             # message is Python's own "pkg.mod.Class: text"; drop that prefix
             # (we print the short class name) and fold newlines into spaces.
             text = root.message
@@ -240,7 +252,7 @@ def daily(
     cfg["loggers"] = {"console": {"config": {"log_level": "CRITICAL"}}}
     result = pipeline.daily_job.execute_in_process(run_config=cfg, raise_on_error=False)
     if not result.success:
-        typer.echo(_failure_line(result))
+        typer.echo(_failure_line(result, target))
         raise typer.Exit(code=1)
     typer.echo("Daily run succeeded.")
 
@@ -254,18 +266,17 @@ def cloud_bootstrap() -> None:
     """
     try:
         con = cloud.connect()
-    except (RuntimeError, ValueError) as error:  # no token, bad database name
+    except (RuntimeError, ValueError) as error:
+        # No token, bad database name, or a connect failure (cloud.connect
+        # already replaced the driver's text with a fixed message).
         typer.echo(str(error))
-        raise typer.Exit(code=1) from None
-    except duckdb.Error:
-        # Bad token or no network. The driver's message is not echoed: it
-        # could contain the token, and a single line is easier to read.
-        typer.echo(
-            "Cannot connect to MotherDuck: check MOTHERDUCK_TOKEN and your network."
-        )
         raise typer.Exit(code=1) from None
     try:
         totals = cloud.bootstrap(con)
+    except duckdb.Error as error:
+        # Class name only: the driver's text is not echoed (see cloud.connect).
+        typer.echo(f"Cloud load failed ({type(error).__name__}); details hidden.")
+        raise typer.Exit(code=1) from None
     finally:
         con.close()  # dbt opens the same database next
     for source, rows in totals.items():

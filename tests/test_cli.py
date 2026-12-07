@@ -255,14 +255,36 @@ def test_cloud_bootstrap_connection_error_is_clean_and_hides_token(monkeypatch):
     def refused():
         raise duckdb.IOException("Failed to connect (token super-secret-token)")
 
-    monkeypatch.setattr(cli.cloud, "connect", refused)
+    monkeypatch.delenv("IDX_CLOUD_PATH", raising=False)
+    monkeypatch.setattr(cli.cloud.duckdb, "connect", lambda *a, **k: refused())
     monkeypatch.setattr(cli, "run_dbt", lambda *a, **k: 1 / 0)
     result = runner.invoke(cli.app, ["cloud-bootstrap"])
     assert result.exit_code == 1
-    assert result.output.startswith("Cannot connect to MotherDuck")
+    assert result.output.strip() == cli.cloud.CONNECT_FAILED_MESSAGE
     assert len(result.output.strip().splitlines()) == 1
     assert "super-secret-token" not in result.output
     assert "Traceback" not in result.output
+
+
+def test_cloud_bootstrap_load_error_hides_driver_text(monkeypatch):
+    """A DuckDB error after connecting: class name only, no traceback."""
+    closed = []
+
+    class FakeCon:
+        def close(self):
+            closed.append(True)
+
+    def failing(con):
+        raise duckdb.IOException("HTTP error, token super-secret-token")
+
+    monkeypatch.setattr(cli.cloud, "connect", lambda: FakeCon())
+    monkeypatch.setattr(cli.cloud, "bootstrap", failing)
+    result = runner.invoke(cli.app, ["cloud-bootstrap"])
+    assert result.exit_code == 1
+    assert "IOException" in result.output
+    assert "super-secret-token" not in result.output
+    assert "Traceback" not in result.output
+    assert closed == [True]
 
 
 def test_cloud_bootstrap_loads_then_builds_prod(monkeypatch):

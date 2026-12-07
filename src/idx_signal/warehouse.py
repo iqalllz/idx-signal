@@ -109,19 +109,29 @@ def _view_exists(con: duckdb.DuckDBPyConnection, name: str) -> bool:
     )
 
 
-def tickers_with_full_load(con: duckdb.DuckDBPyConnection) -> set[str]:
+def tickers_with_full_load(
+    con: duckdb.DuckDBPyConnection, before: date | None = None
+) -> set[str]:
     """Tickers that already have a full-history prices load (local twin of cloud's).
 
     Files written before Phase 3 have no load_kind; those count as full.
     Empty set if there is no prices view yet.
+
+    `before`: only count loads with load_date earlier than this. A same-day
+    re-run passes today's date so a full load made earlier today does not hide
+    the ticker's need for one (the re-run replaces today's files).
     """
     if not _view_exists(con, "prices"):
         return set()
-    rows = con.execute(
+    sql = (
         "SELECT DISTINCT ticker FROM raw.prices "
         "WHERE coalesce(load_kind, 'full') = 'full'"
-    ).fetchall()
-    return {r[0] for r in rows}
+    )
+    params = []
+    if before is not None:
+        sql += " AND CAST(load_date AS DATE) < ?"
+        params.append(before)
+    return {r[0] for r in con.execute(sql, params).fetchall()}
 
 
 def latest_ihsg_date(con: duckdb.DuckDBPyConnection) -> date | None:

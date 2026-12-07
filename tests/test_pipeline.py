@@ -39,7 +39,11 @@ def calls(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline.prices, "update_prices", fake_prices)
     monkeypatch.setattr(pipeline.cloud, "connect", lambda: FakeCon())
     monkeypatch.setattr(pipeline.cloud, "recently_active_tickers", lambda con: {"BBCA"})
-    monkeypatch.setattr(pipeline.cloud, "tickers_with_full_load", lambda con: {"BBCA"})
+    monkeypatch.setattr(
+        pipeline.cloud,
+        "tickers_with_full_load",
+        lambda con, before=None: log.append(("full_before", before)) or {"BBCA"},
+    )
     monkeypatch.setattr(
         pipeline.cloud, "latest_ihsg_date", lambda con: date(2026, 12, 3)
     )
@@ -78,6 +82,7 @@ def test_daily_job_prod_loads_then_transforms(calls):
     # Each connection is closed before the next step (dbt opens the database too).
     assert [c[0] for c in calls.log] == [
         "universe",
+        "full_before",
         "close",
         "prices",
         "load_day",
@@ -85,7 +90,9 @@ def test_daily_job_prod_loads_then_transforms(calls):
         "dbt",
     ]
     assert calls.log[-1][1:] == (["build"], "prod")
-    kwargs = calls.log[2][3]
+    # Today's own full loads are ignored, so a same-day re-run redoes them.
+    assert calls.log[1] == ("full_before", LOAD)
+    kwargs = calls.log[3][3]
     assert kwargs["expected_active"] == {"BBCA"}
     assert kwargs["needs_full"] == {"GOTO"}  # universe minus already fully loaded
     assert kwargs["since"] == date(2026, 12, 3)
@@ -96,7 +103,7 @@ def test_no_new_data_skips_load_and_transform(calls, tmp_path, monkeypatch):
     summary = tmp_path / "summary.md"
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
     assert _run("prod").success
-    assert [c[0] for c in calls.log] == ["universe", "close", "prices"]
+    assert [c[0] for c in calls.log] == ["universe", "full_before", "close", "prices"]
     assert "no new trading data" in summary.read_text()
 
 
@@ -180,3 +187,19 @@ def test_daily_prod_connection_error_is_fixed_and_token_free(tmp_path, monkeypat
     assert result.exit_code == 1
     assert result.output == f"RuntimeError: {cloud.CONNECT_FAILED_MESSAGE}\n"
     assert "super-secret-token" not in result.output
+
+
+def test_daily_prod_post_connect_duckdb_error_is_sanitized(calls, monkeypatch):
+    """A DuckDB error after connecting prints the class name, not driver text."""
+
+    def failing(con, load_date):
+        raise duckdb.IOException("HTTP error, token super-secret-token")
+
+    monkeypatch.setattr(pipeline.cloud, "load_day", failing)
+    result = CliRunner().invoke(
+        cli.app, ["daily", "--target", "prod", "--load-date", "2026-12-04"]
+    )
+    assert result.exit_code == 1
+    assert result.output.startswith("IOException:")
+    assert "super-secret-token" not in result.output
+    assert len(result.output.splitlines()) == 1

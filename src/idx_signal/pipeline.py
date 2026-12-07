@@ -49,7 +49,9 @@ def update_prices_op(context: OpExecutionContext, universe_df):
     """Step 2: fetch the new trading day(s) and any full reloads.
 
     Prod asks MotherDuck what it already holds (the blocked-fetch check, which
-    tickers still need a full history, where the window must start). Dev has
+    tickers still need a full history, where the window must start). Full loads
+    from today's own load_date are ignored: a same-day re-run replaces today's
+    files, so it must redo a full load made earlier today. Dev has
     no blocking check; it reads the same facts from the local files.
     """
     tickers = list(universe_df["ticker"])
@@ -58,7 +60,7 @@ def update_prices_op(context: OpExecutionContext, universe_df):
         con = cloud.connect()
         try:
             expected_active = cloud.recently_active_tickers(con)
-            needs_full = set(tickers) - cloud.tickers_with_full_load(con)
+            needs_full = set(tickers) - cloud.tickers_with_full_load(con, before=load)
             since = cloud.latest_ihsg_date(con)
         finally:
             con.close()
@@ -66,7 +68,9 @@ def update_prices_op(context: OpExecutionContext, universe_df):
         con = warehouse.connect()
         try:
             warehouse.create_raw_views(con)
-            needs_full = set(tickers) - warehouse.tickers_with_full_load(con)
+            needs_full = set(tickers) - warehouse.tickers_with_full_load(
+                con, before=load
+            )
             since = warehouse.latest_ihsg_date(con)
         finally:
             con.close()  # DuckDB allows one process on the file at a time

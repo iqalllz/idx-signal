@@ -312,8 +312,19 @@ def update_prices(
     # IHSG trades every IDX trading day and the job runs after the close, so a
     # missing IHSG row for today means a holiday or weekend: not an error, and
     # the "too many tickers missing" check below would misfire on it.
+    #
+    # But a holiday still leaves earlier trading days in the window. If IHSG
+    # has no row anywhere in it, Yahoo returned nothing (rate limit or block,
+    # which yf.download usually reports as empty data, not an exception), so
+    # fail loudly instead of reporting a quiet "holiday".
     today_rows = window[window["date"] == today]
     ihsg = window[window["ticker"] == IHSG_TICKER].sort_values("date")
+    if ihsg.empty:
+        what = "no rows at all" if window.empty else "no IHSG rows"
+        raise FetchLooksBlocked(
+            f"Yahoo returned {what} for {start} to {today}; a holiday would "
+            "still leave earlier trading days, so the fetch looks blocked"
+        )
     if IHSG_TICKER not in set(today_rows["ticker"]) or _is_padded_row(ihsg, today):
         return UpdateResult(no_new_data=True, empty_tickers=empty)
 
