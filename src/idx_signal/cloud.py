@@ -61,6 +61,11 @@ def database_path() -> str:
     return f"md:{name}"
 
 
+CONNECT_FAILED_MESSAGE = (
+    "Cannot connect to MotherDuck: check MOTHERDUCK_TOKEN and your network."
+)
+
+
 def connect() -> duckdb.DuckDBPyConnection:
     """Open the cloud database, creating it on MotherDuck if needed.
 
@@ -76,10 +81,14 @@ def connect() -> duckdb.DuckDBPyConnection:
     if not token:
         raise RuntimeError("MOTHERDUCK_TOKEN is not set. See docs/setup/motherduck.md.")
     name = path.removeprefix("md:")
-    con = duckdb.connect("md:", config={"motherduck_token": token})
-    # `name` was validated in database_path, so interpolating it is safe.
-    con.execute(f"CREATE DATABASE IF NOT EXISTS {name}")
-    con.execute(f"USE {name}")
+    try:
+        con = duckdb.connect("md:", config={"motherduck_token": token})
+        # `name` was validated in database_path, so interpolating it is safe.
+        con.execute(f"CREATE DATABASE IF NOT EXISTS {name}")
+        con.execute(f"USE {name}")
+    except duckdb.Error:
+        # A fixed message: the driver's text could echo the token or be long.
+        raise RuntimeError(CONNECT_FAILED_MESSAGE) from None
     return con
 
 

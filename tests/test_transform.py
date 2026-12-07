@@ -381,7 +381,7 @@ def test_missing_load_kind_treated_as_full(tmp_path, monkeypatch):
     assert counts == {"GGGG": 2, "HHHH": 5, "IIII": 1}
 
 
-def test_prod_target_parses_offline(tmp_path, monkeypatch):
+def test_prod_target_parses_offline(tmp_path, monkeypatch, restore_env):
     """`dbt parse` only reads project files, so the prod profile can be
     checked with a local file as the cloud path and no token or network."""
     monkeypatch.setenv("IDX_CLOUD_PATH", str(tmp_path / "cloud.duckdb"))
@@ -389,7 +389,20 @@ def test_prod_target_parses_offline(tmp_path, monkeypatch):
     assert run_dbt(["parse"], target="prod") is True
 
 
-def test_run_dbt_prod_requires_token_for_md(monkeypatch):
+@pytest.fixture
+def restore_env():
+    """run_dbt assigns os.environ directly; put back what it may have set."""
+    names = ("IDX_CLOUD_PATH", "motherduck_token", "IDX_WAREHOUSE_PATH")
+    saved = {n: os.environ.get(n) for n in names}
+    yield
+    for name, value in saved.items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
+
+
+def test_run_dbt_prod_requires_token_for_md(monkeypatch, restore_env):
     """An md: path without a token fails before dbt is invoked."""
     monkeypatch.delenv("IDX_CLOUD_PATH", raising=False)
     monkeypatch.delenv("MOTHERDUCK_TOKEN", raising=False)
@@ -402,10 +415,9 @@ def test_run_dbt_prod_requires_token_for_md(monkeypatch):
         run_dbt(["parse"], target="prod")
 
 
-def test_run_dbt_prod_passes_token_to_extension(monkeypatch):
+def test_run_dbt_prod_passes_token_to_extension(monkeypatch, restore_env):
     """The DuckDB motherduck extension reads `motherduck_token` from the env."""
     monkeypatch.delenv("IDX_CLOUD_PATH", raising=False)
-    monkeypatch.delenv("motherduck_token", raising=False)
     monkeypatch.setenv("MOTHERDUCK_TOKEN", "fake-token")
     monkeypatch.setenv("MOTHERDUCK_DATABASE", "somedb")
 
@@ -413,11 +425,33 @@ def test_run_dbt_prod_passes_token_to_extension(monkeypatch):
         def invoke(self, args):
             return SimpleNamespace(success=True)
 
+    class FakeCon:
+        def close(self):
+            events.append("close")
+
+    events = []
+    monkeypatch.setattr(
+        transform.cloud, "connect", lambda: events.append("connect") or FakeCon()
+    )
     monkeypatch.setattr(transform, "dbtRunner", FakeRunner)
     assert run_dbt(["parse"], target="prod") is True
     assert os.environ["IDX_CLOUD_PATH"] == "md:somedb"
     assert os.environ["motherduck_token"] == "fake-token"
-    monkeypatch.delenv("motherduck_token")  # monkeypatch does not track direct sets
+    # The database is created (connect) and released before dbt runs.
+    assert events == ["connect", "close"]
+
+
+def test_run_dbt_prod_local_path_does_not_connect(monkeypatch, restore_env, tmp_path):
+    monkeypatch.setenv("IDX_CLOUD_PATH", str(tmp_path / "c.duckdb"))
+    monkeypatch.setattr(
+        transform.cloud, "connect", lambda: pytest.fail("must not connect")
+    )
+    monkeypatch.setattr(
+        transform,
+        "dbtRunner",
+        lambda: SimpleNamespace(invoke=lambda a: SimpleNamespace(success=True)),
+    )
+    assert run_dbt(["parse"], target="prod") is True
 
 
 def _row_count(path, table):
@@ -428,7 +462,7 @@ def _row_count(path, table):
         con.close()
 
 
-def test_prod_target_builds_on_cloud_file(tmp_path, monkeypatch):
+def test_prod_target_builds_on_cloud_file(tmp_path, monkeypatch, restore_env):
     """End to end without network: bootstrap into a local DuckDB file standing
     in for MotherDuck, and compare with the dev build of the same raw data."""
     monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
@@ -445,7 +479,7 @@ def test_prod_target_builds_on_cloud_file(tmp_path, monkeypatch):
     assert _row_count(cloud_file, "marts.fct_daily_price") == dev_rows
 
 
-def test_cloud_bootstrap_twice_same_counts(tmp_path, monkeypatch):
+def test_cloud_bootstrap_twice_same_counts(tmp_path, monkeypatch, restore_env):
     monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
     cloud_file = tmp_path / "cloud.duckdb"
     monkeypatch.setenv("IDX_CLOUD_PATH", str(cloud_file))

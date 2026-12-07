@@ -34,8 +34,9 @@ def run_dbt(args: list[str], target: str = "dev") -> bool:
                 )
             # The DuckDB motherduck extension reads this lowercase name.
             os.environ["motherduck_token"] = token
-        # dbt-duckdb cannot create a missing MotherDuck database, but
-        # cloud.connect() does, and bootstrap and daily always call it first.
+            # dbt-duckdb cannot create a missing MotherDuck database, but
+            # cloud.connect() does: open and close it once before dbt starts.
+            cloud.connect().close()
     result = dbtRunner().invoke(
         args
         + ["--target", target]

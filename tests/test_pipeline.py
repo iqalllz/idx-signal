@@ -1,11 +1,12 @@
 from datetime import date
 from types import SimpleNamespace
 
+import duckdb
 import pandas as pd
 import pytest
 from typer.testing import CliRunner
 
-from idx_signal import cli, pipeline
+from idx_signal import cli, cloud, pipeline
 from idx_signal.prices import FetchLooksBlocked, UpdateResult
 
 LOAD = date(2026, 12, 4)
@@ -155,3 +156,27 @@ def test_daily_prod_missing_token_is_one_clean_line(tmp_path, monkeypatch):
     assert result.output.startswith("RuntimeError: MOTHERDUCK_TOKEN")
     assert len(result.output.splitlines()) == 1
     assert "Traceback" not in result.output
+
+
+def test_daily_prod_connection_error_is_fixed_and_token_free(tmp_path, monkeypatch):
+    """A rejected token: the driver's text (which may hold the token) is dropped."""
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("DAGSTER_HOME", str(tmp_path / "dagster"))
+    monkeypatch.delenv("IDX_CLOUD_PATH", raising=False)
+    monkeypatch.setenv("MOTHERDUCK_TOKEN", "super-secret-token")
+    monkeypatch.setattr(
+        pipeline.universe,
+        "refresh_universe",
+        lambda load_date: pd.DataFrame({"ticker": ["BBCA"]}),
+    )
+
+    def rejected(*args, **kwargs):
+        raise duckdb.IOException("bad token super-secret-token")
+
+    monkeypatch.setattr(cloud.duckdb, "connect", rejected)
+    result = CliRunner().invoke(
+        cli.app, ["daily", "--target", "prod", "--load-date", "2026-12-04"]
+    )
+    assert result.exit_code == 1
+    assert result.output == f"RuntimeError: {cloud.CONNECT_FAILED_MESSAGE}\n"
+    assert "super-secret-token" not in result.output

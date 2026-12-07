@@ -293,3 +293,13 @@ def test_cloud_bootstrap_loads_then_builds_prod(monkeypatch):
         ("deps",),
         (["build"], "prod"),
     ]
+
+
+def test_cloud_bootstrap_bad_database_name_is_a_clean_error(monkeypatch):
+    monkeypatch.delenv("IDX_CLOUD_PATH", raising=False)
+    monkeypatch.setenv("MOTHERDUCK_DATABASE", "bad name; drop")
+    result = runner.invoke(cli.app, ["cloud-bootstrap"])
+    assert result.exit_code == 1
+    assert "MOTHERDUCK_DATABASE" in result.output
+    assert len(result.output.strip().splitlines()) == 1
+    assert "Traceback" not in result.output

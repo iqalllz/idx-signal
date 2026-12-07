@@ -191,7 +191,7 @@ def transform(
         raise typer.Exit(code=1) from None
     try:
         ok = run_dbt(["build"] + (["--select", select] if select else []), target)
-    except RuntimeError as error:  # e.g. MOTHERDUCK_TOKEN missing for prod
+    except (RuntimeError, ValueError) as error:  # e.g. token missing, bad name
         typer.echo(str(error))
         raise typer.Exit(code=1) from None
     if not ok:
@@ -254,7 +254,7 @@ def cloud_bootstrap() -> None:
     """
     try:
         con = cloud.connect()
-    except RuntimeError as error:  # MOTHERDUCK_TOKEN is not set
+    except (RuntimeError, ValueError) as error:  # no token, bad database name
         typer.echo(str(error))
         raise typer.Exit(code=1) from None
     except duckdb.Error:
@@ -277,7 +277,7 @@ def cloud_bootstrap() -> None:
         raise typer.Exit(code=1) from None
     try:
         ok = run_dbt(["build"], "prod")
-    except RuntimeError as error:
+    except (RuntimeError, ValueError) as error:
         typer.echo(str(error))
         raise typer.Exit(code=1) from None
     if not ok:
