@@ -1,6 +1,6 @@
 """DuckDB warehouse: SQL views over the raw Parquet files.
 
-Raw files stay the single source of truth. DuckDB only *reads* them through
+On the laptop, raw files are the source of truth. DuckDB only *reads* them through
 views, so the database file holds no data and can be deleted and rebuilt.
 """
 

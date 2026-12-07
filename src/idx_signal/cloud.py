@@ -1,6 +1,8 @@
-"""Loading raw Parquet into MotherDuck (the cloud copy of the raw layer).
+"""Loading raw Parquet into MotherDuck (the cloud raw layer).
 
-Raw files stay the source of truth. MotherDuck is cloud DuckDB, so the loader
+The bootstrap copies the laptop's Parquet up; after that, days fetched by the
+GitHub runner exist only here (the runner's files are thrown away), so
+MotherDuck raw is the source of truth for them. MotherDuck is cloud DuckDB, so the loader
 is plain DuckDB SQL: each (source, load_date) is read from the local Parquet
 files and stored as rows of the real table `raw.<source>`. A day is loaded in
 one transaction (delete that day, insert it again), so re-running replaces
