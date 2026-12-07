@@ -6,6 +6,7 @@ resume by skipping files that already exist.
 """
 
 import time
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 import pandas as pd
@@ -26,6 +27,16 @@ PRICE_COLUMNS = [
     "volume",
 ]
 ACTION_COLUMNS = ["ticker", "date", "dividend", "split_ratio"]
+# Added when a batch is written, not by reshape_download: the reshaped frames
+# stay "what Yahoo returned"; load_kind describes the load, not the data.
+LOAD_KIND_FULL = "full"
+LOAD_KIND_DAILY = "daily"
+# How far back each daily run looks. Wider than a long weekend plus a missed
+# run, so a skipped day is filled in by the next run's overlap.
+DAILY_WINDOW_DAYS = 10
+# If this share of the expected tickers has no row on a trading day, we assume
+# Yahoo is blocking or failing us rather than 50%+ of IDX being suspended.
+BLOCKED_SHARE = 0.5
 
 _PRICE_FIELDS = {
     "Open": "open",
@@ -158,12 +169,31 @@ def _write_batch(raw, mapping, partition) -> list[str]:
     redoes the ticker instead of silently losing its actions.
     """
     prices, actions, empty = reshape_download(raw, mapping)
+    # Every backfill download is a whole history ("full"). staging uses this to
+    # tell it apart from small incremental "daily" loads (see stg_prices.sql).
+    prices["load_kind"] = LOAD_KIND_FULL
+    actions["load_kind"] = LOAD_KIND_FULL
     actions_by_ticker = dict(tuple(actions.groupby("ticker")))
     for ticker, frame in prices.groupby("ticker"):
         if ticker in actions_by_ticker:
             storage.write_raw(actions_by_ticker[ticker], "actions", partition, ticker)
         storage.write_raw(frame, "prices", partition, ticker)
     return empty
+
+
+def _download_batches(download, mapping, start, end, sleep):
+    """Yield (raw, batch_mapping) per polite batch of symbols, pausing between.
+
+    Shared by the backfill and the daily update so both obey the same batch
+    size, pause and retry rules.
+    """
+    items = list(mapping.items())
+    size = config.YF_BATCH_SIZE
+    for n, i in enumerate(range(0, len(items), size)):
+        if n > 0:
+            sleep(config.YF_BATCH_PAUSE_S)
+        batch = dict(items[i : i + size])
+        yield _download_with_retry(download, list(batch), start, end, sleep), batch
 
 
 def backfill_prices(
@@ -190,12 +220,156 @@ def backfill_prices(
         if not storage.raw_exists("prices", partition, t)
     ]
 
-    size = config.YF_BATCH_SIZE
-    batches = [dict(todo[i : i + size]) for i in range(0, len(todo), size)]
     empty_all: list[str] = []
-    for n, batch in enumerate(batches):
-        if n > 0:
-            sleep(config.YF_BATCH_PAUSE_S)
-        raw = _download_with_retry(download, list(batch), start, end, sleep)
+    for raw, batch in _download_batches(download, dict(todo), start, end, sleep):
         empty_all.extend(_write_batch(raw, batch, partition))
     return empty_all
+
+
+class FetchLooksBlocked(RuntimeError):
+    """Raised when a trading day's fetch is missing too many tickers."""
+
+
+@dataclass
+class UpdateResult:
+    """What one daily update did (the job logs it and decides what to load).
+
+    rows_written counts daily window rows only; full-history reloads are listed
+    in full_tickers instead of being counted row by row.
+    """
+
+    no_new_data: bool
+    daily_tickers: list[str] = field(default_factory=list)
+    full_tickers: list[str] = field(default_factory=list)
+    empty_tickers: list[str] = field(default_factory=list)
+    rows_written: int = 0
+
+
+def _is_padded_row(ihsg: pd.DataFrame, today: date) -> bool:
+    """True if IHSG's row for today is Yahoo padding, not a real session.
+
+    On some holidays Yahoo repeats the previous close with zero volume instead
+    of omitting the day.
+    """
+    rows = ihsg.reset_index(drop=True)
+    idx = rows.index[rows["date"] == today]
+    if len(idx) == 0 or idx[0] == 0:
+        return False
+    row, prev = rows.loc[idx[0]], rows.loc[idx[0] - 1]
+    return row["volume"] == 0 and row["close"] == prev["close"]
+
+
+def update_prices(
+    tickers: list[str],
+    today: date,
+    load_date: date,
+    *,
+    since: date | None = None,
+    needs_full: set[str] | None = None,
+    expected_active: set[str] | None = None,
+    download=yf.download,
+    sleep=time.sleep,
+) -> UpdateResult:
+    """Fetch the last few days for every ticker; fully reload any with actions.
+
+    Why full reloads: Yahoo restates a ticker's whole adjusted history when a
+    dividend or split happens, so a few new daily rows would sit next to stale
+    adj_close values. Re-downloading the full history for just those tickers
+    fixes that cheaply (staging keeps the newest full load, then newer dailies).
+
+    Why `since`: staging stitches daily rows onto the ticker's last loaded day,
+    so the window must reach back to it. After an outage longer than
+    DAILY_WINDOW_DAYS the caller passes the latest loaded date and the window
+    widens to start the day after it.
+
+    A ticker with an action is fully reloaded on every run while the action
+    stays inside the window (about 8 trading days): intended, it is cheap and
+    keeps the newest full load correct.
+
+    `needs_full`: tickers that have no prior full prices load (new listings, or
+    first run). The caller computes them; they get a full history even without
+    a window action, otherwise they would only ever have daily rows.
+
+    A ticker gets one file per load_date: its full history or its window rows.
+    Nothing is written on a non-trading day or when the fetch looks blocked.
+    """
+    partition = f"load_date={load_date}"
+    start = today - timedelta(days=DAILY_WINDOW_DAYS)
+    if since is not None:
+        start = min(start, since + timedelta(days=1))
+    mapping = {to_yf_symbol(t): t for t in tickers}
+    mapping[IHSG_SYMBOL] = IHSG_TICKER
+
+    price_parts, action_parts, empty = [], [], []
+    for raw, batch in _download_batches(download, mapping, start, today, sleep):
+        p, a, e = reshape_download(raw, batch)
+        price_parts.append(p)
+        action_parts.append(a)
+        empty.extend(e)
+    window = pd.concat(price_parts, ignore_index=True)
+    window_actions = pd.concat(action_parts, ignore_index=True)
+
+    # IHSG trades every IDX trading day and the job runs after the close, so a
+    # missing IHSG row for today means a holiday or weekend: not an error, and
+    # the "too many tickers missing" check below would misfire on it.
+    #
+    # But a holiday still leaves earlier trading days in the window. If IHSG
+    # has no row anywhere in it, Yahoo returned nothing (rate limit or block,
+    # which yf.download usually reports as empty data, not an exception), so
+    # fail loudly instead of reporting a quiet "holiday".
+    today_rows = window[window["date"] == today]
+    ihsg = window[window["ticker"] == IHSG_TICKER].sort_values("date")
+    if ihsg.empty:
+        what = "no rows at all" if window.empty else "no IHSG rows"
+        raise FetchLooksBlocked(
+            f"Yahoo returned {what} for {start} to {today}; a holiday would "
+            "still leave earlier trading days, so the fetch looks blocked"
+        )
+    if IHSG_TICKER not in set(today_rows["ticker"]) or _is_padded_row(ihsg, today):
+        return UpdateResult(no_new_data=True, empty_tickers=empty)
+
+    if expected_active:
+        # Only count tickers we actually asked for.
+        expected = expected_active & set(tickers)
+        missing = expected - set(today_rows["ticker"])
+        if expected and len(missing) >= BLOCKED_SHARE * len(expected):
+            raise FetchLooksBlocked(
+                f"{len(missing)} of {len(expected)} expected tickers "
+                f"have no row for {today} although IHSG does"
+            )
+
+    with_action = set(
+        window_actions.loc[
+            (window_actions["dividend"] != 0) | (window_actions["split_ratio"] != 0),
+            "ticker",
+        ]
+    )
+    full = sorted(with_action | ((needs_full or set()) & set(tickers)))
+    result = UpdateResult(no_new_data=False, full_tickers=full, empty_tickers=empty)
+
+    if full:
+        sleep(config.YF_BATCH_PAUSE_S)
+        full_map = {s: t for s, t in mapping.items() if t in full}
+        for raw, batch in _download_batches(
+            download, full_map, config.BACKFILL_START, today, sleep
+        ):
+            # _write_batch writes actions first, prices last, as the backfill
+            # does; the actions file is what keeps the ticker's history.
+            empty_full = _write_batch(raw, batch, partition)
+            # Nothing came back for the full history: keep today's window rows
+            # as a daily load instead of losing them.
+            for ticker in empty_full:
+                full.remove(ticker)
+                result.empty_tickers.append(ticker)
+
+    # Daily rows for everyone else. Their window has no actions by definition
+    # (any action sends a ticker to the full path), so no actions file; we
+    # delete one left by an earlier same-day run that had loaded it in full.
+    daily = window[~window["ticker"].isin(full)].copy()
+    daily["load_kind"] = LOAD_KIND_DAILY
+    for ticker, frame in daily.groupby("ticker"):
+        storage.remove_raw("actions", partition, ticker)
+        storage.write_raw(frame, "prices", partition, ticker)
+        result.daily_tickers.append(ticker)
+    result.rows_written += len(daily)
+    return result

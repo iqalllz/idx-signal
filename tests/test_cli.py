@@ -161,7 +161,9 @@ def test_transform_runs_build_and_passes_select(tmp_path, monkeypatch):
     _write_raw_universe_and_prices()
     calls = []
     monkeypatch.setattr(cli, "ensure_packages", lambda: calls.append("deps"))
-    monkeypatch.setattr(cli, "run_dbt", lambda args: calls.append(args) or True)
+    monkeypatch.setattr(
+        cli, "run_dbt", lambda args, target="dev": calls.append(args) or True
+    )
     result = runner.invoke(cli.app, ["transform", "--select", "fct_daily_price"])
     assert result.exit_code == 0, result.output
     assert calls == ["deps", ["build", "--select", "fct_daily_price"]]
@@ -174,7 +176,7 @@ def test_transform_exit_code_on_failure(tmp_path, monkeypatch):
     monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
     _write_raw_universe_and_prices()
     monkeypatch.setattr(cli, "ensure_packages", lambda: None)
-    monkeypatch.setattr(cli, "run_dbt", lambda args: False)
+    monkeypatch.setattr(cli, "run_dbt", lambda args, target="dev": False)
     result = runner.invoke(cli.app, ["transform"])
     assert result.exit_code == 1
     assert "dbt build failed" in result.output
@@ -199,7 +201,7 @@ def test_transform_creates_empty_actions_view_when_no_actions(tmp_path, monkeypa
     monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
     _write_raw_universe_and_prices()  # no actions file written
     monkeypatch.setattr(cli, "ensure_packages", lambda: None)
-    monkeypatch.setattr(cli, "run_dbt", lambda args: True)
+    monkeypatch.setattr(cli, "run_dbt", lambda args, target="dev": True)
     result = runner.invoke(cli.app, ["transform"])
     assert result.exit_code == 0, result.output
     con = duckdb.connect(str(config.warehouse_path()), read_only=True)
@@ -210,3 +212,116 @@ def test_transform_creates_empty_actions_view_when_no_actions(tmp_path, monkeypa
         con.close()
     assert rows == []
     assert {"ticker", "date", "dividend", "split_ratio"} <= set(columns)
+
+
+def test_transform_cli_target_prod_skips_local_warehouse(monkeypatch):
+    """prod builds in the cloud database, so the local warehouse is never opened."""
+
+    def no_duckdb():
+        raise AssertionError("prod must not open the local warehouse")
+
+    calls = []
+    monkeypatch.setattr(cli.warehouse, "connect", no_duckdb)
+    monkeypatch.setattr(cli, "ensure_packages", lambda: None)
+    monkeypatch.setattr(
+        cli, "run_dbt", lambda args, target="dev": calls.append((args, target)) or True
+    )
+    result = runner.invoke(cli.app, ["transform", "--target", "prod"])
+    assert result.exit_code == 0
+    assert calls == [(["build"], "prod")]
+
+
+def test_cloud_bootstrap_missing_token_is_a_clean_error(monkeypatch):
+    """Without MOTHERDUCK_TOKEN nothing may load or run dbt."""
+    monkeypatch.delenv("IDX_CLOUD_PATH", raising=False)
+    monkeypatch.delenv("MOTHERDUCK_TOKEN", raising=False)
+
+    def must_not_run(*args, **kwargs):
+        raise AssertionError("cloud-bootstrap must stop before any cloud work")
+
+    monkeypatch.setattr(cli.cloud, "bootstrap", must_not_run)
+    monkeypatch.setattr(cli, "run_dbt", must_not_run)
+    result = runner.invoke(cli.app, ["cloud-bootstrap"])
+    assert result.exit_code == 1
+    assert "MOTHERDUCK_TOKEN" in result.output
+    assert len(result.output.strip().splitlines()) == 1
+    assert "Traceback" not in result.output
+
+
+def test_cloud_bootstrap_connection_error_is_clean_and_hides_token(monkeypatch):
+    """A rejected token or network failure: one line, and the token is not echoed."""
+    monkeypatch.setenv("MOTHERDUCK_TOKEN", "super-secret-token")
+
+    def refused():
+        raise duckdb.IOException("Failed to connect (token super-secret-token)")
+
+    monkeypatch.delenv("IDX_CLOUD_PATH", raising=False)
+    monkeypatch.setattr(cli.cloud.duckdb, "connect", lambda *a, **k: refused())
+    monkeypatch.setattr(cli, "run_dbt", lambda *a, **k: 1 / 0)
+    result = runner.invoke(cli.app, ["cloud-bootstrap"])
+    assert result.exit_code == 1
+    assert result.output.strip() == cli.cloud.CONNECT_FAILED_MESSAGE
+    assert len(result.output.strip().splitlines()) == 1
+    assert "super-secret-token" not in result.output
+    assert "Traceback" not in result.output
+
+
+def test_cloud_bootstrap_load_error_hides_driver_text(monkeypatch):
+    """A DuckDB error after connecting: class name only, no traceback."""
+    closed = []
+
+    class FakeCon:
+        def close(self):
+            closed.append(True)
+
+    def failing(con):
+        raise duckdb.IOException("HTTP error, token super-secret-token")
+
+    monkeypatch.setattr(cli.cloud, "connect", lambda: FakeCon())
+    monkeypatch.setattr(cli.cloud, "bootstrap", failing)
+    result = runner.invoke(cli.app, ["cloud-bootstrap"])
+    assert result.exit_code == 1
+    assert "IOException" in result.output
+    assert "super-secret-token" not in result.output
+    assert "Traceback" not in result.output
+    assert closed == [True]
+
+
+def test_cloud_bootstrap_loads_then_builds_prod(monkeypatch):
+    calls = []
+
+    class FakeCon:
+        def close(self):
+            calls.append(("close",))
+
+    monkeypatch.setattr(cli.cloud, "connect", lambda: FakeCon())
+
+    def fake_bootstrap(con):
+        calls.append(("bootstrap", type(con).__name__))
+        return {"universe": 1, "prices": 2, "actions": 0}
+
+    monkeypatch.setattr(cli.cloud, "bootstrap", fake_bootstrap)
+    monkeypatch.setattr(cli, "ensure_packages", lambda: calls.append(("deps",)))
+    monkeypatch.setattr(
+        cli, "run_dbt", lambda args, target="dev": calls.append((args, target)) or True
+    )
+    result = runner.invoke(cli.app, ["cloud-bootstrap"])
+    assert result.exit_code == 0, result.output
+    assert "prices: 2 rows" in result.output
+    # The connection is closed before dbt opens the same database.
+    assert calls == [
+        ("bootstrap", "FakeCon"),
+        ("close",),
+        ("deps",),
+        (["build"], "prod"),
+    ]
+
+
+def test_cloud_bootstrap_bad_database_name_is_a_clean_error(monkeypatch):
+    monkeypatch.delenv("IDX_CLOUD_PATH", raising=False)
+    monkeypatch.setenv("MOTHERDUCK_DATABASE", "bad name; drop")
+    result = runner.invoke(cli.app, ["cloud-bootstrap"])
+    assert result.exit_code == 1
+    assert "MOTHERDUCK_DATABASE" in result.output
+    assert len(result.output.strip().splitlines()) == 1
+    assert "Traceback" not in result.output

@@ -4,14 +4,14 @@ Each command is a thin wrapper that wires config and dates to a module
 function, so the logic stays testable without going through the CLI.
 """
 
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 from typing import Annotated
-from zoneinfo import ZoneInfo
 
+import duckdb
 import typer
 
-from idx_signal import config, warehouse
+from idx_signal import cloud, config, warehouse
 from idx_signal.coverage import coverage_report, summary
 from idx_signal.prices import backfill_prices
 from idx_signal.transform import ensure_packages, run_dbt
@@ -33,12 +33,8 @@ NO_RAW_DATA_MESSAGE = (
 
 
 def _today() -> date:
-    """Today's date in Jakarta, not the machine's local date.
-
-    IDX trading days follow Jakarta time; a machine in another timezone could
-    otherwise be a day off around midnight.
-    """
-    return datetime.now(ZoneInfo(config.TZ)).date()
+    """Today in Jakarta (see config.today_jakarta); a seam tests can patch."""
+    return config.today_jakarta()
 
 
 def _parse_date(option: str, text: str) -> date:
@@ -166,25 +162,136 @@ def transform(
         str | None,
         typer.Option(help="dbt selector, e.g. fct_daily_price; default builds all."),
     ] = None,
+    target: Annotated[
+        str,
+        typer.Option(help="dbt target: dev (local DuckDB) or prod (MotherDuck)."),
+    ] = "dev",
 ) -> None:
     """Build the staging views and marts tables with dbt, running tests too."""
-    con = warehouse.connect()
-    try:
-        views = create_raw_views(con)
-        if "raw.universe" in views and "raw.prices" in views:
-            ensure_actions_view(con)
-    finally:
-        # Close before dbt starts: DuckDB allows only one process on the file.
-        con.close()
-    if "raw.universe" not in views or "raw.prices" not in views:
-        typer.echo(NO_RAW_DATA_MESSAGE)
-        raise typer.Exit(code=1)
+    if target not in ("dev", "prod"):
+        raise typer.BadParameter("--target must be dev or prod")
+    # prod reads raw tables that already live in MotherDuck, so only dev needs
+    # the local DuckDB raw views.
+    if target == "dev":
+        con = warehouse.connect()
+        try:
+            views = create_raw_views(con)
+            if "raw.universe" in views and "raw.prices" in views:
+                ensure_actions_view(con)
+        finally:
+            # Close before dbt starts: DuckDB allows only one process on the file.
+            con.close()
+        if "raw.universe" not in views or "raw.prices" not in views:
+            typer.echo(NO_RAW_DATA_MESSAGE)
+            raise typer.Exit(code=1)
     try:
         ensure_packages()
     except RuntimeError as error:
         typer.echo(f"Cannot install dbt packages (are you offline?): {error}")
         raise typer.Exit(code=1) from None
-    if not run_dbt(["build"] + (["--select", select] if select else [])):
+    try:
+        ok = run_dbt(["build"] + (["--select", select] if select else []), target)
+    except (RuntimeError, ValueError) as error:  # e.g. token missing, bad name
+        typer.echo(str(error))
+        raise typer.Exit(code=1) from None
+    if not ok:
         typer.echo("dbt build failed: see the dbt output above.")
         raise typer.Exit(code=1)
     typer.echo("dbt build succeeded.")
+
+
+def _failure_line(result, target: str = "dev") -> str:
+    """`ExceptionClass: message` of the first failed op's underlying error.
+
+    For prod, a DuckDB error keeps only its class name: the driver's text comes
+    from a cloud connection and is not worth the risk of echoing a secret.
+    """
+    for event in result.all_node_events:
+        if event.is_failure:
+            error = event.step_failure_data.error
+            # error wraps Dagster's step error; its cause is the op's own exception.
+            root = error.cause or error
+            name = root.cls_name.rsplit(".", 1)[-1]
+            # Dagster keeps only the class name, so look it up on the module.
+            kind = getattr(duckdb, name, None)
+            if (
+                target == "prod"
+                and isinstance(kind, type)
+                and issubclass(kind, duckdb.Error)
+            ):
+                return f"{name}: MotherDuck database error (details hidden)."
+            # message is Python's own "pkg.mod.Class: text"; drop that prefix
+            # (we print the short class name) and fold newlines into spaces.
+            text = root.message
+            head, sep, rest = text.partition(": ")
+            if sep and head.rsplit(".", 1)[-1] == name:
+                text = rest
+            return f"{name}: {' '.join(text.split())}"
+    return "daily job failed"
+
+
+@app.command("daily")
+def daily(
+    target: Annotated[
+        str, typer.Option(help="dev (local DuckDB) or prod (MotherDuck).")
+    ] = "dev",
+    load_date: Annotated[
+        str | None,
+        typer.Option(help="Folder date for saved files, YYYY-MM-DD; default today."),
+    ] = None,
+) -> None:
+    """Run the whole daily pipeline: universe, prices, load, dbt, summary."""
+    if target not in ("dev", "prod"):
+        raise typer.BadParameter("--target must be dev or prod")
+    load = _parse_date("--load-date", load_date) if load_date else _today()
+    # Imported here: Dagster is slow to import and other commands don't need it.
+    from idx_signal import pipeline
+
+    cfg = pipeline.run_config(target, load)
+    # Silence Dagster's own logging so a failure prints one line, not a dump.
+    cfg["loggers"] = {"console": {"config": {"log_level": "CRITICAL"}}}
+    result = pipeline.daily_job.execute_in_process(run_config=cfg, raise_on_error=False)
+    if not result.success:
+        typer.echo(_failure_line(result, target))
+        raise typer.Exit(code=1)
+    typer.echo("Daily run succeeded.")
+
+
+@app.command("cloud-bootstrap")
+def cloud_bootstrap() -> None:
+    """Copy every local raw partition to MotherDuck, then build prod with dbt.
+
+    Safe to re-run: each (source, load_date) partition is deleted and
+    re-loaded, so repeating the command replaces rather than duplicates data.
+    """
+    try:
+        con = cloud.connect()
+    except (RuntimeError, ValueError) as error:
+        # No token, bad database name, or a connect failure (cloud.connect
+        # already replaced the driver's text with a fixed message).
+        typer.echo(str(error))
+        raise typer.Exit(code=1) from None
+    try:
+        totals = cloud.bootstrap(con)
+    except duckdb.Error as error:
+        # Class name only: the driver's text is not echoed (see cloud.connect).
+        typer.echo(f"Cloud load failed ({type(error).__name__}); details hidden.")
+        raise typer.Exit(code=1) from None
+    finally:
+        con.close()  # dbt opens the same database next
+    for source, rows in totals.items():
+        typer.echo(f"{source}: {rows} rows")
+    try:
+        ensure_packages()
+    except RuntimeError as error:
+        typer.echo(f"Cannot install dbt packages (are you offline?): {error}")
+        raise typer.Exit(code=1) from None
+    try:
+        ok = run_dbt(["build"], "prod")
+    except (RuntimeError, ValueError) as error:
+        typer.echo(str(error))
+        raise typer.Exit(code=1) from None
+    if not ok:
+        typer.echo("dbt build failed: see the dbt output above.")
+        raise typer.Exit(code=1)
+    typer.echo("Cloud bootstrap succeeded.")

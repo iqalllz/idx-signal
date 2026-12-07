@@ -1,10 +1,20 @@
 # Kept inside the project (no ~/.dbt). The database file comes from the
 # IDX_WAREHOUSE_PATH env var, which idx_signal.transform sets from
 # config.warehouse_path(), so dbt never hard-codes a path.
+#
+# `prod` builds in MotherDuck (cloud DuckDB) with the same dbt-duckdb adapter.
+# IDX_CLOUD_PATH is `md:<database>` and idx_signal.transform sets it from
+# cloud.database_path(); tests point it at a local DuckDB file instead. The
+# MotherDuck token comes from the environment (the DuckDB extension reads
+# `motherduck_token`), never from this file.
 idx_signal:
   target: dev
   outputs:
     dev:
       type: duckdb
       path: "{{ env_var('IDX_WAREHOUSE_PATH') }}"
+      threads: 4
+    prod:
+      type: duckdb
+      path: "{{ env_var('IDX_CLOUD_PATH') }}"
       threads: 4

@@ -1,0 +1,61 @@
+# Daily pipeline: runs `idx daily` against production (MotherDuck) on weekdays.
+#
+# Schedule: 11:00 UTC = 18:00 WIB, Monday to Friday (after the IDX close).
+# Manual runs: Actions tab -> "Daily pipeline" -> "Run workflow" (or
+# `gh workflow run daily.yml`). The button, the command and the schedule only
+# work once this file is on the default branch (main).
+#
+# Failure alerts: GitHub emails the user who last edited the cron line in this
+# file when a scheduled run fails. Check that email notifications for Actions
+# are on at GitHub -> Settings -> Notifications -> "Actions".
+#
+# Required repository configuration (Settings -> Secrets and variables -> Actions):
+#   secret   MOTHERDUCK_TOKEN   MotherDuck access token (Read/Write)
+# See docs/setup/motherduck.md. No variables are needed.
+name: Daily pipeline
+
+on:
+  schedule:
+    - cron: "0 11 * * 1-5"
+  workflow_dispatch:
+
+# Least privilege: the workflow token may only read the repository.
+permissions:
+  contents: read
+
+# Never let two runs overlap; a new run waits instead of cancelling one that
+# is mid-write to MotherDuck.
+concurrency:
+  group: daily
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    # Cost guard: free minutes are limited, and a normal run takes ~10 minutes.
+    timeout-minutes: 45
+    steps:
+      # Pinned to major tags for readability. Pinning to a full commit SHA is
+      # the stricter option (a tag can be moved; a SHA cannot).
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      # --locked: install exactly what uv.lock says, and fail if it is stale.
+      # A production run should never silently use different versions.
+      - run: uv sync --locked
+
+      # The token comes only from the repository secret, never from this file,
+      # and is set on this one step so no other step can read it.
+      - name: Run daily pipeline
+        run: uv run idx daily --target prod
+        env:
+          MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
+
+      # Shows a hint on the run page when anything above failed.
+      - name: Summarise failure
+        if: failure()
+        run: |
+          echo "Daily run failed - see the 'Run daily pipeline' step log; GitHub emails the owner on scheduled-run failures." >> "$GITHUB_STEP_SUMMARY"

@@ -285,8 +285,9 @@ move, e.g. FISH on 2025-09-01 is -90%), and 38 are NULL because they are a
 ticker's first row. This is also why `dim_company` has `last_trade_date` next to
 `last_price_date`.
 
-**Portable SQL.** Phase 3 plans to run on BigQuery, a different database. So
-the models use only standard SQL: `cast(x as type)` instead of DuckDB's `::`,
+**Portable SQL.** Phase 3 may run on a different database (the plan was
+BigQuery; production is now MotherDuck, which is DuckDB). So the models use
+only standard SQL: `cast(x as type)` instead of DuckDB's `::`,
 window functions, `ln`/`exp`, dbt's cross-database type macros (`dbt.type_string()`, `dbt.type_bigint()`), and
 none of DuckDB's special features (`qualify`, `arg_max`, list functions,
 `select * exclude`, `date_part('dow')`, whose day numbering differs by

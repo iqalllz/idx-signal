@@ -1,0 +1,35 @@
+# CI: lint and test on every push and pull request.
+#
+# This workflow needs no secret at all: tests use a local DuckDB file and fake yfinance, so
+# nothing here touches MotherDuck. (dbt integration tests do run `dbt deps`, which
+# downloads packages from the dbt hub; that is fine on GitHub's runners.)
+name: CI
+
+on: [push, pull_request]
+
+# Least privilege: the default token may only read the repository.
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    # Cost guard: a stuck job is killed instead of eating free minutes.
+    timeout-minutes: 15
+    steps:
+      # Pinned to major tags for readability. Pinning to a full commit SHA is
+      # the stricter option (a tag can be moved; a SHA cannot).
+      - uses: actions/checkout@v7
+
+      # Installs uv; enable-cache restores uv's download cache between runs.
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      # --locked installs exactly what uv.lock says and fails if the lockfile
+      # is out of date with pyproject.toml, so CI catches a forgotten `uv lock`.
+      - run: uv sync --locked
+
+      - run: uv run ruff format --check
+      - run: uv run ruff check
+      - run: uv run pytest -q

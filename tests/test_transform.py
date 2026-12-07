@@ -1,6 +1,8 @@
 import json
+import os
 import re
 from datetime import date
+from types import SimpleNamespace
 
 import duckdb
 import pandas as pd
@@ -8,7 +10,7 @@ import pytest
 from dbt_fixtures import build_raw_fixture
 from typer.testing import CliRunner
 
-from idx_signal import cli, config, storage, warehouse
+from idx_signal import cli, config, storage, transform, warehouse
 from idx_signal.transform import PROJECT_DIR, ensure_packages, run_dbt
 
 # Status and failing-row count of every dbt test of the module's build, by test name.
@@ -58,7 +60,17 @@ def test_stg_universe_latest_load_only_and_board_blank_to_null(built_warehouse):
     rows = built_warehouse.execute(
         "SELECT ticker, board FROM staging.stg_universe"
     ).fetchall()
-    assert {t for t, _ in rows} == {"AAAA", "BBBB", "CCCC", "DDDD", "EEEE", "FFFF"}
+    assert {t for t, _ in rows} == {
+        "AAAA",
+        "BBBB",
+        "CCCC",
+        "DDDD",
+        "EEEE",
+        "FFFF",
+        "GGGG",
+        "HHHH",
+        "IIII",
+    }
     assert dict(rows)["CCCC"] is None
 
 
@@ -67,6 +79,38 @@ def test_stg_prices_latest_load_wins(built_warehouse):
         "SELECT close FROM staging.stg_prices WHERE ticker = 'AAAA' AND date = DATE '2026-01-05'"
     ).fetchall()
     assert rows == [(999.0,)]
+
+
+def _closes(con, ticker):
+    return dict(
+        con.execute(
+            "SELECT date, close FROM staging.stg_prices WHERE ticker = ? ORDER BY date",
+            [ticker],
+        ).fetchall()
+    )
+
+
+def test_stitch_full_plus_later_daily(built_warehouse):
+    closes = _closes(built_warehouse, "GGGG")
+    assert sorted(closes) == [
+        date(2026, 1, 5),
+        date(2026, 1, 6),
+        date(2026, 1, 7),
+        date(2026, 1, 8),
+        date(2026, 1, 12),
+    ]
+    assert closes[date(2026, 1, 8)] == 99.0  # on base_end the newest load wins
+    assert closes[date(2026, 1, 12)] == 54.0
+
+
+def test_newest_full_load_wins_whole_series(built_warehouse):
+    closes = _closes(built_warehouse, "HHHH")
+    assert len(closes) == 5
+    assert set(closes.values()) == {5.0}
+
+
+def test_daily_only_ticker_kept(built_warehouse):
+    assert _closes(built_warehouse, "IIII") == {date(2026, 1, 12): 7.0}
 
 
 def test_stg_types(built_warehouse):
@@ -97,7 +141,17 @@ def test_dim_company_padding_and_missing(built_warehouse):
         "FROM marts.dim_company"
     ).fetchall()
     by_ticker = {r[0]: r[1:] for r in rows}
-    assert set(by_ticker) == {"AAAA", "BBBB", "CCCC", "DDDD", "EEEE", "FFFF"}
+    assert set(by_ticker) == {
+        "AAAA",
+        "BBBB",
+        "CCCC",
+        "DDDD",
+        "EEEE",
+        "FFFF",
+        "GGGG",
+        "HHHH",
+        "IIII",
+    }
     assert by_ticker["BBBB"][0] == date(2026, 1, 15)
     assert by_ticker["BBBB"][1] == 6
     assert by_ticker["CCCC"][2] is False
@@ -237,11 +291,18 @@ def test_warn_tests_report_expected_rows(built_warehouse):
     assert tick == [("warn", 2)]
     big_moves = [r for n, r in by_name.items() if "return_1d" in n]
     # AAAA 2026-01-06: close 101 after the reloaded close of 999 is a -90% move.
-    assert big_moves == [("warn", 1)]
+    # GGGG 2026-01-08 (53 -> 99, +87%) and 2026-01-12 (99 -> 54, -45%): the daily
+    # load's corrected 99 wins on base_end, so both neighbours jump.
+    assert big_moves == [("warn", 3)]
+
+
+def test_warns_about_ticker_without_full_load(built_warehouse):
+    # Only IIII (daily load only) has no full base.
+    assert TEST_RESULTS["warn_ticker_without_full_load"] == ("warn", 1)
 
 
 def test_models_use_portable_type_names():
-    # BigQuery has no varchar/double/real/text; dbt.type_*() macros pick the name.
+    # Engines name types differently; the dbt.type_*() macros pick the right name.
     forbidden = re.compile(
         r"\b(varchar|double|real|float|text|bigint)\b|::", re.IGNORECASE
     )
@@ -258,7 +319,7 @@ def test_split_without_price_row_fails_build(tmp_path, monkeypatch):
     orphan = pd.DataFrame(
         {
             "ticker": ["AAAA"],
-            "date": pd.to_datetime(["2026-01-09"]),  # holiday: no price row
+            "date": pd.to_datetime(["2026-01-16"]),  # after AAAA's last price: no row
             "dividend": [0.0],
             "split_ratio": [2.0],
         }
@@ -288,3 +349,145 @@ def test_transform_without_any_actions(tmp_path, monkeypatch):
     finally:
         con.close()
     assert factors == [(1.0,)]
+
+
+def test_missing_load_kind_treated_as_full(tmp_path, monkeypatch):
+    """Phase 1 files have no load_kind at all: the views add it, rows count as full."""
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    build_raw_fixture()
+    # Drop the column from every file, as if written before Phase 3.
+    for path in (config.raw_dir()).rglob("*.parquet"):
+        frame = pd.read_parquet(path)
+        if "load_kind" in frame:
+            frame.drop(columns="load_kind").to_parquet(path, index=False)
+    result = CliRunner().invoke(cli.app, ["transform"])
+    assert result.exit_code == 0, result.output
+    con = duckdb.connect(str(config.warehouse_path()))
+    try:
+        # Newest full load per ticker wins: HHHH's 12-09 load has 5 rows; the
+        # GGGG's "daily" load (2 rows) is now its newest full load and replaces the rest.
+        counts = dict(
+            con.execute(
+                "SELECT ticker, count(*) FROM staging.stg_prices "
+                "WHERE ticker IN ('GGGG', 'HHHH', 'IIII') GROUP BY ticker"
+            ).fetchall()
+        )
+    finally:
+        con.close()
+    # Distinguishes the semantics: if NULL meant 'daily', no ticker would have a
+    # base, nothing would be dropped and GGGG would keep all 5 dates (HHHH 5, IIII 1
+    # would not tell them apart). With NULL = 'full', GGGG's newest load (2 rows)
+    # is the base and its older load is ignored.
+    assert counts == {"GGGG": 2, "HHHH": 5, "IIII": 1}
+
+
+def test_prod_target_parses_offline(tmp_path, monkeypatch, restore_env):
+    """`dbt parse` only reads project files, so the prod profile can be
+    checked with a local file as the cloud path and no token or network."""
+    monkeypatch.setenv("IDX_CLOUD_PATH", str(tmp_path / "cloud.duckdb"))
+    ensure_packages()
+    assert run_dbt(["parse"], target="prod") is True
+
+
+@pytest.fixture
+def restore_env():
+    """run_dbt assigns os.environ directly; put back what it may have set."""
+    names = ("IDX_CLOUD_PATH", "motherduck_token", "IDX_WAREHOUSE_PATH")
+    saved = {n: os.environ.get(n) for n in names}
+    yield
+    for name, value in saved.items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
+
+
+def test_run_dbt_prod_requires_token_for_md(monkeypatch, restore_env):
+    """An md: path without a token fails before dbt is invoked."""
+    monkeypatch.delenv("IDX_CLOUD_PATH", raising=False)
+    monkeypatch.delenv("MOTHERDUCK_TOKEN", raising=False)
+
+    def dbt_must_not_run(*args, **kwargs):
+        raise AssertionError("dbt must not be invoked without a token")
+
+    monkeypatch.setattr(transform, "dbtRunner", dbt_must_not_run)
+    with pytest.raises(RuntimeError, match="motherduck.md"):
+        run_dbt(["parse"], target="prod")
+
+
+def test_run_dbt_prod_passes_token_to_extension(monkeypatch, restore_env):
+    """The DuckDB motherduck extension reads `motherduck_token` from the env."""
+    monkeypatch.delenv("IDX_CLOUD_PATH", raising=False)
+    monkeypatch.setenv("MOTHERDUCK_TOKEN", "fake-token")
+    monkeypatch.setenv("MOTHERDUCK_DATABASE", "somedb")
+
+    class FakeRunner:
+        def invoke(self, args):
+            return SimpleNamespace(success=True)
+
+    class FakeCon:
+        def close(self):
+            events.append("close")
+
+    events = []
+    monkeypatch.setattr(
+        transform.cloud, "connect", lambda: events.append("connect") or FakeCon()
+    )
+    monkeypatch.setattr(transform, "dbtRunner", FakeRunner)
+    assert run_dbt(["parse"], target="prod") is True
+    assert os.environ["IDX_CLOUD_PATH"] == "md:somedb"
+    assert os.environ["motherduck_token"] == "fake-token"
+    # The database is created (connect) and released before dbt runs.
+    assert events == ["connect", "close"]
+
+
+def test_run_dbt_prod_local_path_does_not_connect(monkeypatch, restore_env, tmp_path):
+    monkeypatch.setenv("IDX_CLOUD_PATH", str(tmp_path / "c.duckdb"))
+    monkeypatch.setattr(
+        transform.cloud, "connect", lambda: pytest.fail("must not connect")
+    )
+    monkeypatch.setattr(
+        transform,
+        "dbtRunner",
+        lambda: SimpleNamespace(invoke=lambda a: SimpleNamespace(success=True)),
+    )
+    assert run_dbt(["parse"], target="prod") is True
+
+
+def _row_count(path, table):
+    con = duckdb.connect(str(path))
+    try:
+        return con.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+    finally:
+        con.close()
+
+
+def test_prod_target_builds_on_cloud_file(tmp_path, monkeypatch, restore_env):
+    """End to end without network: bootstrap into a local DuckDB file standing
+    in for MotherDuck, and compare with the dev build of the same raw data."""
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    cloud_file = tmp_path / "cloud.duckdb"
+    monkeypatch.setenv("IDX_CLOUD_PATH", str(cloud_file))
+    build_raw_fixture()
+    dev = CliRunner().invoke(cli.app, ["transform"])
+    assert dev.exit_code == 0, dev.output
+    result = CliRunner().invoke(cli.app, ["cloud-bootstrap"])
+    assert result.exit_code == 0, result.output
+    assert "Cloud bootstrap succeeded." in result.output
+    dev_rows = _row_count(config.warehouse_path(), "marts.fct_daily_price")
+    assert dev_rows > 0
+    assert _row_count(cloud_file, "marts.fct_daily_price") == dev_rows
+
+
+def test_cloud_bootstrap_twice_same_counts(tmp_path, monkeypatch, restore_env):
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    cloud_file = tmp_path / "cloud.duckdb"
+    monkeypatch.setenv("IDX_CLOUD_PATH", str(cloud_file))
+    build_raw_fixture()
+    tables = ("raw.prices", "raw.universe", "raw.actions", "marts.fct_daily_price")
+    counts = []
+    for _ in range(2):
+        result = CliRunner().invoke(cli.app, ["cloud-bootstrap"])
+        assert result.exit_code == 0, result.output
+        counts.append([_row_count(cloud_file, t) for t in tables])
+    assert counts[0] == counts[1]

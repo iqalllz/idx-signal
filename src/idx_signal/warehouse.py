@@ -1,14 +1,18 @@
 """DuckDB warehouse: SQL views over the raw Parquet files.
 
-Raw files stay the single source of truth. DuckDB only *reads* them through
+On the laptop, raw files are the source of truth. DuckDB only *reads* them through
 views, so the database file holds no data and can be deleted and rebuilt.
 """
 
+from datetime import date
 from pathlib import Path
 
 import duckdb
 
 from idx_signal import config
+
+# Raw sources whose staging model reads the load_kind column.
+_LOAD_KIND_SOURCES = ("prices", "actions")
 
 
 def connect(path: Path | None = None) -> duckdb.DuckDBPyConnection:
@@ -42,16 +46,22 @@ def create_raw_views(con: duckdb.DuckDBPyConnection) -> list[str]:
     for source in _sources_with_files():
         pattern = (config.raw_dir() / source / "*" / "*.parquet").as_posix()
         pattern = pattern.replace("'", "''")  # escape for the SQL string literal
-        con.execute(
-            f"""
-            CREATE OR REPLACE VIEW raw.{source} AS
-            SELECT *
-            FROM read_parquet(
+        read = f"""read_parquet(
                 '{pattern}',
                 hive_partitioning = true,
                 union_by_name = true
-            )
-            """
+            )"""
+        extra = ""
+        if source in _LOAD_KIND_SOURCES:
+            # Files written before Phase 3 have no load_kind. The staging models
+            # read it, so a view over only such files must still expose it (NULL
+            # = 'full' there).
+            described = con.execute(f"DESCRIBE SELECT * FROM {read}").fetchall()
+            cols = {row[0] for row in described}
+            if "load_kind" not in cols:
+                extra = ", CAST(NULL AS VARCHAR) AS load_kind"
+        con.execute(
+            f"CREATE OR REPLACE VIEW raw.{source} AS SELECT *{extra} FROM {read}"
         )
         views.append(f"raw.{source}")
     return views
@@ -80,8 +90,55 @@ def ensure_actions_view(con: duckdb.DuckDBPyConnection) -> None:
             CAST(NULL AS DATE) AS date,
             CAST(NULL AS DOUBLE) AS dividend,
             CAST(NULL AS DOUBLE) AS split_ratio,
+            CAST(NULL AS VARCHAR) AS load_kind,
             CAST(NULL AS DATE) AS load_date,
             CAST(NULL AS TIMESTAMPTZ) AS _loaded_at
         WHERE false
         """
     )
+
+
+def _view_exists(con: duckdb.DuckDBPyConnection, name: str) -> bool:
+    return bool(
+        con.execute(
+            "SELECT count(*) FROM information_schema.tables "
+            "WHERE table_catalog = current_database() "
+            "AND table_schema = 'raw' AND table_name = ?",
+            [name],
+        ).fetchone()[0]
+    )
+
+
+def tickers_with_full_load(
+    con: duckdb.DuckDBPyConnection, before: date | None = None
+) -> set[str]:
+    """Tickers that already have a full-history prices load (local twin of cloud's).
+
+    Files written before Phase 3 have no load_kind; those count as full.
+    Empty set if there is no prices view yet.
+
+    `before`: only count loads with load_date earlier than this. A same-day
+    re-run passes today's date so a full load made earlier today does not hide
+    the ticker's need for one (the re-run replaces today's files).
+    """
+    if not _view_exists(con, "prices"):
+        return set()
+    sql = (
+        "SELECT DISTINCT ticker FROM raw.prices "
+        "WHERE coalesce(load_kind, 'full') = 'full'"
+    )
+    params = []
+    if before is not None:
+        sql += " AND CAST(load_date AS DATE) < ?"
+        params.append(before)
+    return {r[0] for r in con.execute(sql, params).fetchall()}
+
+
+def latest_ihsg_date(con: duckdb.DuckDBPyConnection) -> date | None:
+    """Newest IHSG date in raw.prices, or None if nothing is loaded yet."""
+    if not _view_exists(con, "prices"):
+        return None
+    row = con.execute(
+        "SELECT max(CAST(date AS DATE)) FROM raw.prices WHERE ticker = 'IHSG'"
+    ).fetchone()
+    return row[0]
