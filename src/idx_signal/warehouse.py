@@ -102,7 +102,8 @@ def _view_exists(con: duckdb.DuckDBPyConnection, name: str) -> bool:
     return bool(
         con.execute(
             "SELECT count(*) FROM information_schema.tables "
-            "WHERE table_schema = 'raw' AND table_name = ?",
+            "WHERE table_catalog = current_database() "
+            "AND table_schema = 'raw' AND table_name = ?",
             [name],
         ).fetchone()[0]
     )
