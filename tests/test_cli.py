@@ -2,7 +2,6 @@ from datetime import date
 
 import duckdb
 import pandas as pd
-from google.auth.exceptions import DefaultCredentialsError
 from typer.testing import CliRunner
 
 from idx_signal import cli, config, storage
@@ -215,11 +214,11 @@ def test_transform_creates_empty_actions_view_when_no_actions(tmp_path, monkeypa
     assert {"ticker", "date", "dividend", "split_ratio"} <= set(columns)
 
 
-def test_transform_cli_target_prod_skips_duckdb(monkeypatch):
-    """prod builds in BigQuery, so DuckDB must never be opened."""
+def test_transform_cli_target_prod_skips_local_warehouse(monkeypatch):
+    """prod builds in the cloud database, so the local warehouse is never opened."""
 
     def no_duckdb():
-        raise AssertionError("prod must not open DuckDB")
+        raise AssertionError("prod must not open the local warehouse")
 
     calls = []
     monkeypatch.setattr(cli.warehouse, "connect", no_duckdb)
@@ -232,36 +231,53 @@ def test_transform_cli_target_prod_skips_duckdb(monkeypatch):
     assert calls == [(["build"], "prod")]
 
 
-def test_cloud_bootstrap_requires_project(monkeypatch):
-    """Without GCP_PROJECT_ID nothing may touch BigQuery or dbt."""
-    monkeypatch.delenv("GCP_PROJECT_ID", raising=False)
+def test_cloud_bootstrap_missing_token_is_a_clean_error(monkeypatch):
+    """Without MOTHERDUCK_TOKEN nothing may load or run dbt."""
+    monkeypatch.delenv("IDX_CLOUD_PATH", raising=False)
+    monkeypatch.delenv("MOTHERDUCK_TOKEN", raising=False)
 
     def must_not_run(*args, **kwargs):
         raise AssertionError("cloud-bootstrap must stop before any cloud work")
 
-    monkeypatch.setattr(cli.cloud, "ensure_dataset", must_not_run)
     monkeypatch.setattr(cli.cloud, "bootstrap", must_not_run)
     monkeypatch.setattr(cli, "run_dbt", must_not_run)
     result = runner.invoke(cli.app, ["cloud-bootstrap"])
     assert result.exit_code == 1
-    assert "GCP_PROJECT_ID" in result.output
+    assert "MOTHERDUCK_TOKEN" in result.output
+    assert len(result.output.strip().splitlines()) == 1
+    assert "Traceback" not in result.output
+
+
+def test_cloud_bootstrap_connection_error_is_clean_and_hides_token(monkeypatch):
+    """A rejected token or network failure: one line, and the token is not echoed."""
+    monkeypatch.setenv("MOTHERDUCK_TOKEN", "super-secret-token")
+
+    def refused():
+        raise duckdb.IOException("Failed to connect (token super-secret-token)")
+
+    monkeypatch.setattr(cli.cloud, "connect", refused)
+    monkeypatch.setattr(cli, "run_dbt", lambda *a, **k: 1 / 0)
+    result = runner.invoke(cli.app, ["cloud-bootstrap"])
+    assert result.exit_code == 1
+    assert result.output.startswith("Cannot connect to MotherDuck")
+    assert len(result.output.strip().splitlines()) == 1
+    assert "super-secret-token" not in result.output
     assert "Traceback" not in result.output
 
 
 def test_cloud_bootstrap_loads_then_builds_prod(monkeypatch):
-    monkeypatch.setenv("GCP_PROJECT_ID", "demo-project")
-    monkeypatch.delenv("BQ_LOCATION", raising=False)
     calls = []
-    monkeypatch.setattr(cli.cloud, "client", lambda: "fake-bq")
 
-    def fake_ensure_dataset(bq, location):
-        calls.append(("dataset", bq, location))
+    class FakeCon:
+        def close(self):
+            calls.append(("close",))
 
-    def fake_bootstrap(bq):
-        calls.append(("bootstrap", bq))
+    monkeypatch.setattr(cli.cloud, "connect", lambda: FakeCon())
+
+    def fake_bootstrap(con):
+        calls.append(("bootstrap", type(con).__name__))
         return {"universe": 1, "prices": 2, "actions": 0}
 
-    monkeypatch.setattr(cli.cloud, "ensure_dataset", fake_ensure_dataset)
     monkeypatch.setattr(cli.cloud, "bootstrap", fake_bootstrap)
     monkeypatch.setattr(cli, "ensure_packages", lambda: calls.append(("deps",)))
     monkeypatch.setattr(
@@ -270,28 +286,10 @@ def test_cloud_bootstrap_loads_then_builds_prod(monkeypatch):
     result = runner.invoke(cli.app, ["cloud-bootstrap"])
     assert result.exit_code == 0, result.output
     assert "prices: 2 rows" in result.output
+    # The connection is closed before dbt opens the same database.
     assert calls == [
-        ("dataset", "fake-bq", "asia-southeast2"),
-        ("bootstrap", "fake-bq"),
+        ("bootstrap", "FakeCon"),
+        ("close",),
         ("deps",),
         (["build"], "prod"),
     ]
-
-
-def test_cloud_bootstrap_missing_credentials_is_a_clean_error(monkeypatch):
-    """First cloud run without `gcloud auth application-default login`."""
-    monkeypatch.setenv("GCP_PROJECT_ID", "demo-project")
-
-    def no_credentials():
-        raise DefaultCredentialsError("no ADC found")
-
-    def must_not_run(*args, **kwargs):
-        raise AssertionError("must stop before any BigQuery or dbt work")
-
-    monkeypatch.setattr(cli.cloud, "client", no_credentials)
-    monkeypatch.setattr(cli.cloud, "ensure_dataset", must_not_run)
-    monkeypatch.setattr(cli, "run_dbt", must_not_run)
-    result = runner.invoke(cli.app, ["cloud-bootstrap"])
-    assert result.exit_code == 1
-    assert "gcloud auth application-default login" in result.output
-    assert "Traceback" not in result.output

@@ -4,11 +4,11 @@ Each command is a thin wrapper that wires config and dates to a module
 function, so the logic stays testable without going through the CLI.
 """
 
-import os
 from datetime import date
 from pathlib import Path
 from typing import Annotated
 
+import duckdb
 import typer
 
 from idx_signal import cloud, config, warehouse
@@ -164,13 +164,13 @@ def transform(
     ] = None,
     target: Annotated[
         str,
-        typer.Option(help="dbt target: dev (local DuckDB) or prod (BigQuery)."),
+        typer.Option(help="dbt target: dev (local DuckDB) or prod (MotherDuck)."),
     ] = "dev",
 ) -> None:
     """Build the staging views and marts tables with dbt, running tests too."""
     if target not in ("dev", "prod"):
         raise typer.BadParameter("--target must be dev or prod")
-    # prod reads raw tables that already live in BigQuery, so only dev needs
+    # prod reads raw tables that already live in MotherDuck, so only dev needs
     # the local DuckDB raw views.
     if target == "dev":
         con = warehouse.connect()
@@ -191,7 +191,7 @@ def transform(
         raise typer.Exit(code=1) from None
     try:
         ok = run_dbt(["build"] + (["--select", select] if select else []), target)
-    except RuntimeError as error:  # e.g. GCP_PROJECT_ID missing for prod
+    except RuntimeError as error:  # e.g. MOTHERDUCK_TOKEN missing for prod
         typer.echo(str(error))
         raise typer.Exit(code=1) from None
     if not ok:
@@ -221,7 +221,7 @@ def _failure_line(result) -> str:
 @app.command("daily")
 def daily(
     target: Annotated[
-        str, typer.Option(help="dev (local DuckDB) or prod (BigQuery).")
+        str, typer.Option(help="dev (local DuckDB) or prod (MotherDuck).")
     ] = "dev",
     load_date: Annotated[
         str | None,
@@ -247,19 +247,28 @@ def daily(
 
 @app.command("cloud-bootstrap")
 def cloud_bootstrap() -> None:
-    """Copy every local raw partition to BigQuery, then build prod with dbt.
+    """Copy every local raw partition to MotherDuck, then build prod with dbt.
 
-    Safe to re-run: each (source, load_date) partition is truncated and
+    Safe to re-run: each (source, load_date) partition is deleted and
     re-loaded, so repeating the command replaces rather than duplicates data.
     """
     try:
-        bq = cloud.client()
-    except RuntimeError as error:  # GCP_PROJECT_ID is not set
+        con = cloud.connect()
+    except RuntimeError as error:  # MOTHERDUCK_TOKEN is not set
         typer.echo(str(error))
         raise typer.Exit(code=1) from None
-    # Same default as profiles.yml, so the dataset and dbt use one location.
-    cloud.ensure_dataset(bq, os.environ.get("BQ_LOCATION", "asia-southeast2"))
-    for source, rows in cloud.bootstrap(bq).items():
+    except duckdb.Error:
+        # Bad token or no network. The driver's message is not echoed: it
+        # could contain the token, and a single line is easier to read.
+        typer.echo(
+            "Cannot connect to MotherDuck: check MOTHERDUCK_TOKEN and your network."
+        )
+        raise typer.Exit(code=1) from None
+    try:
+        totals = cloud.bootstrap(con)
+    finally:
+        con.close()  # dbt opens the same database next
+    for source, rows in totals.items():
         typer.echo(f"{source}: {rows} rows")
     try:
         ensure_packages()

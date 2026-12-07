@@ -13,7 +13,7 @@ LOAD = date(2026, 12, 4)
 
 @pytest.fixture
 def calls(tmp_path, monkeypatch):
-    """Replace every step with a recorder; no network, no BigQuery, no dbt."""
+    """Replace every step with a recorder; no network, no MotherDuck, no dbt."""
     monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("DAGSTER_HOME", str(tmp_path / "dagster"))
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
@@ -28,21 +28,24 @@ def calls(tmp_path, monkeypatch):
         log.append(("prices", list(tickers), load_date, kwargs))
         return state["result"]
 
-    class FakeBQ:
-        pass
+    class FakeCon:
+        """Stands in for the MotherDuck connection; records that it was closed."""
+
+        def close(self):
+            log.append(("close",))
 
     monkeypatch.setattr(pipeline.universe, "refresh_universe", fake_universe)
     monkeypatch.setattr(pipeline.prices, "update_prices", fake_prices)
-    monkeypatch.setattr(pipeline.cloud, "client", lambda: FakeBQ())
-    monkeypatch.setattr(pipeline.cloud, "recently_active_tickers", lambda bq: {"BBCA"})
-    monkeypatch.setattr(pipeline.cloud, "tickers_with_full_load", lambda bq: {"BBCA"})
+    monkeypatch.setattr(pipeline.cloud, "connect", lambda: FakeCon())
+    monkeypatch.setattr(pipeline.cloud, "recently_active_tickers", lambda con: {"BBCA"})
+    monkeypatch.setattr(pipeline.cloud, "tickers_with_full_load", lambda con: {"BBCA"})
     monkeypatch.setattr(
-        pipeline.cloud, "latest_ihsg_date", lambda bq: date(2026, 12, 3)
+        pipeline.cloud, "latest_ihsg_date", lambda con: date(2026, 12, 3)
     )
     monkeypatch.setattr(
         pipeline.cloud,
         "load_day",
-        lambda bq, load_date: log.append(("load_day", load_date)) or {"prices": 7},
+        lambda con, load_date: log.append(("load_day", load_date)) or {"prices": 7},
     )
     monkeypatch.setattr(pipeline.transform, "ensure_packages", lambda: None)
     monkeypatch.setattr(
@@ -71,9 +74,17 @@ def test_daily_job_runs_steps_in_order_dev(calls):
 
 def test_daily_job_prod_loads_then_transforms(calls):
     assert _run("prod").success
-    assert [c[0] for c in calls.log] == ["universe", "prices", "load_day", "dbt"]
+    # Each connection is closed before the next step (dbt opens the database too).
+    assert [c[0] for c in calls.log] == [
+        "universe",
+        "close",
+        "prices",
+        "load_day",
+        "close",
+        "dbt",
+    ]
     assert calls.log[-1][1:] == (["build"], "prod")
-    kwargs = calls.log[1][3]
+    kwargs = calls.log[2][3]
     assert kwargs["expected_active"] == {"BBCA"}
     assert kwargs["needs_full"] == {"GOTO"}  # universe minus already fully loaded
     assert kwargs["since"] == date(2026, 12, 3)
@@ -84,7 +95,7 @@ def test_no_new_data_skips_load_and_transform(calls, tmp_path, monkeypatch):
     summary = tmp_path / "summary.md"
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
     assert _run("prod").success
-    assert [c[0] for c in calls.log] == ["universe", "prices"]
+    assert [c[0] for c in calls.log] == ["universe", "close", "prices"]
     assert "no new trading data" in summary.read_text()
 
 
@@ -124,3 +135,23 @@ def test_cli_daily_success(calls):
     result = CliRunner().invoke(cli.app, ["daily", "--load-date", "2026-12-04"])
     assert result.exit_code == 0, result.output
     assert "Daily run succeeded." in result.output
+
+
+def test_daily_prod_missing_token_is_one_clean_line(tmp_path, monkeypatch):
+    """No fakes for the cloud: the real connect() must fail before any network."""
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("DAGSTER_HOME", str(tmp_path / "dagster"))
+    monkeypatch.delenv("IDX_CLOUD_PATH", raising=False)
+    monkeypatch.delenv("MOTHERDUCK_TOKEN", raising=False)
+    monkeypatch.setattr(
+        pipeline.universe,
+        "refresh_universe",
+        lambda load_date: pd.DataFrame({"ticker": ["BBCA"]}),
+    )
+    result = CliRunner().invoke(
+        cli.app, ["daily", "--target", "prod", "--load-date", "2026-12-04"]
+    )
+    assert result.exit_code == 1
+    assert result.output.startswith("RuntimeError: MOTHERDUCK_TOKEN")
+    assert len(result.output.splitlines()) == 1
+    assert "Traceback" not in result.output

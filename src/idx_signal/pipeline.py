@@ -17,7 +17,7 @@ OP_CONFIG = {"target": str, "load_date": str}
 _OP_NAMES = (
     "refresh_universe_op",
     "update_prices_op",
-    "load_to_bigquery_op",
+    "load_to_cloud_op",
     "transform_op",
     "summary_op",
 )
@@ -48,17 +48,20 @@ def refresh_universe_op(context: OpExecutionContext):
 def update_prices_op(context: OpExecutionContext, universe_df):
     """Step 2: fetch the new trading day(s) and any full reloads.
 
-    Prod asks BigQuery what it already holds (the blocked-fetch check, which
+    Prod asks MotherDuck what it already holds (the blocked-fetch check, which
     tickers still need a full history, where the window must start). Dev has
     no blocking check; it reads the same facts from the local files.
     """
     tickers = list(universe_df["ticker"])
     load = _load_date(context)
     if context.op_config["target"] == "prod":
-        bq = cloud.client()
-        expected_active = cloud.recently_active_tickers(bq)
-        needs_full = set(tickers) - cloud.tickers_with_full_load(bq)
-        since = cloud.latest_ihsg_date(bq)
+        con = cloud.connect()
+        try:
+            expected_active = cloud.recently_active_tickers(con)
+            needs_full = set(tickers) - cloud.tickers_with_full_load(con)
+            since = cloud.latest_ihsg_date(con)
+        finally:
+            con.close()
     else:
         con = warehouse.connect()
         try:
@@ -79,11 +82,15 @@ def update_prices_op(context: OpExecutionContext, universe_df):
 
 
 @op(config_schema=OP_CONFIG)
-def load_to_bigquery_op(context: OpExecutionContext, update):
-    """Step 3: push today's raw files to BigQuery (prod only)."""
+def load_to_cloud_op(context: OpExecutionContext, update):
+    """Step 3: push today's raw files to MotherDuck (prod only)."""
     if update.no_new_data or context.op_config["target"] != "prod":
         return None
-    return cloud.load_day(cloud.client(), _load_date(context))
+    con = cloud.connect()
+    try:
+        return cloud.load_day(con, _load_date(context))
+    finally:
+        con.close()  # dbt opens the same database next
 
 
 @op(config_schema=OP_CONFIG)
@@ -139,7 +146,7 @@ def summary_op(context: OpExecutionContext, update, dbt_result) -> None:
 def daily_job():
     """Universe, prices, load, transform, summary: strictly in that order."""
     update = update_prices_op(refresh_universe_op())
-    loaded = load_to_bigquery_op(update)
+    loaded = load_to_cloud_op(update)
     summary_op(update, transform_op(update, loaded))
 
 

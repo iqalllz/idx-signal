@@ -5,7 +5,7 @@ from pathlib import Path
 
 from dbt.cli.main import dbtRunner
 
-from idx_signal import config
+from idx_signal import cloud, config
 
 # <repo>/transform: this file is <repo>/src/idx_signal/transform.py.
 PROJECT_DIR = Path(__file__).resolve().parents[2] / "transform"
@@ -15,15 +15,27 @@ def run_dbt(args: list[str], target: str = "dev") -> bool:
     """Run one dbt command in-process and return True if it succeeded.
 
     `target` picks a profile in profiles.yml: "dev" is the local DuckDB file,
-    "prod" is BigQuery. dbt writes its own output to stdout.
+    "prod" is MotherDuck. dbt writes its own output to stdout.
     """
     if target == "dev":
         # The dev profile reads the database path from IDX_WAREHOUSE_PATH, so
         # set it from config.warehouse_path() (which honours IDX_DATA_DIR).
         os.environ["IDX_WAREHOUSE_PATH"] = str(config.warehouse_path())
-    elif target == "prod" and not os.environ.get("GCP_PROJECT_ID"):
-        # Fail early with a pointer to the setup guide, not a dbt Jinja error.
-        raise RuntimeError("set GCP_PROJECT_ID (see docs/setup/google-cloud.md)")
+    elif target == "prod":
+        path = cloud.database_path()
+        # The prod profile reads the database path from IDX_CLOUD_PATH.
+        os.environ["IDX_CLOUD_PATH"] = path
+        if path.startswith("md:"):
+            # Fail early with a pointer to the setup guide, not a dbt error.
+            token = os.environ.get("MOTHERDUCK_TOKEN")
+            if not token:
+                raise RuntimeError(
+                    "MOTHERDUCK_TOKEN is not set. See docs/setup/motherduck.md."
+                )
+            # The DuckDB motherduck extension reads this lowercase name.
+            os.environ["motherduck_token"] = token
+        # dbt-duckdb cannot create a missing MotherDuck database, but
+        # cloud.connect() does, and bootstrap and daily always call it first.
     result = dbtRunner().invoke(
         args
         + ["--target", target]

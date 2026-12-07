@@ -1,6 +1,8 @@
 import json
+import os
 import re
 from datetime import date
+from types import SimpleNamespace
 
 import duckdb
 import pandas as pd
@@ -8,7 +10,7 @@ import pytest
 from dbt_fixtures import build_raw_fixture
 from typer.testing import CliRunner
 
-from idx_signal import cli, config, storage, warehouse
+from idx_signal import cli, config, storage, transform, warehouse
 from idx_signal.transform import PROJECT_DIR, ensure_packages, run_dbt
 
 # Status and failing-row count of every dbt test of the module's build, by test name.
@@ -300,7 +302,7 @@ def test_warns_about_ticker_without_full_load(built_warehouse):
 
 
 def test_models_use_portable_type_names():
-    # BigQuery has no varchar/double/real/text; dbt.type_*() macros pick the name.
+    # Engines name types differently; the dbt.type_*() macros pick the right name.
     forbidden = re.compile(
         r"\b(varchar|double|real|float|text|bigint)\b|::", re.IGNORECASE
     )
@@ -379,15 +381,79 @@ def test_missing_load_kind_treated_as_full(tmp_path, monkeypatch):
     assert counts == {"GGGG": 2, "HHHH": 5, "IIII": 1}
 
 
-def test_prod_target_parses_offline(monkeypatch):
-    """`dbt parse` only reads project files, so the BigQuery profile can be
-    checked with a dummy project id and no credentials or network."""
-    monkeypatch.setenv("GCP_PROJECT_ID", "dummy-project")
+def test_prod_target_parses_offline(tmp_path, monkeypatch):
+    """`dbt parse` only reads project files, so the prod profile can be
+    checked with a local file as the cloud path and no token or network."""
+    monkeypatch.setenv("IDX_CLOUD_PATH", str(tmp_path / "cloud.duckdb"))
     ensure_packages()
     assert run_dbt(["parse"], target="prod") is True
 
 
-def test_run_dbt_prod_requires_project(monkeypatch):
-    monkeypatch.delenv("GCP_PROJECT_ID", raising=False)
-    with pytest.raises(RuntimeError, match="google-cloud.md"):
+def test_run_dbt_prod_requires_token_for_md(monkeypatch):
+    """An md: path without a token fails before dbt is invoked."""
+    monkeypatch.delenv("IDX_CLOUD_PATH", raising=False)
+    monkeypatch.delenv("MOTHERDUCK_TOKEN", raising=False)
+
+    def dbt_must_not_run(*args, **kwargs):
+        raise AssertionError("dbt must not be invoked without a token")
+
+    monkeypatch.setattr(transform, "dbtRunner", dbt_must_not_run)
+    with pytest.raises(RuntimeError, match="motherduck.md"):
         run_dbt(["parse"], target="prod")
+
+
+def test_run_dbt_prod_passes_token_to_extension(monkeypatch):
+    """The DuckDB motherduck extension reads `motherduck_token` from the env."""
+    monkeypatch.delenv("IDX_CLOUD_PATH", raising=False)
+    monkeypatch.delenv("motherduck_token", raising=False)
+    monkeypatch.setenv("MOTHERDUCK_TOKEN", "fake-token")
+    monkeypatch.setenv("MOTHERDUCK_DATABASE", "somedb")
+
+    class FakeRunner:
+        def invoke(self, args):
+            return SimpleNamespace(success=True)
+
+    monkeypatch.setattr(transform, "dbtRunner", FakeRunner)
+    assert run_dbt(["parse"], target="prod") is True
+    assert os.environ["IDX_CLOUD_PATH"] == "md:somedb"
+    assert os.environ["motherduck_token"] == "fake-token"
+    monkeypatch.delenv("motherduck_token")  # monkeypatch does not track direct sets
+
+
+def _row_count(path, table):
+    con = duckdb.connect(str(path))
+    try:
+        return con.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+    finally:
+        con.close()
+
+
+def test_prod_target_builds_on_cloud_file(tmp_path, monkeypatch):
+    """End to end without network: bootstrap into a local DuckDB file standing
+    in for MotherDuck, and compare with the dev build of the same raw data."""
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    cloud_file = tmp_path / "cloud.duckdb"
+    monkeypatch.setenv("IDX_CLOUD_PATH", str(cloud_file))
+    build_raw_fixture()
+    dev = CliRunner().invoke(cli.app, ["transform"])
+    assert dev.exit_code == 0, dev.output
+    result = CliRunner().invoke(cli.app, ["cloud-bootstrap"])
+    assert result.exit_code == 0, result.output
+    assert "Cloud bootstrap succeeded." in result.output
+    dev_rows = _row_count(config.warehouse_path(), "marts.fct_daily_price")
+    assert dev_rows > 0
+    assert _row_count(cloud_file, "marts.fct_daily_price") == dev_rows
+
+
+def test_cloud_bootstrap_twice_same_counts(tmp_path, monkeypatch):
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    cloud_file = tmp_path / "cloud.duckdb"
+    monkeypatch.setenv("IDX_CLOUD_PATH", str(cloud_file))
+    build_raw_fixture()
+    tables = ("raw.prices", "raw.universe", "raw.actions", "marts.fct_daily_price")
+    counts = []
+    for _ in range(2):
+        result = CliRunner().invoke(cli.app, ["cloud-bootstrap"])
+        assert result.exit_code == 0, result.output
+        counts.append([_row_count(cloud_file, t) for t in tables])
+    assert counts[0] == counts[1]
