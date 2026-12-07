@@ -13,7 +13,9 @@ end to end in a job interview. The full design is in
 dividends and splits) and puts a SQL layer on top. **Phase 2 (model)** cleans
 that raw data with dbt and builds the tables later phases read. There are no
 backtests or signals yet. **Phase 3 (automate)** runs the whole pipeline every
-weekday on GitHub Actions and keeps a copy in MotherDuck (cloud DuckDB).
+weekday on GitHub Actions and stores the production data in MotherDuck (cloud
+DuckDB). Days loaded by that job exist only there; the laptop's Parquet files
+cover the data up to the one-off bootstrap.
 
 ## Setup
 
@@ -201,7 +203,9 @@ duplicated.
 - `ci.yml` runs on every push and pull request: format check, lint and tests.
   It needs no secret and never touches MotherDuck.
 - `daily.yml` runs `idx daily --target prod` at 11:00 UTC (18:00 WIB) Monday to
-  Friday, and on demand from the Actions tab ("Run workflow"). Two runs never
+  Friday, and on demand from the Actions tab ("Run workflow", or
+  `gh workflow run daily.yml`). The button, that command and the schedule only
+  work once `daily.yml` is on the default branch (`main`). Two runs never
   overlap. A holiday run succeeds with "no new trading data". When a scheduled
   run fails, GitHub emails the user who last edited the cron line (turn on
   Actions notifications under GitHub, Settings, Notifications). Each run writes a
@@ -222,8 +226,9 @@ run the job is `idx daily`.
 **Cost guardrails.** The MotherDuck account is on the free Lite plan with no
 card, so it cannot bill: past a free limit it throttles instead (see
 https://motherduck.com/product/pricing/ for the current Lite limits). The workflow
-has a 45-minute timeout, and a normal run takes about 10 minutes, so GitHub
-Actions stays well under the free monthly minutes.
+has a 45-minute timeout. A normal run is expected to take a few minutes, but
+no cloud run has happened yet, so the real time is not measured; check the
+first runs against the free monthly GitHub Actions minutes.
 
 The study guide, `docs/study/phase-3.md`, walks through the code, the design
 choices and queries to try.

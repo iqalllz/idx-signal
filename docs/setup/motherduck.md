@@ -4,15 +4,15 @@ You do these steps yourself, once. They create a free MotherDuck account (the
 cloud home of the production data) and put its access token in two places: a
 GitHub secret for the daily workflow, and your laptop's Keychain for one-off
 commands. Nothing here needs a code change. When you finish, tick the checklist
-at the bottom and tell Claude "setup done"; Claude then runs the first cloud
-load.
+at the bottom; the next step is the first cloud load, `idx cloud-bootstrap`
+(step 5).
 
 **Rules for the whole guide**
 
-- Run every command in your own terminal. Never type or paste the token
-  itself anywhere: not on a command line, and not into a chat, an issue, a
-  file, a commit or a screenshot. The steps below move it with the clipboard
-  so you never see or type it.
+- Run every command in your own terminal (zsh, the macOS default). Never put
+  the token on a command line, and never paste it into a chat, an issue, a
+  file, a commit or a screenshot. The one place you paste it is the hidden
+  prompt in step 2, which shows nothing on screen.
 - Words in `<ANGLE_BRACKETS>` are placeholders: replace them with your own
   value (without the brackets).
 
@@ -22,16 +22,15 @@ load.
   as a cloud service. Same SQL, same dbt project; the data lives on their
   servers instead of in a file.
 - **Lite plan**: MotherDuck's free plan. It needs no payment card.
-- **Access token**: a long secret string (a JWT, a few hundred characters)
+- **Access token**: a long secret string (a JWT, about 500 characters)
   that proves "I am this MotherDuck account". Anyone holding it has full access
   to the account, so it is handled with care.
 - **GitHub secret**: an encrypted value stored in your repository settings.
   The workflow can read it; nobody can read it back, not even you.
 - **Keychain**: the macOS password store. The `security` command reads and
   writes it from the terminal.
-- **Clipboard**: what you last copied. `pbpaste` prints it and `pbcopy` fills
-  it. We use them so the token travels from the MotherDuck page to its two
-  destinations without being typed.
+- **Clipboard**: what you last copied. Copying anything, even a command from
+  this guide, replaces what was there. `pbcopy < /dev/null` empties it.
 
 ## 1. Create the account (free, no card)
 
@@ -41,65 +40,72 @@ load.
    slow (throttle) your queries instead of charging. Limits can change, so
    check https://motherduck.com/product/pricing/ for the current Lite limits.
 
-## 2. Prepare the commands first, then copy the token
+## 2. Create the token and store it in your Keychain
 
-**Copying anything, including a command from this guide, replaces the token on
-the clipboard. Copy the token last, and do not copy anything after it.**
-
-1. Open a terminal **inside the `idx-signal` folder** (or add
-   `--repo <OWNER>/idx-signal` to the gh command).
-2. Type the line below (or paste it from this guide now, before you have the
-   token), but **do not press Enter yet**:
+1. In MotherDuck: Settings, Access Tokens, **Create token**. Choose type
+   **Read/Write** and name it `idx-signal-github`. The token is shown only
+   once, so **leave this dialog open** and do not copy it yet.
+2. Open a terminal **inside the `idx-signal` folder** (step 3 needs the repo).
+   Copy this command from the guide and run it:
 
    ```
-   pbpaste | gh secret set MOTHERDUCK_TOKEN
+   read -rs "T?Paste MotherDuck token: " && printf 'add-generic-password -U -a %s -s idx-signal-motherduck -w %s\n' "$USER" "$T" | security -i >/dev/null && unset T && pbcopy < /dev/null && echo && echo saved
    ```
 
-   Nothing goes after `MOTHERDUCK_TOKEN` on this line, and you never type the
-   token itself. `gh` reads the value from the pipe, so nothing is echoed.
-3. In MotherDuck: Settings, Access Tokens, **Create token**. Choose type
-   **Read/Write**, name it `idx-signal-github`, and click the copy button once.
-   The token is shown only now.
+3. **Only after the prompt `Paste MotherDuck token:` appears**, click the
+   token's copy button in MotherDuck, press Cmd+V in the terminal, then Enter.
+   Nothing shows while you paste; that is intended. It prints `saved`, and the
+   clipboard is emptied for you.
 
-## 3. Store it as a GitHub secret
+Why it works this way:
 
-Go back to the terminal and press Enter on the line you prepared. It prints a
-line like "Set Actions secret MOTHERDUCK_TOKEN". The token is still on the
-clipboard.
+- `security add-generic-password ... -w` with no value asks for the password at
+  a hidden prompt, but that prompt keeps only the **first 128 characters**.
+  MotherDuck tokens are about 500, so a token stored that way is silently cut
+  off and fails later. Never use `-w` without a value here.
+- Here the token goes from `read -rs` (a hidden prompt of your shell, no limit)
+  into a shell variable, then to `security -i`, which reads its commands from
+  standard input. So the token is never on a command line where other programs
+  could list it.
+- Copying a command from this guide **overwrites the clipboard**. That is why
+  you copy the command first and the token last, and why you should never
+  fetch the token with `pbpaste` after copying anything else.
 
-## 4. Store it in your laptop Keychain
+`-U` updates the item if it exists, so you can rerun this when you replace the
+token.
 
-**Type this command by hand. Do not copy it** from the guide, because that
-would replace the token on the clipboard:
+## 3. Set the GitHub secret from the Keychain
+
+Still inside the `idx-signal` folder:
 
 ```
-security add-generic-password -U -a "$USER" -s idx-signal-motherduck -w "$(pbpaste)"
+security find-generic-password -s idx-signal-motherduck -w | gh secret set MOTHERDUCK_TOKEN
 ```
 
-`-U` updates the item if it already exists, so you can re-run this after
-replacing the token. `$(pbpaste)` briefly puts the token in this command's
-arguments, which is acceptable on a laptop only you use.
+It prints a line like "Set Actions secret MOTHERDUCK_TOKEN". The clipboard is
+not involved, so nothing you copy in between can corrupt it.
 
-## 5. Check without showing the token, then clear the clipboard
+## 4. Check without showing the token
 
 ```
-security find-generic-password -s idx-signal-motherduck -w | cut -c1-3
-security find-generic-password -s idx-signal-motherduck -w | grep -c ' '
-security find-generic-password -s idx-signal-motherduck -w | wc -c
-pbcopy < /dev/null
+security find-generic-password -s idx-signal-motherduck -w | awk -F. '{print length($0), NF}'
 ```
 
-Expected: the first prints `eyJ` (every JWT starts that way), the second
-prints `0` (no spaces, so it is not a pasted command), the third prints a few
-hundred. If any check fails, the clipboard held something else when you ran
-steps 3 and 4, so **the GitHub secret is wrong too**: redo steps 2 to 4 with a
-fresh token (both the gh and the Keychain steps).
+Expected: about `500` and `3`: the length, and the number of dot-separated
+parts (a JWT has three). A length near 128 means the token was cut off; `3`
+missing means something other than a token was stored. Either way, create a
+new token and repeat steps 2 and 3.
 
-`gh secret list` shows only the secret's name, not whether its value is right.
-The real test of the GitHub copy is a manual "Run workflow" on the Actions tab;
-the real test of the laptop copy is `idx cloud-bootstrap` (step 6).
+`gh secret list` shows only the secret's name, not whether its value is right,
+but step 3 copies the very Keychain value you check here, so a good check
+means the GitHub copy is good too.
+The real test of the GitHub copy is a manual run of the workflow, which works
+only after `daily.yml` is on the default branch (`main`): the "Run workflow"
+button on the Actions tab and `gh workflow run daily.yml` do not exist before
+that (you get a 404), and the weekday schedule also fires only from `main`.
+The real test of the laptop copy is `idx cloud-bootstrap` (step 5).
 
-## 6. Using the token on your laptop
+## 5. Using the token on your laptop
 
 Commands that talk to MotherDuck read the token from the environment variable
 `MOTHERDUCK_TOKEN`. Set it for one command only, taking the value from the
@@ -116,20 +122,22 @@ the default `idx_signal`.
 ## Security note
 
 The token is full access to your MotherDuck account (which holds nothing but
-this project's data, and that can be rebuilt from the local files). If it may
+this project's data). Note that this data is not only a copy: raw rows loaded
+by the daily workflow exist only in MotherDuck (see "Where the raw data lives"
+in `docs/study/phase-3.md`), so keep the account safe. If it may
 have leaked, revoke it right away in MotherDuck: Settings, Access Tokens,
-revoke `idx-signal-github`. Then create a new token and repeat steps 2 to 5 to
+revoke `idx-signal-github`. Then create a new token and repeat steps 2 to 4 to
 replace both copies (GitHub secret and Keychain).
 
 ## Checklist
 
-Tick each line, then tell Claude "setup done".
+Tick each line.
 
 - [ ] MotherDuck account exists on the free Lite plan, with no card added.
 - [ ] `gh secret list` shows `MOTHERDUCK_TOKEN` (run it inside the repo folder).
 - [ ] The Keychain item exists:
       `security find-generic-password -s idx-signal-motherduck >/dev/null && echo ok`
       prints `ok`.
-- [ ] The clipboard is cleared (`pbcopy < /dev/null`).
+- [ ] The check in step 4 printed about `500 3`.
 - [ ] GitHub Actions email notifications are on (GitHub, Settings,
       Notifications, "Actions"), so a failed scheduled run reaches you.

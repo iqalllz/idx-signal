@@ -347,8 +347,15 @@ The code itself is commented where the *why* isn't obvious.
   re-inserts that `load_date` in one transaction. The dbt `prod` target is
   dbt-duckdb pointed at `md:idx_signal`. GitHub Actions authenticates with a
   MotherDuck access token stored as a repository secret.
-- **What does not change:** raw Parquet on the laptop stays the source of
-  truth, the models, the daily fetch, Dagster and the schedule.
+- **What does not change:** the models, the daily fetch, Dagster and the
+  schedule.
+- **Where the raw data lives (correction, 2026-12-07):** the laptop's raw
+  Parquet is the source of truth only for data up to the one-off
+  `idx cloud-bootstrap`. The scheduled job runs on an ephemeral GitHub runner,
+  so from its first run those days' raw rows exist only in MotherDuck's
+  `raw.*` tables; MotherDuck is not a rebuildable copy of the laptop files. A
+  command to pull cloud days back to local Parquet is a possible later
+  addition (not built).
 
 ## CV deliverables
 

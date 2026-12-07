@@ -8,12 +8,12 @@ the Phase 3 commits; the file names tell you where to look.
 
 Phases 1 and 2 ran by hand on your laptop: you ran `idx backfill-prices`, then
 `idx transform`. Phase 3 makes the data refresh itself every weekday and keeps
-a copy in the cloud.
+the production data in the cloud.
 
 - **A daily update** (`prices.update_prices`). Instead of downloading ten years
   of history again, it fetches only the last few days for every stock plus the
   IHSG index, and re-downloads the full history only for stocks that need it.
-- **A MotherDuck copy of the raw layer** (`cloud.py`). MotherDuck is DuckDB
+- **The raw layer in MotherDuck** (`cloud.py`). MotherDuck is DuckDB
   running as a cloud service: the same engine and SQL as the file on your
   laptop, with the data stored on their servers. The same dbt project runs on
   either: `--target dev` is the local DuckDB file, `--target prod` is
@@ -213,9 +213,29 @@ It is also a better fit for the project. MotherDuck is DuckDB in the cloud, so
 we keep one SQL dialect and one dbt adapter: the same dbt project has two
 DuckDB targets, `dev` (a local file) and `prod` (`md:idx_signal`). The loader
 is plain DuckDB SQL instead of a separate client library. The local Parquet
-files remain the source of truth: MotherDuck is a rebuildable copy, so a bad
-day in the cloud can be fixed by reloading, and the data is small enough for
-the free plan.
+files hold the bootstrap-era history, and the data is small enough for the
+free plan. See "Where the raw data lives" below for what that does and does
+not protect.
+
+### Where the raw data lives
+
+Be precise about this, because it is easy to get wrong. The daily job runs on
+a GitHub machine that is thrown away afterwards. It writes the day's Parquet
+files there, loads them into MotherDuck, and the machine disappears. So:
+
+- Up to the one-off `idx cloud-bootstrap`, the laptop's Parquet files are the
+  source of truth and MotherDuck holds a copy.
+- From the runner's first scheduled run onward, those days' raw rows (daily
+  windows and any full reloads) exist **only in MotherDuck**
+  (`idx_signal.raw.*`). The laptop never receives them.
+- So MotherDuck is not a rebuildable copy of the laptop files. Rebuilding the
+  cloud database from the laptop would lose every day loaded by the runner.
+  Re-running `cloud-bootstrap` is safe (it only replaces the partitions the
+  laptop has and never deletes cloud-only ones), but it cannot recreate them.
+- A possible later addition is a command that pulls cloud days back to local
+  Parquet (a DuckDB `COPY ... TO ... (FORMAT parquet, PARTITION_BY ...)`). It
+  is not built yet. A workflow artifact is no substitute: artifacts expire
+  (at most 90 days).
 
 ### One transaction gives idempotency
 
@@ -256,8 +276,11 @@ trading days). That is intended and cheap.
 ### The holiday and blocking checks
 
 The two checks catch two different failures that look the same ("lots of
-missing rows") but need opposite responses. If IHSG itself has no row, it is a
-holiday: succeed quietly and write nothing. If IHSG has a row but half the
+missing rows") but need opposite responses. If IHSG has earlier rows in the
+window but none for today, it is a holiday: succeed quietly and write nothing.
+If IHSG has no row anywhere in the window (Yahoo usually answers a throttled
+request with empty data, not an error), a holiday cannot explain it: the fetch
+looks blocked, so fail loudly. If IHSG has a row but half the
 stocks do not, something is wrong with the fetch: fail loudly so you hear about
 it, and do not load a half-empty day. Never working around blocking (no
 rotating proxies, no spoofing) is also a project rule from Phase 1.
@@ -280,19 +303,29 @@ config, never in the path string, and a failed connection raises a fixed
 message so the token cannot leak through an error. dbt's `prod` profile gets
 the same variable through the environment. In GitHub it is a repository
 secret, set on the single step that needs it. On your laptop it lives in the
-macOS Keychain. The clipboard carries it from the MotherDuck page into both
-places (`pbpaste | gh secret set ...` and `security add-generic-password ...`),
-so it is never typed or shown; afterwards laptop commands read it back from the
-Keychain. Tests use `IDX_CLOUD_PATH`, a local file, so no
-token is needed.
+macOS Keychain.
+
+How it gets there matters (the setup guide has the exact commands). You paste
+the token once, at a hidden `read -rs` prompt, and the command feeds it to
+`security -i` through standard input, so it is never on a command line. Three
+traps, all met during bring-up: `security add-generic-password ... -w` with no
+value uses its own hidden prompt, which keeps only the first 128 characters of
+a roughly 500-character token; copying any command overwrites the clipboard,
+so a token fetched later with `pbpaste` can be the wrong text; and a length
+check that only says "a few hundred" would not notice a cut-off. The guide
+therefore sets the GitHub secret from the Keychain
+(`security find-generic-password ... -w | gh secret set ...`) and checks the
+stored value's length (about 500) and its three dot-separated parts without
+printing it. Tests use `IDX_CLOUD_PATH`, a local file, so no token is needed.
 
 ### Least privilege
 
 The workflows have `permissions: contents: read`, CI has no secrets, and the
 daily workflow exposes the token to one step only. `.gitignore` blocks key
-files. The token is full access to the MotherDuck account, but that account
-holds only rebuildable data, and a leaked token is revoked in one click
-(Settings, Access Tokens) and replaced in both places.
+files. The token is full access to the MotherDuck account. That account holds
+only public market data, but not only a copy of it (see "Where the raw data
+lives"), so guard the token. A leaked token is revoked in one click (Settings,
+Access Tokens) and replaced in both places.
 
 ## Try it
 
@@ -325,7 +358,7 @@ dev dependencies.) Stop it with Ctrl-C.
 Running from the UI means filling in each op's `target` and `load_date`;
 `idx daily` does that for you.
 
-### 3. MotherDuck queries (after the first cloud run)
+### 3. MotherDuck queries
 
 Run these in the MotherDuck web app (https://app.motherduck.com) or with the
 DuckDB CLI after `ATTACH 'md:idx_signal'`. The database is `idx_signal` unless
@@ -341,7 +374,16 @@ union all
 select 'dim_company', count(*) from idx_signal.marts.dim_company
 ```
 
-(real output added after the first cloud run)
+Real output after `idx cloud-bootstrap` (identical to the local warehouse):
+
+| mart | n |
+|---|---|
+| fct_daily_price | 1,011,496 |
+| dim_date | 1,203 |
+| dim_company | 975 |
+
+The bootstrap itself ended with `Done. PASS=36 WARN=3 ERROR=0 SKIP=0 NO-OP=0
+TOTAL=39` from dbt, then `Cloud bootstrap succeeded.`
 
 **The latest IHSG date** (where the next daily fetch starts from)
 
@@ -351,7 +393,8 @@ from idx_signal.raw.prices
 where ticker = 'IHSG'
 ```
 
-(real output added after the first cloud run)
+(real output to be added after the first scheduled run on `main`; the
+workflow cannot run before it is merged there)
 
 **Stocks fully reloaded in the latest run**
 
@@ -364,7 +407,8 @@ group by ticker, load_date
 order by ticker
 ```
 
-(real output added after the first cloud run)
+(real output to be added after the first scheduled run on `main`; the
+workflow cannot run before it is merged there)
 
 ## Interview questions
 
@@ -392,7 +436,9 @@ order by ticker
    per `load_date`; staging keeps the newest load for each date.
 
 5. **How do you tell a holiday from Yahoo blocking you?** If IHSG has no row
-   (or a padded zero-volume repeat), it is a holiday: succeed with no new data.
+   for today (or a padded zero-volume repeat) but has earlier rows in the
+   window, it is a holiday: succeed with no new data. If IHSG has no rows in the
+   whole window, raise `FetchLooksBlocked` too.
    If IHSG has a row but at least half the recently active stocks do not, raise
    `FetchLooksBlocked`, which fails the run so nothing half-empty is loaded.
 
@@ -419,5 +465,7 @@ order by ticker
 9. **How did you keep cost and blast radius small?** The account has no card,
    so it cannot be charged; workflows have timeouts and read-only repository
    tokens; the MotherDuck token is exposed to a single workflow step; and the
-   cloud data is a rebuildable copy of local files, so a leak or a bad load
-   costs a reload, not data.
+   token can be revoked in one click. Be honest about the limit: once the runner
+   has loaded days, those raw rows exist only in MotherDuck, so a lost account
+   would cost data. A pull-back command (cloud to local Parquet) is a possible
+   later addition.
