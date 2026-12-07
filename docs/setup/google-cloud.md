@@ -201,7 +201,35 @@ In the Google Cloud console (https://console.cloud.google.com):
 anything off.** Its job is to tell you early if something unexpected is being
 charged. If you ever get one, look at the BigQuery usage and ask Claude.
 
-## 6. Check the BigQuery free tier
+## 6. Daily query limit (50 GB, a hard cap)
+
+The budget alert above only warns you. This step sets a limit that BigQuery
+actually enforces: once the project has processed 50 GB of queries in a day,
+further queries fail until the next day instead of costing money.
+
+In the Google Cloud console (https://console.cloud.google.com), with
+`<PROJECT_ID>` selected at the top:
+
+1. Open the menu, then **IAM & Admin**, then **Quotas & System Limits**.
+2. In the filter box type `Query usage per day` and pick the row for the
+   **BigQuery API** whose name is exactly "Query usage per day" (not the
+   "per user" one).
+3. Tick that row, click **Edit** (the pencil), and enter **50 GB** in the unit
+   the box shows: `51200` if it says MiB, `0.05` if it says TiB.
+4. Click **Done**, then **Submit request**. Lowering a limit is applied
+   straight away; no approval is needed.
+
+- Why 50 GB: the daily pipeline processes roughly 1 GB a day, and the first
+  full cloud load a few GB, so normal runs never come near it. A runaway
+  query (for example a bug that scans everything in a loop) is stopped after
+  50 GB, which is still inside the monthly free query allowance.
+- What it does not cover: loading data and storing it are not queries, so
+  they are not counted here (they are free or tiny for this project anyway).
+- If you ever hit it: the daily run fails with a "quota exceeded" error and
+  works again the next day (the counter resets at midnight US Pacific time).
+  You can raise the limit on the same screen.
+
+## 7. Check the BigQuery free tier
 
 Google gives BigQuery a monthly free allowance for storage and for query
 processing. The exact figures change, so do not trust a number you read in a
@@ -248,6 +276,7 @@ look at the BigQuery usage screen in the console now and then.
 - [ ] `key.json` has been deleted (`ls key.json` says no such file) and never pasted anywhere.
 - [ ] `gcloud auth application-default login` done on the laptop.
 - [ ] USD 1 budget alert created.
+- [ ] BigQuery "Query usage per day" limit set to 50 GB.
 - [ ] Free-tier figures confirmed on Google's pricing page.
 - [ ] GitHub email notifications for Actions are on (GitHub, Settings, Notifications, "Actions"), so you hear about failed daily runs.
 - [ ] You know your `<PROJECT_ID>` to tell Claude (the id is not secret; the key is).
