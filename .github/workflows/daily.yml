@@ -1,4 +1,4 @@
-# Daily pipeline: runs `idx daily` against production (BigQuery) on weekdays.
+# Daily pipeline: runs `idx daily` against production (MotherDuck) on weekdays.
 #
 # Schedule: 11:00 UTC = 18:00 WIB, Monday to Friday (after the IDX close).
 # Manual runs: Actions tab -> "Daily pipeline" -> "Run workflow".
@@ -8,9 +8,8 @@
 # are on at GitHub -> Settings -> Notifications -> "Actions".
 #
 # Required repository configuration (Settings -> Secrets and variables -> Actions):
-#   secret   GCP_SA_KEY      service-account key JSON (BigQuery roles only)
-#   variable GCP_PROJECT_ID  Google Cloud project id
-#   variable BQ_LOCATION     BigQuery dataset location
+#   secret   MOTHERDUCK_TOKEN   MotherDuck access token (Read/Write)
+# See docs/setup/motherduck.md. No variables are needed.
 name: Daily pipeline
 
 on:
@@ -23,7 +22,7 @@ permissions:
   contents: read
 
 # Never let two runs overlap; a new run waits instead of cancelling one that
-# is mid-write to BigQuery.
+# is mid-write to MotherDuck.
 concurrency:
   group: daily
   cancel-in-progress: false
@@ -46,18 +45,12 @@ jobs:
       # A production run should never silently use different versions.
       - run: uv sync --locked
 
-      # Writes the key to a temporary file and exports
-      # GOOGLE_APPLICATION_CREDENTIALS so the BigQuery client finds it.
-      # The key comes only from the repository secret, never from this file.
-      - uses: google-github-actions/auth@v3
-        with:
-          credentials_json: ${{ secrets.GCP_SA_KEY }}
-
+      # The token comes only from the repository secret, never from this file,
+      # and is set on this one step so no other step can read it.
       - name: Run daily pipeline
         run: uv run idx daily --target prod
         env:
-          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
-          BQ_LOCATION: ${{ vars.BQ_LOCATION }}
+          MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
 
       # Shows a hint on the run page when anything above failed.
       - name: Summarise failure

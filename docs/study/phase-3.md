@@ -13,10 +13,11 @@ a copy in the cloud.
 - **A daily update** (`prices.update_prices`). Instead of downloading ten years
   of history again, it fetches only the last few days for every stock plus the
   IHSG index, and re-downloads the full history only for stocks that need it.
-- **A BigQuery copy of the raw layer** (`cloud.py`). BigQuery is Google's cloud
-  SQL warehouse, the cloud equivalent of the DuckDB file. The same dbt models
-  now run on either: `--target dev` is DuckDB on your laptop, `--target prod`
-  is BigQuery.
+- **A MotherDuck copy of the raw layer** (`cloud.py`). MotherDuck is DuckDB
+  running as a cloud service: the same engine and SQL as the file on your
+  laptop, with the data stored on their servers. The same dbt project runs on
+  either: `--target dev` is the local DuckDB file, `--target prod` is
+  MotherDuck. Both are DuckDB targets (`dbt-duckdb`); only the path differs.
 - **A five-step job** (`pipeline.py`) built with **Dagster**, a tool for
   describing a job as a graph of steps ("ops"). We use it only for the graph
   and a local web UI, not for scheduling.
@@ -26,16 +27,16 @@ a copy in the cloud.
   classic compact way to say "when to run": `0 11 * * 1-5` reads as minute 0,
   hour 11, any day of month, any month, days of week 1 to 5 (Monday to Friday).
   GitHub cron uses UTC.
-- **A cheap, safe setup**: a service account with two narrow roles, a USD 1
-  budget alert, and everything inside BigQuery's free allowance (see
-  `docs/setup/google-cloud.md`).
+- **A cheap, safe setup**: the free MotherDuck Lite plan with no card (it
+  throttles instead of billing), one access token kept in a GitHub secret and
+  your Keychain (see `docs/setup/motherduck.md`).
 
 The data flow of one production run:
 
 ```
-refresh_universe_op   ->  update_prices_op  ->  load_to_bigquery_op
- (ticker list)             (Yahoo: new days,      (raw files -> BigQuery
-                            full reloads)          raw.* partitions)
+refresh_universe_op   ->  update_prices_op  ->  load_to_cloud_op
+ (ticker list)             (Yahoo: new days,      (raw files -> MotherDuck
+                            full reloads)          raw.* tables)
                                  |                        |
                                  +-----> transform_op <---+   (dbt build)
                                  |            |
@@ -71,7 +72,7 @@ Read it top to bottom; the docstring is a good summary. Step by step:
    that were recently active have no row for today although IHSG does, Yahoo is
    probably blocking or failing us, not suspending half the exchange. We raise
    `FetchLooksBlocked` and the run fails loudly instead of loading a half-empty
-   day. "Recently active" (`expected_active`) comes from BigQuery
+   day. "Recently active" (`expected_active`) comes from MotherDuck
    (`cloud.recently_active_tickers`: stocks with a trade on any of the 5 latest
    trading days). On the very first run the marts do not exist yet, so the set
    is empty and the check is off. Locally (`--target dev`) the check is off as
@@ -95,27 +96,33 @@ A detail worth knowing: stocks that Yahoo has no data for (the 58 "empty"
 tickers from Phase 1) never get a prices file, so they count as "needing a full
 load" and are retried every day. It is cheap, and they simply come back empty.
 
-### `cloud.py` (raw layer in BigQuery)
+### `cloud.py` (raw layer in MotherDuck)
 
-- `client()` builds the BigQuery client from the `GCP_PROJECT_ID` environment
-  variable and **ADC (Application Default Credentials)**: the standard
-  lookup Google's libraries do for credentials. The code never reads or prints
-  a key. If the variable is missing it stops with a pointer to the setup guide.
-- `ensure_dataset` creates the `raw` dataset in the chosen location
-  (`asia-southeast2`, Jakarta, unless `BQ_LOCATION` says otherwise).
-- `_load_dir` loads one local `load_date=...` folder into one **partition** of
-  `raw.<source>`. A partition is a slice of a table (here one slice per
-  `load_date`) that BigQuery can replace on its own. The load uses
-  `WRITE_TRUNCATE` on the partition decorator (`table$YYYYMMDD`), meaning
-  "replace what is in this one slice". If the table does not exist yet, a
-  decorator would fail, so the first load goes to the bare table name, which
-  creates it partitioned by `load_date`.
-- `prepare` adds the `load_date` column (the folder name is not inside the
-  files), fills a missing `load_kind` with `full` (Phase 1 files predate that
-  column and were all full loads), and converts date columns to real Python
-  dates so BigQuery makes them `DATE`, not timestamps. `date_schema` pins
-  those columns explicitly, because an all-empty column such as `delisted_on`
-  would otherwise be guessed as text.
+- `database_path()` decides where the cloud database lives: `md:idx_signal`
+  (the `md:` prefix means MotherDuck; the name can be changed with
+  `MOTHERDUCK_DATABASE`), or a local file when `IDX_CLOUD_PATH` is set, which
+  is how the tests run without a network. The name is checked to be plain
+  letters, digits and underscores because it is written into SQL.
+- `connect()` opens the database. The token comes from the `MOTHERDUCK_TOKEN`
+  environment variable and is passed in the connection config, never in the
+  path string, so it cannot appear in a path or an error message. A missing
+  token stops with a pointer to the setup guide; a failed connection raises
+  one fixed message, not the driver's text. It creates the database on first
+  use.
+- `_load_dir` loads one local `load_date=...` folder into the table
+  `raw.<source>`. DuckDB reads the local Parquet files and MotherDuck stores
+  the rows (this split is called **hybrid execution**: the read happens on your
+  machine, the storage in the cloud). The whole day is one **transaction**
+  (all-or-nothing): `DELETE ... WHERE load_date = ...`, then `INSERT`. A rerun
+  therefore replaces the day instead of duplicating it, and a failure rolls
+  back so the old rows stay. If the table does not exist yet it is created from
+  the first day's `SELECT`; if the files have a new column, the table gains it
+  (`ALTER TABLE ... ADD COLUMN`).
+- `_select_sql` shapes the rows: it adds the `load_date` column (the folder
+  name is not inside the files), fills a missing `load_kind` with `full`
+  (Phase 1 files predate that column and were all full loads), and casts date
+  columns to real `DATE`s. The casts are explicit because an all-empty column
+  such as `delisted_on` would otherwise be guessed as text.
 - `load_day` loads all three sources for one day; `bootstrap` loads every local
   partition (the one-off backfill of the cloud).
 - Three small queries feed `update_prices`: `recently_active_tickers` (the
@@ -132,10 +139,10 @@ without Dagster.
 
 1. `refresh_universe_op`: refreshes the ticker list (new listings,
    delistings).
-2. `update_prices_op`: for `prod` it asks BigQuery the three questions above;
+2. `update_prices_op`: for `prod` it asks MotherDuck the three questions above;
    for `dev` it reads the same facts from the local DuckDB files (no blocking
    check). Then it calls `update_prices`.
-3. `load_to_bigquery_op`: `prod` only, and skipped when `no_new_data`. Pushes
+3. `load_to_cloud_op`: `prod` only, and skipped when `no_new_data`. Pushes
    today's raw files with `cloud.load_day`.
 4. `transform_op`: skipped when `no_new_data`. Runs `dbt build` for the chosen
    target (models and tests together; a failing test fails the run).
@@ -151,17 +158,15 @@ code is what makes the GitHub workflow turn red.
 
 - `ci.yml`: on every push and pull request, install with `uv sync --locked`
   (exact versions from the lockfile), then `ruff format --check`, `ruff check`
-  and `pytest`. It needs no secret: tests use fakes for BigQuery and Yahoo.
+  and `pytest`. It needs no secret: tests use a local DuckDB file in place of MotherDuck, and fake Yahoo.
   `permissions: contents: read` and `timeout-minutes: 15` keep it harmless and
   cheap.
 - `daily.yml`: the schedule above plus `workflow_dispatch` (a "Run workflow"
   button) for manual runs. A `concurrency` group named `daily` stops two runs
   overlapping; a new run waits rather than cancelling one that is mid-write.
-  The key from the repository secret `GCP_SA_KEY` is handed to
-  `google-github-actions/auth`, which writes it to a temporary file and sets
-  `GOOGLE_APPLICATION_CREDENTIALS` so ADC finds it. Then
-  `uv run idx daily --target prod` runs with `GCP_PROJECT_ID` and `BQ_LOCATION`
-  from repository variables. `timeout-minutes: 45` stops a stuck run eating
+  The only secret is `MOTHERDUCK_TOKEN`, handed as an environment variable to
+  the one step that runs `uv run idx daily --target prod`; no other step can
+  read it. `timeout-minutes: 45` stops a stuck run eating
   free minutes. If any step fails, a final `if: failure()` step adds a hint to
   the run page. **Email on failure** is GitHub's own behaviour: for scheduled
   runs it emails the user who last edited the cron line, provided Actions
@@ -169,7 +174,7 @@ code is what makes the GitHub workflow turn red.
 
 ### The staging stitching rule (`stg_prices.sql`, `stg_actions.sql`)
 
-In BigQuery `raw.prices` now holds a mix of **full** loads (a stock's whole
+In MotherDuck `raw.prices` now holds a mix of **full** loads (a stock's whole
 history, in one download) and **daily** loads (a few days). Staging has to pick
 the right rows, per stock:
 
@@ -192,25 +197,37 @@ Why this keeps the prices consistent is the heart of the design, covered next.
 
 ## Why these choices
 
-### BigQuery raw tables versus Cloud Storage
+### Why MotherDuck and not BigQuery
 
-We could have uploaded the Parquet files to Cloud Storage (Google's file
-store) and queried them from there. We load them into BigQuery tables instead.
-Raw tables in BigQuery are partitioned, so one day can be replaced on its own,
-and dbt (the Phase 2 tool) works natively against BigQuery tables. With
-only files, we would still need an engine in front of them, and one more
-service to set up and secure. The local Parquet files remain the source of
-truth: BigQuery is a rebuildable copy, so a bad day in the cloud can be fixed by
-reloading, and the free tier is enough because the data is small.
+The first plan used Google BigQuery. Two things ended it. Google Cloud will not
+run BigQuery on a project without a billing account, which means putting a
+payment card on file, and the owner has none. The no-card alternative, the
+BigQuery sandbox, expires its tables after 60 days, which would silently delete
+a warehouse that is supposed to be permanent. MotherDuck's free Lite plan needs
+no card, keeps the data, and throttles instead of billing if a limit is
+passed.
 
-### Partition truncation gives idempotency
+It is also a better fit for the project. MotherDuck is DuckDB in the cloud, so
+we keep one SQL dialect and one dbt adapter: the same dbt project has two
+DuckDB targets, `dev` (a local file) and `prod` (`md:idx_signal`). The loader
+is plain DuckDB SQL instead of a separate client library. The local Parquet
+files remain the source of truth: MotherDuck is a rebuildable copy, so a bad
+day in the cloud can be fixed by reloading, and the data is small enough for
+the free plan.
+
+### One transaction gives idempotency
 
 **Idempotent** means "running it twice has the same effect as running it once".
 That matters because the job will sometimes be rerun (a manual run, a retry
-after a failure, two runs on one day). Loading to the partition decorator with
-`WRITE_TRUNCATE` replaces that day's slice instead of appending, so a rerun
-never duplicates rows. Locally, a ticker's file for a given `load_date` is
-simply overwritten. Staging's "newest load wins" rule is the second safety net.
+after a failure, two runs on one day). Each (source, day) load is one
+transaction: delete that day's rows from `raw.<source>`, insert them again from
+the files, commit. A rerun replaces the day instead of appending, and if the
+insert fails the rollback keeps the earlier rows. BigQuery did the same job
+with a partition truncate (replace one slice of a table with
+`WRITE_TRUNCATE`); a DuckDB table has no partition to swap, so delete plus
+insert inside a transaction is the equivalent. Locally, a ticker's file for a
+given `load_date` is simply overwritten. Staging's "newest load wins" rule is
+the second safety net.
 
 ### Stateless full reload on actions, and the adjustment basis
 
@@ -228,7 +245,7 @@ new `base_load`. So an appended daily row never has an action after it, and its
 basis equals the base's.
 
 "Stateless" means the job does not keep a record of what it did last time. Each
-run just asks BigQuery what exists (`tickers_with_full_load`,
+run just asks MotherDuck what exists (`tickers_with_full_load`,
 `latest_ihsg_date`) and decides from that, so a missed run or a manual run
 cannot get the state out of step. The cost is that a stock with an action is
 reloaded in full on every run while the action is inside the window (about 8
@@ -253,22 +270,25 @@ accept: GitHub cron can start a few minutes late, and GitHub may pause
 scheduled workflows in a repository with no activity for 60 days. Dagster
 stays as a graph and a local UI.
 
-### OAuth with ADC versus key paths
+### Token handling
 
-dbt's `prod` profile uses `method: oauth`, which means "use ADC", and the
-Python code uses ADC through `bigquery.Client`. There is no key path in any
-file. On your laptop ADC comes from `gcloud auth application-default login`
-(your own account); in Actions the auth step creates it from the secret. The
-same code works in both places and there is nothing to leak in the repo.
+One secret exists: the MotherDuck access token. In code it is read only from
+the `MOTHERDUCK_TOKEN` environment variable and passed in the connection
+config, never in the path string, and a failed connection raises a fixed
+message so the token cannot leak through an error. dbt's `prod` profile gets
+the same variable through the environment. In GitHub it is a repository
+secret, set on the single step that needs it. On your laptop it lives in the
+macOS Keychain and is moved with the clipboard (`pbpaste | gh secret set ...`),
+so it is never typed or shown. Tests use `IDX_CLOUD_PATH`, a local file, so no
+token is needed.
 
 ### Least privilege
 
-The service account has two roles only (`bigquery.dataEditor`,
-`bigquery.jobUser`), the workflows have `permissions: contents: read`, CI
-has no secrets, and `.gitignore` blocks key files. If the key leaks, the
-damage is limited to this project's BigQuery data, which can be rebuilt. The
-next step up is Workload Identity Federation (GitHub proves who it is and gets
-a short-lived token, so no key exists), described in the setup guide.
+The workflows have `permissions: contents: read`, CI has no secrets, and the
+daily workflow exposes the token to one step only. `.gitignore` blocks key
+files. The token is full access to the MotherDuck account, but that account
+holds only rebuildable data, and a leaked token is revoked in one click
+(Settings, Access Tokens) and replaced in both places.
 
 ## Try it
 
@@ -281,7 +301,7 @@ uv run idx daily --target dev
 What happens, from the code: it refreshes the universe; looks at your local
 DuckDB files to see which stocks lack a full load and where the newest IHSG
 date is; calls Yahoo for the window (so it needs the network); skips the
-BigQuery step; runs `dbt build` on DuckDB; prints a summary. It ends with
+cloud step; runs `dbt build` on DuckDB; prints a summary. It ends with
 "Daily run succeeded." or a one-line failure message. Run it after a weekday
 close to get new rows, or on a weekend to see the "no new trading data" path.
 On a machine with no local data it first does a full-history download of every
@@ -301,19 +321,20 @@ dev dependencies.) Stop it with Ctrl-C.
 Running from the UI means filling in each op's `target` and `load_date`;
 `idx daily` does that for you.
 
-### 3. BigQuery queries (after the first cloud run)
+### 3. MotherDuck queries (after the first cloud run)
 
-Run these in the BigQuery console (https://console.cloud.google.com/bigquery),
-replacing `<PROJECT_ID>`.
+Run these in the MotherDuck web app (https://app.motherduck.com) or with the
+DuckDB CLI after `ATTACH 'md:idx_signal'`. The database is `idx_signal` unless
+you set `MOTHERDUCK_DATABASE`.
 
 **Row counts per mart**
 
 ```sql
-select 'fct_daily_price' as mart, count(*) as n from `<PROJECT_ID>.marts.fct_daily_price`
+select 'fct_daily_price' as mart, count(*) as n from idx_signal.marts.fct_daily_price
 union all
-select 'dim_date', count(*) from `<PROJECT_ID>.marts.dim_date`
+select 'dim_date', count(*) from idx_signal.marts.dim_date
 union all
-select 'dim_company', count(*) from `<PROJECT_ID>.marts.dim_company`
+select 'dim_company', count(*) from idx_signal.marts.dim_company
 ```
 
 (real output added after the first cloud run)
@@ -322,7 +343,7 @@ select 'dim_company', count(*) from `<PROJECT_ID>.marts.dim_company`
 
 ```sql
 select max(date) as latest_ihsg_date
-from `<PROJECT_ID>.raw.prices`
+from idx_signal.raw.prices
 where ticker = 'IHSG'
 ```
 
@@ -332,9 +353,9 @@ where ticker = 'IHSG'
 
 ```sql
 select ticker, load_date, count(*) as rows_loaded
-from `<PROJECT_ID>.raw.prices`
+from idx_signal.raw.prices
 where load_kind = 'full'
-  and load_date = (select max(load_date) from `<PROJECT_ID>.raw.prices`)
+  and load_date = (select max(load_date) from idx_signal.raw.prices)
 group by ticker, load_date
 order by ticker
 ```
@@ -346,7 +367,7 @@ order by ticker
 1. **Why does the daily job fetch only a 10-day window, and what if it was down
    for two weeks?** Fetching ten years daily would be slow and impolite to
    Yahoo. The window is wider than a long weekend plus a missed run. After a
-   longer outage the job asks BigQuery for the newest IHSG date (`since`) and
+   longer outage the job asks MotherDuck for the newest IHSG date (`since`) and
    starts the window the day after it, so there is never a gap.
 
 2. **Why re-download a stock's whole history when it pays a dividend?** Yahoo
@@ -361,8 +382,8 @@ order by ticker
    backfill run during trading hours.
 
 4. **What does idempotent mean here and how is it achieved?** A rerun gives the
-   same result as one run. BigQuery loads use `WRITE_TRUNCATE` on one day's
-   partition, so the day is replaced, not appended; local files are overwritten
+   same result as one run. Each cloud load is one transaction that deletes the
+   day's rows and inserts them again, so the day is replaced, not appended; local files are overwritten
    per `load_date`; staging keeps the newest load for each date.
 
 5. **How do you tell a holiday from Yahoo blocking you?** If IHSG has no row
@@ -376,16 +397,21 @@ order by ticker
    within the monthly allowance. Cost: cron can start a little late and
    inactive repositories can have schedules paused.
 
-7. **How does the pipeline authenticate to Google, and where could it be
-   safer?** Code and dbt use Application Default Credentials: the library
-   finds credentials itself, so no key path appears in code. On a laptop that
-   is your own login; in Actions it is a service-account key stored as an
-   encrypted secret, written to a temp file by the auth action. Safer: Workload
-   Identity Federation, which has no long-lived key at all.
+7. **How does the pipeline authenticate to MotherDuck, and where could it be
+   safer?** One access token in the `MOTHERDUCK_TOKEN` environment variable,
+   passed in the connection config (never in a path or a log). In Actions it is
+   an encrypted repository secret visible to one step; on a laptop it sits in
+   the Keychain. Safer: a token with a short life or narrower scope, if the
+   service offers one, rotated on a schedule.
 
-8. **How did you keep cost and blast radius small?** Data volume stays inside
-   BigQuery's free allowance (confirmed on Google's pricing page), a USD 1
-   budget alert emails early (it does not cap spending), workflows have
-   timeouts, and the robot has only two BigQuery roles in one project with
-   read-only workflow tokens. A leaked key can only touch rebuildable BigQuery
-   data.
+8. **Why MotherDuck instead of BigQuery?** BigQuery needs a billing account
+   (a card) and its no-card sandbox expires tables after 60 days. MotherDuck's
+   free plan needs no card and throttles instead of billing, and because it is
+   DuckDB the project keeps one SQL dialect and one dbt adapter with two
+   targets.
+
+9. **How did you keep cost and blast radius small?** The account has no card,
+   so it cannot be charged; workflows have timeouts and read-only repository
+   tokens; the MotherDuck token is exposed to a single workflow step; and the
+   cloud data is a rebuildable copy of local files, so a leak or a bad load
+   costs a reload, not data.

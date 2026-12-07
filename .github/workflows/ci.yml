@@ -1,7 +1,7 @@
 # CI: lint and test on every push and pull request.
 #
-# This workflow needs no secret at all: tests mock BigQuery and yfinance, so nothing
-# here touches Google Cloud. (dbt integration tests do run `dbt deps`, which
+# This workflow needs no secret at all: tests use a local DuckDB file and fake yfinance, so
+# nothing here touches MotherDuck. (dbt integration tests do run `dbt deps`, which
 # downloads packages from the dbt hub; that is fine on GitHub's runners.)
 name: CI
 

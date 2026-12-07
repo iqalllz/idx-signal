@@ -1,10 +1,11 @@
 """Static checks on the GitHub Actions workflows.
 
 We cannot run Actions locally, so these tests guard the properties that matter
-most: the schedule, least privilege, and that the service-account key only ever
+most: the schedule, least privilege, and that the MotherDuck token only ever
 comes from a repository secret.
 """
 
+import re
 from pathlib import Path
 
 import yaml
@@ -61,27 +62,32 @@ def test_daily_least_privilege_and_concurrency():
     assert wf["jobs"]["run"]["timeout-minutes"] == 45
 
 
-def test_daily_uses_secret_not_inline_key():
+def test_daily_uses_secret_not_inline_token():
+    text = (WORKFLOWS / "daily.yml").read_text()
     wf = load("daily.yml")
-    auth = [
-        s
-        for s in steps(wf, "run")
-        if s.get("uses", "").startswith("google-github-actions/auth@")
-    ]
-    assert len(auth) == 1
-    assert auth[0]["with"]["credentials_json"] == "${{ secrets.GCP_SA_KEY }}"
-    assert "private_key" not in (WORKFLOWS / "daily.yml").read_text()
+    assert not any(
+        s.get("uses", "").startswith("google-github-actions/") for s in steps(wf, "run")
+    )
+    for old in ("GCP_", "BQ_", "google-github-actions", "private_key"):
+        assert old not in text
+    # The token is read only through the secrets context, never written out.
+    assert text.count("secrets.") == text.count("${{ secrets.MOTHERDUCK_TOKEN }}")
+    assert "${{ secrets.MOTHERDUCK_TOKEN }}" in text
+    # No literal token-looking value (a MotherDuck token is a long JWT).
+    assert "eyJ" not in text
+    assert not re.search(r"(?i)token\s*[:=]\s*[\"']?[A-Za-z0-9_-]{20,}", text)
 
 
-def test_daily_runs_pipeline_with_vars():
+def test_daily_runs_pipeline_with_token_only_on_run_step():
     wf = load("daily.yml")
     run = [s for s in steps(wf, "run") if s.get("name") == "Run daily pipeline"]
     assert len(run) == 1
     assert run[0]["run"] == "uv run idx daily --target prod"
-    assert run[0]["env"] == {
-        "GCP_PROJECT_ID": "${{ vars.GCP_PROJECT_ID }}",
-        "BQ_LOCATION": "${{ vars.BQ_LOCATION }}",
-    }
+    assert run[0]["env"] == {"MOTHERDUCK_TOKEN": "${{ secrets.MOTHERDUCK_TOKEN }}"}
+    assert "env" not in wf
+    assert "env" not in wf["jobs"]["run"]
+    others = [s for s in steps(wf, "run") if s is not run[0]]
+    assert all("env" not in s for s in others)
     assert "uv sync --locked" in run_lines(wf, "run")
 
 
