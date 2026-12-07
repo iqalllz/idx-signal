@@ -39,7 +39,8 @@ def test_ci_runs_lint_and_tests():
     assert job["runs-on"] == "ubuntu-latest"
     assert job["timeout-minutes"] == 15
     uses = [s["uses"] for s in steps(wf, "test") if "uses" in s]
-    assert any(u.startswith("astral-sh/setup-uv@") for u in uses)
+    # setup-uv publishes no floating major tag (v10 does not exist): pin a release.
+    assert "astral-sh/setup-uv@v10.4.2" in uses
     runs = run_lines(wf, "test")
     assert "uv sync --locked" in runs
     assert "uv run ruff format --check" in runs
@@ -103,3 +104,8 @@ def test_gitignore_blocks_key_files():
     lines = (ROOT / ".gitignore").read_text().splitlines()
     for pattern in ("*-key.json", "gcp-*.json", "key.json"):
         assert pattern in lines
+
+
+def test_daily_pins_existing_setup_uv_release():
+    uses = [s["uses"] for s in steps(load("daily.yml"), "run") if "uses" in s]
+    assert "astral-sh/setup-uv@v10.4.2" in uses

@@ -1,7 +1,9 @@
 # Daily pipeline: runs `idx daily` against production (MotherDuck) on weekdays.
 #
 # Schedule: 11:00 UTC = 18:00 WIB, Monday to Friday (after the IDX close).
-# Manual runs: Actions tab -> "Daily pipeline" -> "Run workflow".
+# Manual runs: Actions tab -> "Daily pipeline" -> "Run workflow" (or
+# `gh workflow run daily.yml`). The button, the command and the schedule only
+# work once this file is on the default branch (main).
 #
 # Failure alerts: GitHub emails the user who last edited the cron line in this
 # file when a scheduled run fails. Check that email notifications for Actions
@@ -37,7 +39,7 @@ jobs:
       # the stricter option (a tag can be moved; a SHA cannot).
       - uses: actions/checkout@v7
 
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
 
