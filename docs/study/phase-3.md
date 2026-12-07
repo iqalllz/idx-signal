@@ -28,7 +28,8 @@ a copy in the cloud.
   hour 11, any day of month, any month, days of week 1 to 5 (Monday to Friday).
   GitHub cron uses UTC.
 - **A cheap, safe setup**: the free MotherDuck Lite plan with no card (it
-  throttles instead of billing), one access token kept in a GitHub secret and
+  throttles instead of billing, as far as the plan's terms say; see
+  https://motherduck.com/product/pricing/), one access token kept in a GitHub secret and
   your Keychain (see `docs/setup/motherduck.md`).
 
 The data flow of one production run:
@@ -158,7 +159,8 @@ code is what makes the GitHub workflow turn red.
 
 - `ci.yml`: on every push and pull request, install with `uv sync --locked`
   (exact versions from the lockfile), then `ruff format --check`, `ruff check`
-  and `pytest`. It needs no secret: tests use a local DuckDB file in place of MotherDuck, and fake Yahoo.
+  and `pytest`. It needs no secret: tests use a local DuckDB file in place of
+  MotherDuck, and fake Yahoo.
   `permissions: contents: read` and `timeout-minutes: 15` keep it harmless and
   cheap.
 - `daily.yml`: the schedule above plus `workflow_dispatch` (a "Run workflow"
@@ -204,8 +206,8 @@ run BigQuery on a project without a billing account, which means putting a
 payment card on file, and the owner has none. The no-card alternative, the
 BigQuery sandbox, expires its tables after 60 days, which would silently delete
 a warehouse that is supposed to be permanent. MotherDuck's free Lite plan needs
-no card, keeps the data, and throttles instead of billing if a limit is
-passed.
+no card, keeps the data, and, as far as its terms say, throttles instead of billing if a
+limit is passed (check https://motherduck.com/product/pricing/ for the current Lite limits).
 
 It is also a better fit for the project. MotherDuck is DuckDB in the cloud, so
 we keep one SQL dialect and one dbt adapter: the same dbt project has two
@@ -278,8 +280,10 @@ config, never in the path string, and a failed connection raises a fixed
 message so the token cannot leak through an error. dbt's `prod` profile gets
 the same variable through the environment. In GitHub it is a repository
 secret, set on the single step that needs it. On your laptop it lives in the
-macOS Keychain and is moved with the clipboard (`pbpaste | gh secret set ...`),
-so it is never typed or shown. Tests use `IDX_CLOUD_PATH`, a local file, so no
+macOS Keychain. The clipboard carries it from the MotherDuck page into both
+places (`pbpaste | gh secret set ...` and `security add-generic-password ...`),
+so it is never typed or shown; afterwards laptop commands read it back from the
+Keychain. Tests use `IDX_CLOUD_PATH`, a local file, so no
 token is needed.
 
 ### Least privilege
@@ -383,7 +387,8 @@ order by ticker
 
 4. **What does idempotent mean here and how is it achieved?** A rerun gives the
    same result as one run. Each cloud load is one transaction that deletes the
-   day's rows and inserts them again, so the day is replaced, not appended; local files are overwritten
+   day's rows and inserts them again, so the day is replaced, not appended;
+   local files are overwritten
    per `load_date`; staging keeps the newest load for each date.
 
 5. **How do you tell a holiday from Yahoo blocking you?** If IHSG has no row
@@ -406,7 +411,8 @@ order by ticker
 
 8. **Why MotherDuck instead of BigQuery?** BigQuery needs a billing account
    (a card) and its no-card sandbox expires tables after 60 days. MotherDuck's
-   free plan needs no card and throttles instead of billing, and because it is
+   free plan needs no card and (per its pricing page) throttles instead of
+   billing, and because it is
    DuckDB the project keeps one SQL dialect and one dbt adapter with two
    targets.
 

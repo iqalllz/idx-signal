@@ -220,7 +220,8 @@ must supply the run config (`target`, `load_date` for each op); the easy way to
 run the job is `idx daily`.
 
 **Cost guardrails.** The MotherDuck account is on the free Lite plan with no
-card, so it cannot bill: past a free limit it throttles instead. The workflow
+card, so it cannot bill: past a free limit it throttles instead (see
+https://motherduck.com/product/pricing/ for the current Lite limits). The workflow
 has a 45-minute timeout, and a normal run takes about 10 minutes, so GitHub
 Actions stays well under the free monthly minutes.
 

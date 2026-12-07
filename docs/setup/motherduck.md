@@ -9,10 +9,10 @@ load.
 
 **Rules for the whole guide**
 
-- Run every command in your own terminal. Never type the token on a command
-  line, and never paste it into a chat, an issue, a file, a commit or a
-  screenshot. The steps below move it with the clipboard so you never see or
-  type it.
+- Run every command in your own terminal. Never type or paste the token
+  itself anywhere: not on a command line, and not into a chat, an issue, a
+  file, a commit or a screenshot. The steps below move it with the clipboard
+  so you never see or type it.
 - Words in `<ANGLE_BRACKETS>` are placeholders: replace them with your own
   value (without the brackets).
 
@@ -37,51 +37,67 @@ load.
 
 1. Go to https://motherduck.com and sign up.
 2. Stay on the free **Lite** plan. **Do not add a payment card.** Without a
-   card MotherDuck cannot bill you: if you ever pass a free limit, it slows
-   (throttles) your queries instead of charging.
+   card MotherDuck cannot bill you: if you ever pass a free limit, it should
+   slow (throttle) your queries instead of charging. Limits can change, so
+   check https://motherduck.com/product/pricing/ for the current Lite limits.
 
-## 2. Create an access token
+## 2. Prepare the commands first, then copy the token
 
-In MotherDuck: Settings, Access Tokens, **Create token**. Choose type
-**Read/Write** and name it `idx-signal-github`. Click the copy button once.
-The token is shown only now, so do not leave the page or copy anything else
-until steps 3 and 4 are done.
+**Copying anything, including a command from this guide, replaces the token on
+the clipboard. Copy the token last, and do not copy anything after it.**
+
+1. Open a terminal **inside the `idx-signal` folder** (or add
+   `--repo <OWNER>/idx-signal` to the gh command).
+2. Type the line below (or paste it from this guide now, before you have the
+   token), but **do not press Enter yet**:
+
+   ```
+   pbpaste | gh secret set MOTHERDUCK_TOKEN
+   ```
+
+   Nothing goes after `MOTHERDUCK_TOKEN` on this line, and you never type the
+   token itself. `gh` reads the value from the pipe, so nothing is echoed.
+3. In MotherDuck: Settings, Access Tokens, **Create token**. Choose type
+   **Read/Write**, name it `idx-signal-github`, and click the copy button once.
+   The token is shown only now.
 
 ## 3. Store it as a GitHub secret
 
-With the token still on your clipboard, open a terminal **inside the
-`idx-signal` folder** (or add `--repo <OWNER>/idx-signal` to the command) and
-run:
-
-```
-pbpaste | gh secret set MOTHERDUCK_TOKEN
-```
-
-`gh` reads the value from the pipe, so nothing is echoed and nothing is typed.
-It prints a line like "Set Actions secret MOTHERDUCK_TOKEN".
+Go back to the terminal and press Enter on the line you prepared. It prints a
+line like "Set Actions secret MOTHERDUCK_TOKEN". The token is still on the
+clipboard.
 
 ## 4. Store it in your laptop Keychain
 
-The token is still on the clipboard. Run:
+**Type this command by hand. Do not copy it** from the guide, because that
+would replace the token on the clipboard:
 
 ```
 security add-generic-password -U -a "$USER" -s idx-signal-motherduck -w "$(pbpaste)"
 ```
 
 `-U` updates the item if it already exists, so you can re-run this after
-replacing the token.
+replacing the token. `$(pbpaste)` briefly puts the token in this command's
+arguments, which is acceptable on a laptop only you use.
 
-## 5. Clear the clipboard and check
+## 5. Check without showing the token, then clear the clipboard
 
 ```
-pbcopy < /dev/null
+security find-generic-password -s idx-signal-motherduck -w | cut -c1-3
+security find-generic-password -s idx-signal-motherduck -w | grep -c ' '
 security find-generic-password -s idx-signal-motherduck -w | wc -c
+pbcopy < /dev/null
 ```
 
-The second command counts the characters in the stored token without showing
-it. A MotherDuck token is a long JWT, so expect a large number (several
-hundred). A small number such as 12 means something else was on the clipboard:
-redo steps 2 to 5 with a fresh token.
+Expected: the first prints `eyJ` (every JWT starts that way), the second
+prints `0` (no spaces, so it is not a pasted command), the third prints a few
+hundred. If any check fails, the clipboard held something else when you ran
+steps 3 and 4, so **the GitHub secret is wrong too**: redo steps 2 to 4 with a
+fresh token (both the gh and the Keychain steps).
+
+`gh secret list` shows only the secret's name, not whether its value is right.
+The real test of the GitHub copy is a manual "Run workflow" on the Actions tab;
+the real test of the laptop copy is `idx cloud-bootstrap` (step 6).
 
 ## 6. Using the token on your laptop
 
