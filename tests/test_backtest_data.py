@@ -39,6 +39,8 @@ def test_load_prices_excludes_index_and_sorts(con):
     assert list(prices) == ["AAAA"]
     df = prices["AAAA"]
     assert df["date"].is_monotonic_increasing
+    # datetime.date, not numpy datetime64: the engine and rules compare with date.
+    assert type(df["date"].iloc[0]) is date
     assert list(df.index) == list(range(25))
     assert list(df.columns) == [
         "date", "trading_day_index", "open_traded", "close_traded", "adj_open",
@@ -60,6 +62,7 @@ def test_load_ihsg(con):
     df = load_ihsg(con)
     assert list(df.columns) == ["date", "adj_close"]
     assert len(df) == 25 and df["date"].is_monotonic_increasing
+    assert type(df["date"].iloc[0]) is date
 
 
 def test_board_history_unknown_flag(con):

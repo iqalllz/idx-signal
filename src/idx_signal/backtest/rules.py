@@ -74,6 +74,17 @@ class Rules:
 
     def __init__(self, table: pd.DataFrame):
         self._table = table
+        # Speed: the engine asks for a rule several times per trade, and a
+        # pandas filter costs ~0.4 ms each time (a full backtest makes
+        # millions of lookups). So split the all-boards rows once into plain
+        # tuples per rule, and remember each (rule, day)'s price bands.
+        self._rows: dict[str, list[tuple]] = {}
+        everyone = table[table["board"] == "*"]  # phase 4 uses only these rows
+        for row in everyone.itertuples(index=False):
+            self._rows.setdefault(row.rule, []).append(
+                (row.valid_from, row.valid_to, row.price_min, row.price_max, row.value)
+            )
+        self._bands: dict[tuple[str, date], list[tuple[float, float, float]]] = {}
 
     @classmethod
     def load(cls, path: Path | None = None) -> "Rules":
@@ -90,21 +101,23 @@ class Rules:
         return cls(df)
 
     def _value(self, rule: str, day: date, price: float = 1.0) -> float:
-        t = self._table
-        hit = t[
-            (t["rule"] == rule)
-            & (t["board"] == "*")  # phase 4 uses only the all-boards rows
-            & (t["valid_from"] <= day)
-            & (t["valid_to"] >= day)
-            & (t["price_min"] < price)
-            & (t["price_max"] >= price)
-        ]
+        key = (rule, day)
+        bands = self._bands.get(key)
+        if bands is None:
+            # The rows in force on this day: a handful of price bands.
+            bands = [
+                (lo, hi, value)
+                for start, end, lo, hi, value in self._rows.get(rule, [])
+                if start <= day <= end
+            ]
+            self._bands[key] = bands
+        hit = [value for lo, hi, value in bands if lo < price <= hi]
         # Exactly one row must match; zero means a gap in the table, more means an overlap.
         if len(hit) != 1:
             raise ValueError(
                 f"{len(hit)} rows match rule={rule} day={day} price={price}; expected 1"
             )
-        return float(hit["value"].iloc[0])
+        return float(hit[0])
 
     def buy_fee(self, day: date) -> float:
         return self._value("buy_fee", day)

@@ -303,6 +303,28 @@ def test_skips_attributed_by_signal_year(rules):
     assert by_year[2023] + by_year[2024] == total
 
 
+def test_skips_never_negative_when_hold_spans_new_year(rules):
+    # Review repro: a hold from Dec 2023 into Jan 2024 ignores a 29 Dec signal;
+    # the first row of 2024 has no trade. Nothing is skipped in the full run,
+    # so nothing may be attributed to either year (and never a negative count).
+    stock = make_stock(2, start=date(2022, 11, 1), end=date(2024, 6, 28))
+    dates = list(stock["date"])
+    n = len(stock)
+    entries = np.zeros(n, dtype=bool)
+    entries[dates.index(date(2023, 12, 20))] = True  # held across year end
+    entries[dates.index(date(2023, 12, 29))] = True  # ignored while holding
+    stock.loc[dates.index(date(2024, 1, 1)), "has_trade"] = False
+    exits = np.zeros(n, dtype=bool)
+    by_year = skips_by_signal_year(
+        stock, entries, exits, rules, [2023, 2024], time_stop=20, data_end=dates[-1]
+    )
+    _, total = simulate(stock, entries, exits, rules, data_end=dates[-1])
+    assert total == SkipCounts()
+    assert by_year == {2023: SkipCounts(), 2024: SkipCounts()}
+    for counts in by_year.values():
+        assert all(v >= 0 for v in asdict(counts).values())
+
+
 def test_skips_frame_per_strategy_ticker_fold(result, prices):
     sk = result.skips
     assert list(sk.columns) == [
@@ -398,15 +420,15 @@ def test_index_never_traded_and_coverage(rules):
     assert "open_at_end" not in set(b.exit_reason)
 
 
-def test_accepts_datetime64_dates_from_duckdb(prices, rules, result):
-    # load_prices returns DuckDB DATEs as datetime64; the engine and the rules
-    # table compare against datetime.date, so the walk-forward normalises them.
+def test_timestamp_dates_and_data_end_are_accepted(prices, rules, result):
+    # load_prices returns datetime.date; this guards against a caller passing
+    # DuckDB's datetime64 dates or a pandas Timestamp data_end directly.
     as_ts = {
         t: f.assign(date=pd.to_datetime(f["date"]).astype("datetime64[us]"))
         for t, f in prices.items()
     }
     again = run_walkforward(
-        as_ts, companies_for(list(as_ts)), rules, TOY, data_end=LAST
+        as_ts, companies_for(list(as_ts)), rules, TOY, data_end=pd.Timestamp(LAST)
     )
     pd.testing.assert_frame_equal(again.fold_params, result.fold_params)
     pd.testing.assert_frame_equal(again.trades, result.trades)

@@ -1,6 +1,7 @@
 """Chance-baseline tests: random entry dates, same holding lengths, same fill rules."""
 
 from datetime import date
+from itertools import pairwise
 
 import numpy as np
 import pandas as pd
@@ -62,41 +63,69 @@ def oos_trades(strategy, ticker, n, holding, year=2023, reason="signal"):
     )
 
 
+WINDOW = date(2023, 1, 1)  # out-of-sample window: 2023-01-01 -> data end
+
+
+def assert_no_overlap(draws):
+    """The next signal row (fill - 1) is at or after the previous exit row."""
+    for (f1, h1), (f2, _) in pairwise(draws):
+        assert f2 - 1 >= f1 + h1
+
+
 def test_baseline_keeps_holding_lengths_and_trade_counts():
     frame = rising_stock()
     holdings = [3, 5, 5, 10, 1, 20]
-    draws = random_entries(frame, holdings, [2023], np.random.default_rng(0))
-    assert len(draws) == len(holdings)  # before any fill or overlap filter
-    assert sorted(h for _, h in draws) == sorted(holdings)
-    assert [f for f, _ in draws] == sorted(f for f, _ in draws)
+    for seed in range(20):
+        draws = random_entries(frame, holdings, WINDOW, np.random.default_rng(seed))
+        # Every real trade is placed (only the engine's fill rules may drop
+        # one later), with its own holding length, and none overlap.
+        assert len(draws) == len(holdings)
+        assert sorted(h for _, h in draws) == sorted(holdings)
+        assert [f for f, _ in draws] == sorted(f for f, _ in draws)
+        assert_no_overlap(draws)
+
+
+def test_baseline_places_many_trades_without_overlap():
+    frame = rising_stock()  # ~520 rows in the window
+    holdings = [4] * 90  # 90 * 5 = 450 rows: a tight fit
+    draws = random_entries(frame, holdings, WINDOW, np.random.default_rng(3))
+    assert len(draws) == 90
+    assert_no_overlap(draws)
 
 
 def test_baseline_random_dates_within_test_years():
     frame = rising_stock()
-    holdings = [4] * 200
-    draws = random_entries(frame, holdings, [2023], np.random.default_rng(1))
-    years = {frame.loc[f, "date"].year for f, _ in draws}
-    assert years == {2023}
-    assert all(1 <= f and f + h <= len(frame) - 1 for f, h in draws)
-    # Many draws spread over the year, not one fixed day.
-    assert len({f for f, _ in draws}) > 50
+    holdings = [4] * 60
+    starts = set()
+    for seed in range(5):
+        draws = random_entries(frame, holdings, WINDOW, np.random.default_rng(seed))
+        assert all(frame.loc[f, "date"] >= WINDOW for f, _ in draws)
+        assert all(1 <= f and f + h <= len(frame) - 1 for f, h in draws)
+        starts |= {f for f, _ in draws}
+    # Spread over the window, not a fixed pattern.
+    assert len(starts) > 150
 
 
 def test_random_entries_cannot_run_past_the_data():
-    frame = rising_stock(end=date(2023, 1, 10))  # 2023 has 7 rows
-    draws = random_entries(frame, [3, 30], [2023], np.random.default_rng(0))
+    frame = rising_stock(end=date(2023, 1, 10))  # the window has 7 rows
+    draws = random_entries(frame, [3, 30], WINDOW, np.random.default_rng(0))
     # A 30-day hold cannot start and finish inside the data: dropped.
     assert [h for _, h in draws] == [3]
 
 
-def test_simulate_random_keeps_holding_length_and_one_position(rules):
+def test_simulate_random_keeps_holding_length(rules):
     frame = rising_stock()
     dates = list(frame["date"])
     f1 = dates.index(date(2023, 3, 1))
-    # Second draw starts while the first is still held: dropped.
-    draws = [(f1, 5), (f1 + 2, 3), (f1 + 10, 2)]
+    draws = [(f1, 5), (f1 + 6, 3), (f1 + 10, 2)]  # back to back, no overlap
     trades = simulate_random(frame, draws, rules, data_end=DATA_END)
-    assert [(t.entry_idx, t.holding_days) for t in trades] == [(f1, 5), (f1 + 10, 2)]
+    assert [(t.entry_idx, t.holding_days) for t in trades] == draws
+
+
+def test_simulate_random_rejects_overlapping_draws(rules):
+    frame = rising_stock()
+    with pytest.raises(ValueError, match="overlap"):
+        simulate_random(frame, [(300, 5), (302, 3)], rules, data_end=DATA_END)
 
 
 def test_simulate_random_applies_fill_rules(rules):

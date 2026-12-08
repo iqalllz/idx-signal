@@ -178,42 +178,47 @@ def skips_by_signal_year(
 ) -> dict[int, SkipCounts]:
     """Skipped entry signals of the full-history simulation, by signal year.
 
+    Skips are bucketed by the year of the SIGNAL (the decision day), while
+    trades are bucketed by the year of their ENTRY (fill) day. A signal on
+    31 December whose buy would fill in January counts in December's year.
+
     The engine returns one total per simulation, not a date per skip, so we
-    take differences of running totals: skips_through(Y) - skips_through(Y-1).
-
-    skips_through(Y) simulates with end_idx = the first row after year Y.
-    That run is identical to the full-history run up to that row, and it
-    evaluates exactly the entry signals dated in Y or earlier (a signal on row
-    s is judged on fill row s + 1, which must be <= end_idx). A signal on
-    31 December whose fill falls in January is therefore counted in its own
-    year, the year the decision was made.
+    take the difference of two full-history runs: one with only the entry
+    signals dated in year Y or earlier, one with only those dated Y-1 or
+    earlier. This is exact because the engine handles entry signals strictly
+    in date order and each decision depends only on what happened before it:
+    removing later signals changes nothing about earlier ones.
     """
-    dates = list(prices["date"])
-    n = len(prices)
+    signal_year = np.array([d.year for d in prices["date"]])
+    entries = np.asarray(entries, dtype=bool)
 
-    def skips_through(year: int) -> SkipCounts:
-        end = _last_row_on_or_before(dates, date(year, 12, 31)) + 1
-        if end < 1:
-            return SkipCounts()  # no signal can be dated in or before `year`
+    def skips_up_to(year: int) -> SkipCounts:
         _, skips = simulate(
             prices,
-            entries,
+            entries & (signal_year <= year),
             exits,
             rules,
             time_stop=time_stop,
-            end_idx=min(end, n - 1),
             data_end=data_end,
         )
         return skips
 
-    return {y: _minus(skips_through(y), skips_through(y - 1)) for y in years}
+    return {y: _minus(skips_up_to(y), skips_up_to(y - 1)) for y in years}
 
 
-def with_python_dates(prices: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
-    """Make the date column hold datetime.date values.
+def as_date(value) -> date:
+    """A datetime.date from a date, datetime, pandas Timestamp or numpy datetime64."""
+    if isinstance(value, date) and not isinstance(value, pd.Timestamp):
+        return value.date() if hasattr(value, "hour") else value
+    return pd.Timestamp(value).date()
 
-    DuckDB returns DATE columns as datetime64; the engine and the rules table
-    compare dates with datetime.date, which fails against numpy datetimes.
+
+def ensure_python_dates(prices: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
+    """Guard: make sure the date column holds datetime.date values.
+
+    load_prices already returns datetime.date. A frame built another way
+    (e.g. straight from DuckDB, which gives datetime64) would break the engine
+    and the rules table, which compare with datetime.date; convert it here.
     """
     out = {}
     for ticker, frame in prices.items():
@@ -237,6 +242,121 @@ def coverage(prices: dict[str, pd.DataFrame], companies: pd.DataFrame) -> dict:
     }
 
 
+def _tune(
+    name: str,
+    sets: list[Strategy],
+    signals: dict,
+    prices: dict[str, pd.DataFrame],
+    rules: Rules,
+    fold_list: list[Fold],
+    data_end: date,
+) -> tuple[list[dict], dict[str, int]]:
+    """Tune every fold of one strategy.
+
+    Returns the fold_params rows and, per fold that has an eligible set, the
+    index of the chosen set in `sets`.
+    """
+    # Net return of every tuning trade, per (fold, set), pooled over stocks.
+    nets = {(fold.name, i): [] for fold in fold_list for i in range(len(sets))}
+    for (i, ticker), (entries, exits) in signals.items():
+        for fold in fold_list:
+            trades = tuning_trades(
+                prices[ticker],
+                entries,
+                exits,
+                rules,
+                fold,
+                time_stop=sets[i].time_stop(),
+                data_end=data_end,
+                ticker=ticker,
+            )
+            nets[(fold.name, i)].extend(t.net_return for t in trades)
+
+    rows, chosen = [], {}
+    for fold in fold_list:
+        stats = []
+        for i, s in enumerate(sets):
+            values = nets[(fold.name, i)]
+            mean = float(np.mean(values)) if values else 0.0
+            stats.append(TuneStats(s.params_key(), len(values), mean))
+        best, n_eligible = choose_params(stats)
+        if best is not None:
+            chosen[fold.name] = stats.index(best)
+        rows.append(
+            {
+                "strategy": name,
+                "fold": fold.name,
+                # None when no set had enough tuning trades.
+                "params_key": None if best is None else best.params_key,
+                "sets_tried": len(sets),
+                "sets_eligible": n_eligible,
+                "tune_trades": None if best is None else best.trades,
+                "tune_mean_net": None if best is None else best.mean_net,
+            }
+        )
+    return rows, chosen
+
+
+def _out_of_sample(
+    name: str,
+    sets: list[Strategy],
+    signals: dict,
+    prices: dict[str, pd.DataFrame],
+    rules: Rules,
+    test_folds: list[Fold],
+    chosen: dict[str, int],
+    data_end: date,
+) -> tuple[list[dict], list[dict]]:
+    """Out-of-sample trade rows and skip rows of one strategy, fold by fold.
+
+    Trades belong to the fold of their entry (fill) year; skips to the fold of
+    their signal year (see skips_by_signal_year).
+    """
+    trade_rows, skip_rows = [], []
+    full: dict[tuple[int, str], list[Trade]] = {}  # full-history runs, reused
+    for fold in test_folds:
+        if fold.name not in chosen:
+            continue  # no eligible set: nothing traded this fold
+        i = chosen[fold.name]
+        strategy = sets[i]
+        year = int(fold.name)
+        for ticker, frame in prices.items():
+            entries, exits = signals[(i, ticker)]
+            if (i, ticker) not in full:
+                full[(i, ticker)], _ = simulate(
+                    frame,
+                    entries,
+                    exits,
+                    rules,
+                    time_stop=strategy.time_stop(),
+                    data_end=data_end,
+                    ticker=ticker,
+                )
+            for t in full[(i, ticker)]:
+                if t.entry_date.year == year:
+                    trade_rows.append(
+                        {
+                            "strategy": name,
+                            "fold": fold.name,
+                            "params_key": strategy.params_key(),
+                            **asdict(t),
+                        }
+                    )
+            skips = skips_by_signal_year(
+                frame,
+                entries,
+                exits,
+                rules,
+                [year],
+                time_stop=strategy.time_stop(),
+                data_end=data_end,
+            )[year]
+            skip_rows.append(
+                {"strategy": name, "ticker": ticker, "fold": fold.name, **asdict(skips)}
+            )
+    return trade_rows, skip_rows
+
+
 def run_walkforward(
     prices: dict[str, pd.DataFrame],
     companies: pd.DataFrame,
@@ -251,115 +371,32 @@ def run_walkforward(
     to every simulation so a delisted stock's open position ends as
     "forced_exit" instead of hanging open.
     """
+    data_end = as_date(data_end)
     # The index is a benchmark, never a tradable stock. load_prices already
     # leaves it out; this guards against a caller passing it in anyway.
-    prices = {t: f for t, f in with_python_dates(prices).items() if t != IHSG_TICKER}
-    dates = {t: list(f["date"]) for t, f in prices.items()}
-    first_date = min((d[0] for d in dates.values() if d), default=data_end)
+    prices = {t: f for t, f in ensure_python_dates(prices).items() if t != IHSG_TICKER}
+    first_date = min(
+        (f["date"].iloc[0] for f in prices.values() if len(f)), default=data_end
+    )
     fold_list = folds(first_date, data_end)
     test_folds = [f for f in fold_list if f.test_start is not None]
 
     trade_rows, fold_rows, skip_rows = [], [], []
     for name, cls in strategies.items():
         sets = [cls(**params) for params in cls.grid]
-
-        # Signals once per (set, ticker): every simulation below reuses them.
+        # Signals once per (set, ticker): every simulation reuses them.
         signals = {
             (i, ticker): s.signals(frame)
             for i, s in enumerate(sets)
             for ticker, frame in prices.items()
         }
-
-        # --- Tuning: pooled net returns per fold and set ------------------
-        nets = {(fold.name, i): [] for fold in fold_list for i in range(len(sets))}
-        for (i, ticker), (entries, exits) in signals.items():
-            for fold in fold_list:
-                trades = tuning_trades(
-                    prices[ticker],
-                    entries,
-                    exits,
-                    rules,
-                    fold,
-                    time_stop=sets[i].time_stop(),
-                    data_end=data_end,
-                    ticker=ticker,
-                )
-                nets[(fold.name, i)].extend(t.net_return for t in trades)
-
-        chosen: dict[str, int] = {}  # fold name -> index of the chosen set
-        for fold in fold_list:
-            stats = [
-                TuneStats(
-                    s.params_key(),
-                    len(nets[(fold.name, i)]),
-                    float(np.mean(nets[(fold.name, i)]))
-                    if nets[(fold.name, i)]
-                    else 0.0,
-                )
-                for i, s in enumerate(sets)
-            ]
-            best, n_eligible = choose_params(stats)
-            if best is not None:
-                chosen[fold.name] = [s.params_key for s in stats].index(best.params_key)
-            fold_rows.append(
-                {
-                    "strategy": name,
-                    "fold": fold.name,
-                    "params_key": None if best is None else best.params_key,
-                    "sets_tried": len(sets),
-                    "sets_eligible": n_eligible,
-                    "tune_trades": None if best is None else best.trades,
-                    "tune_mean_net": None if best is None else best.mean_net,
-                }
-            )
-
-        # --- Out-of-sample trades and skips of each test fold ------------
-        full: dict[tuple[int, str], list[Trade]] = {}  # full-history runs
-        for fold in test_folds:
-            if fold.name not in chosen:
-                continue  # no eligible set: nothing traded this fold
-            i = chosen[fold.name]
-            strategy = sets[i]
-            year = int(fold.name)
-            for ticker, frame in prices.items():
-                entries, exits = signals[(i, ticker)]
-                if (i, ticker) not in full:
-                    full[(i, ticker)], _ = simulate(
-                        frame,
-                        entries,
-                        exits,
-                        rules,
-                        time_stop=strategy.time_stop(),
-                        data_end=data_end,
-                        ticker=ticker,
-                    )
-                for t in full[(i, ticker)]:
-                    if t.entry_date.year == year:
-                        trade_rows.append(
-                            {
-                                "strategy": name,
-                                "fold": fold.name,
-                                "params_key": strategy.params_key(),
-                                **asdict(t),
-                            }
-                        )
-                skips = skips_by_signal_year(
-                    frame,
-                    entries,
-                    exits,
-                    rules,
-                    [year],
-                    time_stop=strategy.time_stop(),
-                    data_end=data_end,
-                )[year]
-                skip_rows.append(
-                    {
-                        "strategy": name,
-                        "ticker": ticker,
-                        "fold": fold.name,
-                        **asdict(skips),
-                    }
-                )
+        rows, chosen = _tune(name, sets, signals, prices, rules, fold_list, data_end)
+        fold_rows += rows
+        trades, skips = _out_of_sample(
+            name, sets, signals, prices, rules, test_folds, chosen, data_end
+        )
+        trade_rows += trades
+        skip_rows += skips
 
     return BacktestResult(
         trades=pd.DataFrame(trade_rows, columns=TRADES_COLUMNS),

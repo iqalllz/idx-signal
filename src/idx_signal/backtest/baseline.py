@@ -7,9 +7,12 @@ happened:
 
 1. Each out-of-sample trade (not "open_at_end") gets a random fill day in the
    same test years, keeping its realised holding length in trading rows.
-2. The random trades go through the real engine, so they meet the same fill
-   rules: ARA no-fill, liquidity, whole lots, no-trade days, one position at a
-   time.
+   "The same test years" = the strategy's whole out-of-sample window, from
+   1 January of its first test year to the end of the data.
+2. The random trades are placed so they never overlap (one position at a
+   time), so every real trade gets a random twin. They then go through the
+   real engine and meet the same fill rules: ARA no-fill, liquidity, whole
+   lots, no-trade days. Only those rules may drop a random trade.
 3. The same pair test is applied to the random trades.
 
 This is repeated 20 times with fixed seeds 0..19 (numpy default_rng(seed)),
@@ -24,35 +27,58 @@ import pandas as pd
 
 from idx_signal.backtest.engine import Trade, simulate
 from idx_signal.backtest.rules import Rules
-from idx_signal.backtest.walkforward import qualify, with_python_dates
+from idx_signal.backtest.walkforward import as_date, ensure_python_dates, qualify
 
 
 def random_entries(
     prices: pd.DataFrame,
     holdings: list[int],
-    years: list[int],
+    window_start: date,
     rng: np.random.Generator,
 ) -> list[tuple[int, int]]:
-    """Draw a random fill row for each holding length; return sorted (row, holding).
+    """Place one random, non-overlapping trade per holding length.
 
-    A fill row must be dated in one of `years`, have a signal row before it
-    (row >= 1) and leave room to exit inside the data (row + holding <= last
-    row). A holding length with no such row (the stock does not trade long
-    enough) is dropped.
+    Returns (fill row, holding) pairs sorted by fill row. Fill rows are dated
+    on or after `window_start`, and every trade exits inside the data.
+
+    How: a trade with holding h occupies a block of h + 1 rows, from its
+    signal row (fill - 1) to the row before its exit; the next trade's signal
+    may come on the exit row at the earliest (that is when the engine is free
+    again). The blocks are put in a random order, and the rows not covered by
+    any block ("free rows") are spread as random gaps before, between and
+    after them. Every placement without overlap is possible.
     """
-    year = pd.to_datetime(prices["date"]).dt.year.to_numpy()
-    rows = np.flatnonzero(np.isin(year, years))
-    rows = rows[rows >= 1]
-    last = len(prices) - 1
+    dates = list(prices["date"])
+    last = len(dates) - 1
+    first_fill = next((i for i, d in enumerate(dates) if d >= window_start), None)
+    if first_fill is None:
+        return []  # the stock has no rows in the window
+    first_signal = max(first_fill - 1, 0)
+    # A forced exit can close on the fill day itself (holding 0); a random
+    # trade must be held at least one row to have an exit decision.
+    lengths = sorted(max(int(h), 1) for h in holdings)
+    # Rows available to blocks: first_signal .. last - 1 (the exit row of the
+    # last block must still exist).
+    room = last - first_signal
+    # If the stock's window is too short for every trade, drop the longest
+    # holds first: that keeps as many trades as possible.
+    while lengths and sum(h + 1 for h in lengths) > room:
+        lengths.pop()
+    if not lengths:
+        return []
+    order = rng.permutation(len(lengths))
+    blocks = [lengths[i] for i in order]
+    free = room - sum(h + 1 for h in blocks)
+    # Sorted random cut points in 0..free give the gaps: block i starts after
+    # gaps[i] free rows in total have been used up.
+    gaps = np.sort(rng.integers(0, free + 1, size=len(blocks)))
     draws = []
-    for h in holdings:
-        # A forced exit can close on the fill day itself (holding 0); a random
-        # trade must be held at least one row to have an exit decision.
-        h = max(int(h), 1)
-        candidates = rows[rows + h <= last]
-        if len(candidates):
-            draws.append((int(rng.choice(candidates)), h))
-    return sorted(draws)
+    used = 0  # rows taken by earlier blocks
+    for gap, h in zip(gaps, blocks):
+        signal = first_signal + int(gap) + used
+        draws.append((signal + 1, h))
+        used += h + 1
+    return draws
 
 
 def simulate_random(
@@ -69,20 +95,17 @@ def simulate_random(
     open `holding` rows after buying (later if an ARB lock or no-trade day
     delays the sale, exactly as for real trades).
 
-    One position at a time: a draw whose signal comes before the previous
-    kept draw's planned exit is dropped, as the engine ignores signals while
-    holding. Dropping it here (not leaving it to the engine) matters because
-    its exit flag would otherwise cut another trade short. The kept draws do
-    not overlap, so every exit flag falls inside its own trade's window.
+    Draws must not overlap: an overlapping draw's exit flag could cut another
+    trade short. random_entries never produces overlaps.
     """
     n = len(prices)
     entries = np.zeros(n, dtype=bool)
     exits = np.zeros(n, dtype=bool)
     previous_exit = -1
-    for fill, holding in draws:
+    for fill, holding in sorted(draws):
         signal = fill - 1
         if signal < previous_exit:
-            continue  # still holding the previous random trade
+            raise ValueError(f"random trades overlap at row {fill}")
         entries[signal] = True
         exits[fill + holding - 1] = True
         previous_exit = fill + holding
@@ -100,14 +123,16 @@ def chance_baseline(
     data_end: date,
 ) -> pd.DataFrame:
     """Pairs qualifying by chance, per strategy and repeat (seed = repeat)."""
-    prices = with_python_dates(prices)
+    data_end = as_date(data_end)
+    prices = ensure_python_dates(prices)
     closed = trades[trades["exit_reason"] != "open_at_end"]
-    # "The same test years": the out-of-sample years of that strategy.
-    years = {
-        s: sorted({int(f) for f in group["fold"] if f != "live"})
+    # The window comes from ALL of a strategy's trades (open_at_end included:
+    # it was still an out-of-sample year); the pairs below use closed trades.
+    window_start = {
+        s: date(min(int(f) for f in group["fold"] if f != "live"), 1, 1)
         for s, group in trades.groupby("strategy")
     }
-    # Fixed order (strategy, ticker, trade) so a seed always draws the same.
+    # Fixed order (strategy, ticker, holdings) so a seed always draws the same.
     pairs = sorted(
         (strategy, ticker, sorted(group["holding_days"]))
         for (strategy, ticker), group in closed.groupby(["strategy", "ticker"])
@@ -119,7 +144,7 @@ def chance_baseline(
         random_rows = []
         for strategy, ticker, holdings in pairs:
             frame = prices[ticker]
-            draws = random_entries(frame, holdings, years[strategy], rng)
+            draws = random_entries(frame, holdings, window_start[strategy], rng)
             for t in simulate_random(frame, draws, rules, data_end=data_end):
                 random_rows.append(
                     {
@@ -133,7 +158,7 @@ def chance_baseline(
             random_rows, columns=["strategy", "ticker", "net_return", "exit_reason"]
         )
         qualified = qualify(random_trades).groupby("strategy")["pair_qualified"].sum()
-        for strategy in sorted(years):
+        for strategy in sorted(window_start):
             rows.append(
                 {
                     "strategy": strategy,

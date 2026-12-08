@@ -8,7 +8,10 @@ themselves, so the same code runs against either.
 Tables live in a schema literally named `marts` (see the dbt
 generate_schema_name macro), in both dev and prod.
 
-Two choices worth knowing:
+Three choices worth knowing:
+- Dates come back as datetime.date values. DuckDB returns DATE columns as
+  numpy datetime64, which cannot be compared with datetime.date (the rules
+  table and the engine use datetime.date), so they are converted here, once.
 - IHSG (the index) is never tradable, so load_prices leaves it out; it is
   available separately through load_ihsg as a benchmark.
 - adv20 (average daily value traded over 20 days) is used to cap order sizes.
@@ -46,6 +49,7 @@ def load_prices(con) -> dict[str, pd.DataFrame]:
         ORDER BY ticker, date
         """
     ).df()
+    df["date"] = df["date"].dt.date  # datetime64 -> datetime.date
     frames = {}
     for ticker, group in df.groupby("ticker", sort=True):
         frame = group.drop(columns="ticker").reset_index(drop=True)
@@ -60,7 +64,7 @@ def load_prices(con) -> dict[str, pd.DataFrame]:
 
 def load_ihsg(con) -> pd.DataFrame:
     """The IHSG index close by date; used as the benchmark, never traded."""
-    return con.execute(
+    df = con.execute(
         """
         SELECT date, adj_close
         FROM marts.fct_daily_price
@@ -68,6 +72,8 @@ def load_ihsg(con) -> pd.DataFrame:
         ORDER BY date
         """
     ).df()
+    df["date"] = df["date"].dt.date  # datetime64 -> datetime.date
+    return df
 
 
 def load_companies(con) -> pd.DataFrame:
