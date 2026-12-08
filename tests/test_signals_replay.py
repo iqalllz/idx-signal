@@ -189,6 +189,22 @@ def test_pair_dropped_by_s2_still_exits(rules):
     assert row.status == "closed" and row.exit_date == DATES[13]
 
 
+def test_pair_missing_from_middle_snapshot(rules):
+    # AAAA is in S1 (row 2) and S3 (row 16) but not S2 (row 8). S1's position
+    # (signal row 4) exits inside the gap (dip row 12, sold row 13). Spikes on
+    # rows 10, 14 and 16 fall in (S2, S3]: no entries. Row 18 is S3's.
+    frame = make_frame(entries=[4, 10, 14, 16, 18], exits=[12])
+    snaps = snapshots(
+        snap(DATES[2]), snap(DATES[8], ticker="BBBB"), snap(DATES[16], S2_PARAMS)
+    )
+    out = run(rules, frame, snaps)
+    assert out.signal_date.tolist() == [DATES[4], DATES[18]]
+    assert out.snapshot_data_end.tolist() == [DATES[2], DATES[16]]
+    first, second = out.itertuples()
+    assert first.status == "closed" and first.exit_date == DATES[13]
+    assert second.status == "open" and second.entry_date == DATES[19]
+
+
 def test_no_overlapping_positions_across_snapshots(rules):
     # S1's position: signal row 4, exit signal row 14, sold at row 15's open.
     # S2 (from row 8) signals on rows 10 and 15: row 10 is masked (S1 still
@@ -338,6 +354,25 @@ def test_logged_exit_on_digested_day_closes_the_position(rules):
     assert row.status == "closed" and row.exit_signal_date == DATES[8]
 
 
+def test_logged_entry_skips_the_estimate(rules):
+    # Day 6 was digested with a logged entry. Today's data says the estimate
+    # at the close fails (Rp10m > 5% of adv20 Rp199.9m), but the entry was
+    # sent, so the engine decides it: the 760 open fills (131 lots, Rp9.956m).
+    # The estimate failed, so there is no liquidity label.
+    frame = make_frame(entries=[6], adv20={6: 199.9e6}, open_traded={7: 760.0})
+    out = run(
+        rules,
+        frame,
+        snapshots(snap(DATES[2])),
+        decs=decisions((DATES[6], "entry")),
+        digested=DATES[3:10],
+    )
+    (row,) = out.itertuples()
+    assert row.status == "open" and pd.isna(row.not_filled_reason)
+    assert (row.entry_date, row.entry_price, row.shares) == (DATES[7], 760.0, 13_100)
+    assert row.liquidity_label is None
+
+
 def test_unlogged_digested_day_has_no_entry(rules):
     # The indicator fires on row 6, but the digest for that day did not send
     # an entry (none was logged), so there is none.
@@ -357,6 +392,13 @@ def test_suspended_stays_open_delisted_forced(rules):
     ).itertuples()
     assert row.status == "closed" and row.exit_reason == "forced_exit"
     assert row.exit_date == DATES[9]
+
+    # After a forced exit the stock never trades again: a newer snapshot's
+    # signal (row 15, no trade that day) gets no row at all.
+    frame = make_frame(entries=[4, 15], has_trade={r: False for r in range(10, 30)})
+    snaps = snapshots(snap(DATES[2]), snap(DATES[12], S2_PARAMS))
+    out = run(rules, frame, snaps, delisted={"AAAA"})
+    assert out.signal_date.tolist() == [DATES[4]]
 
 
 def test_ticker_missing_from_prices_is_skipped(rules):

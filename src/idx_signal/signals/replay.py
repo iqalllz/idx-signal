@@ -151,8 +151,10 @@ def _replay_pair(
 
     def row(snap, signal_date, **fields):
         """An output row for `snap`, carrying the estimate of the signal day."""
-        share = estimates[row_of[signal_date]][0]
-        return _row(snap, strategy, ticker, signal_date, share, fields)
+        share, failed = estimates[row_of[signal_date]]
+        # A failed estimate gets no label, even on a logged (sent) entry.
+        label = None if failed else _liquidity_label(share)
+        return _row(snap, strategy, ticker, signal_date, share, label, fields)
 
     rows: list[dict] = []
     blocked_until = 0  # entries before this row are masked (earlier position)
@@ -208,7 +210,6 @@ def _replay_pair(
                     dates[i],
                     status="not_filled",
                     not_filled_reason=estimates[i][1],
-                    liquidity_label=None,  # never sent, so no label
                 )
             )
 
@@ -217,6 +218,8 @@ def _replay_pair(
             # Closed: a later snapshot may enter from the exit row's close on
             # (as the engine does). Still held: it blocks everything after.
             blocked_until = n if last.exit_idx is None else last.exit_idx
+            if last.exit_reason == "forced_exit":
+                blocked_until = n  # the stock never trades again (as in _held)
     return rows
 
 
@@ -307,7 +310,9 @@ def _liquidity_label(share: float) -> str | None:
     return "deep" if share < DEEP_ADV_SHARE else "thin"
 
 
-def _row(snap, strategy: str, ticker: str, signal_date: date, share, fields) -> dict:
+def _row(
+    snap, strategy: str, ticker: str, signal_date: date, share, label, fields
+) -> dict:
     """One output row: identity, snapshot record, estimate, plus `fields`."""
     return {
         "signal_id": f"{strategy}|{ticker}|{signal_date:%Y-%m-%d}",
@@ -319,7 +324,7 @@ def _row(snap, strategy: str, ticker: str, signal_date: date, share, fields) -> 
         "status": None,
         "not_filled_reason": None,
         "est_adv_share": share,
-        "liquidity_label": _liquidity_label(share),
+        "liquidity_label": label,
         "oos_trades": snap.oos_trades,
         "win_rate": snap.win_rate,
         "mean_net": snap.mean_net,
