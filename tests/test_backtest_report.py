@@ -11,13 +11,14 @@ from idx_signal.backtest import report, store
 DISCLAIMER = "Strategy output based on past data, not investment advice."
 
 
-def _marts(con, pairs: int = 12):
+def _marts(con, run_id: str, pairs: int = 12):
     """Stand-ins for the two dbt marts the report reads (made by hand here)."""
     con.execute("CREATE SCHEMA IF NOT EXISTS marts")
     con.execute(
-        """
+        f"""
         CREATE TABLE marts.fct_backtest_trade AS
-        SELECT strategy, ticker, exit_reason, net_return, board_history_unknown
+        SELECT '{run_id}' AS run_id, strategy, ticker, exit_reason, net_return,
+               board_history_unknown
         FROM (VALUES
             ('ma_cross', 'AAAA', 'signal', 0.10, false),
             ('ma_cross', 'AAAA', 'forced_exit', -0.02, false),
@@ -28,16 +29,16 @@ def _marts(con, pairs: int = 12):
     # `pairs` qualified pairs: more than the 10 the report may list.
     rows = ", ".join(
         f"('ma_cross', 'T{i:03d}', 20, 0.5, {0.01 * (i + 1)}, 0.2, 0.1, 0.3, "
-        f"0.4, 25.0, true, true, false)"
+        f"0.4, 25.0, true, true, true, false)"
         for i in range(pairs)
     )
     con.execute(
         f"""
         CREATE TABLE marts.fct_strategy_performance AS
-        SELECT * FROM (VALUES {rows}) AS t(
+        SELECT '{run_id}' AS run_id, * FROM (VALUES {rows}) AS t(
             strategy, ticker, trades, win_rate, mean_net, buy_and_hold_return,
-            ihsg_return, max_drawdown, total_compounded, exposure_pct, pair_qualified, strategy_qualified,
-            board_history_unknown)
+            ihsg_return, max_drawdown, total_compounded, exposure_pct,
+            pair_qualified, strategy_qualified, may_signal, board_history_unknown)
         """
     )
 
@@ -52,14 +53,14 @@ def _row(text: str, start: str) -> str:
 @pytest.fixture
 def con():
     connection = duckdb.connect(":memory:")
-    store.write_results(
+    run_id = store.write_results(
         connection,
         make_result(),
         make_baseline(),
         git_commit="abc1234",
         data_end=date(2026, 1, 15),
     )
-    _marts(connection)
+    _marts(connection, run_id)
     yield connection
     connection.close()
 
@@ -122,3 +123,21 @@ def test_write_report_creates_folder_and_file(con, tmp_path):
     path = report.write_report(con, target)
     assert path == target / "backtest-2026-01.md"
     assert DISCLAIMER in path.read_text(encoding="utf-8")
+
+
+def test_report_refuses_marts_from_another_run(con):
+    con.execute("UPDATE marts.fct_strategy_performance SET run_id = 'older-run'")
+    with pytest.raises(report.NoResultsError, match="different runs"):
+        report.build_report(con)
+
+
+def test_report_refuses_trade_mart_from_another_run(con):
+    con.execute("UPDATE marts.fct_backtest_trade SET run_id = 'older-run'")
+    with pytest.raises(report.NoResultsError, match="different runs"):
+        report.build_report(con)
+
+
+def test_report_shows_the_may_signal_count(con):
+    _, text = report.build_report(con)
+    # 12 qualifying pairs, all of them may signal.
+    assert "| ma_cross | yes | 12 | 12 | 12 |" in text

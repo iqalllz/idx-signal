@@ -15,8 +15,10 @@ Design choices worth knowing:
 - Every run REPLACES the previous run's rows (latest run wins). Re-creating
   and inserting happen in ONE transaction, so a failure halfway leaves the previous
   run exactly as it was, and readers never see a half-written run.
-- Every table carries the `run_id`, so a row can always be traced to its run
-  (and a mix of two runs would be visible).
+- Every table carries the `run_id`, so a row can always be traced to its run.
+  The two dbt marts copy it, and `idx backtest-report` compares it with the
+  latest `backtest.runs` row, so a mart left over from an older run (dbt
+  failed after this write) is refused instead of silently mixed in.
 - The table definitions below are the only place that lists columns and types;
   both the CREATE TABLE and the INSERT are generated from them.
 - Tables are re-created (CREATE OR REPLACE) on every run, inside the same

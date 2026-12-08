@@ -244,7 +244,9 @@ and entry at the next day's open. Parameters are tuned year by year on the
 past only (walk-forward, test years 2023 to now) and only out-of-sample trades
 are reported. A chance baseline counts how many strategy x stock pairs would
 "qualify" (at least 15 out-of-sample trades and a positive mean net return
-after costs, with the strategy positive overall) with random entry dates.
+after costs) with random entry dates. A pair only **may signal** (the flag
+`may_signal` that phase 5 will use) when it qualifies and its strategy is also
+positive overall.
 
 ```
 uv run idx backtest --target dev          # engine + results + dbt marts, about 3.5 min

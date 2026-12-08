@@ -11,9 +11,13 @@
 --   * Equity curve = trades compounded one after the other (1 + net_return),
 --     ordered by entry date. Max drawdown is its biggest fall from a peak; the
 --     curve starts at 1.0, so losing on the first trade counts.
---   * A pair qualifies with >= 15 trades and mean net return > 0 (the
---     dbt var min_pair_trades, kept in step with MIN_PAIR_TRADES); a strategy qualifies when
---     its mean net return pooled over all its closed trades is > 0.
+--   * A pair qualifies (pair_qualified) with >= 15 trades and mean net return
+--     > 0 (the dbt var min_pair_trades, kept in step with MIN_PAIR_TRADES); a
+--     strategy qualifies (strategy_qualified) when its mean net return pooled
+--     over all its closed trades is > 0. may_signal = both: the one flag
+--     phase 5 reads.
+--   * run_id says which backtest run the rows came from; the report refuses
+--     to mix marts and backtest.* tables of different runs.
 
 with trades as (
 
@@ -24,6 +28,13 @@ with trades as (
 data_end as (
 
     select max(data_end) as day from {{ source('backtest', 'runs') }}
+
+),
+
+-- backtest.runs holds one row (the latest run); take the newest to be safe.
+latest_run as (
+
+    select run_id from {{ source('backtest', 'runs') }} order by run_at desc limit 1
 
 ),
 
@@ -182,9 +193,12 @@ benchmark_returns as (
     where p.adj_close is not null
     group by k.strategy, k.ticker
 
-)
+),
+
+performance as (
 
 select
+    (select run_id from latest_run) as run_id,
     pairs.strategy,
     pairs.ticker,
     coalesce(pair_stats.trades, 0) as trades,
@@ -222,3 +236,10 @@ left join benchmark_returns as index_bench
     on pairs.strategy = index_bench.strategy and index_bench.ticker = 'IHSG'
 left join {{ ref('dim_company') }} as company
     on pairs.ticker = company.ticker
+
+)
+
+select
+    *,
+    pair_qualified and strategy_qualified as may_signal
+from performance

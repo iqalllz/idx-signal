@@ -139,6 +139,7 @@ def _chance_section(con) -> list[str]:
         """
         SELECT strategy,
                count(*) FILTER (WHERE pair_qualified) AS qualifying_pairs,
+               count(*) FILTER (WHERE may_signal) AS may_signal_pairs,
                count(*) AS pairs_tested,
                bool_or(strategy_qualified) AS strategy_qualified
         FROM marts.fct_strategy_performance
@@ -160,6 +161,7 @@ def _chance_section(con) -> list[str]:
                 r.strategy,
                 "yes" if r.strategy_qualified else "no",
                 r.qualifying_pairs,
+                r.may_signal_pairs,
                 r.pairs_tested,
                 "n/a" if c is None else f"{c.chance_avg:.1f}",
                 "n/a" if c is None else int(c.repeats),
@@ -172,7 +174,10 @@ def _chance_section(con) -> list[str]:
             "A pair qualifies with at least 15 trades and a mean net return above "
             "zero. The chance column is the average number of pairs that qualify "
             "when the same number of trades is placed at random dates, so a real "
-            "edge shows as qualifying pairs well above chance."
+            "edge shows as qualifying pairs well above chance. 'May signal' counts "
+            "the qualifying pairs whose strategy is also positive overall "
+            "(mean net return of all its closed trades above zero): the pairs "
+            "phase 5 may send live signals for."
         ),
         "",
         *_table(
@@ -180,6 +185,7 @@ def _chance_section(con) -> list[str]:
                 "Strategy",
                 "Strategy qualified",
                 "Qualifying pairs",
+                "May signal",
                 "Pairs tested",
                 "Chance (avg pairs)",
                 "Repeats",
@@ -379,12 +385,28 @@ def _top_pairs_section(con) -> list[str]:
     ]
 
 
+def _check_marts_match_run(con, run_id: str) -> None:
+    """Refuse to report when a mart was built from another run.
+
+    `idx backtest` commits the backtest.* tables first and builds the marts
+    afterwards. If dbt fails in between, the marts still hold the previous
+    run, and a report would silently mix two runs.
+    """
+    for mart in ("fct_backtest_trade", "fct_strategy_performance"):
+        found = _query(con, f"SELECT DISTINCT run_id FROM marts.{mart}")
+        if (found["run_id"] != run_id).any():
+            raise NoResultsError(
+                "Results and marts are from different runs: rerun `idx backtest`."
+            )
+
+
 def build_report(con) -> tuple[str, str]:
     """Return (YYYY-MM of the run's data end, the report as Markdown)."""
-    runs = _query(con, "SELECT * FROM backtest.runs")
+    runs = _query(con, "SELECT * FROM backtest.runs ORDER BY run_at DESC LIMIT 1")
     if runs.empty:
         raise NoResultsError("No backtest results found: run `idx backtest` first.")
     run = runs.iloc[0]
+    _check_marts_match_run(con, run.run_id)
     data_end = pd.Timestamp(run.data_end)
     grid_sizes = json.loads(run.grid_sizes)
 

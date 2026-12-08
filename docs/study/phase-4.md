@@ -298,8 +298,10 @@ the procedure has worked, which is what we trust going forward.
 ### `baseline.py` (is it just luck?)
 
 With 917 stocks, some pairs will pass any test by luck. A **pair qualifies**
-with at least 15 out-of-sample trades and a mean net return above zero. The
-baseline shows how many pairs qualify with no skill at all: for each pair, take
+with at least 15 out-of-sample trades and a mean net return above zero. (A
+pair **may signal**, the `may_signal` flag phase 5 reads, only if it qualifies
+*and* its strategy's pooled mean net return is above zero; the baseline
+applies only the pair test.) The baseline shows how many pairs qualify with no skill at all: for each pair, take
 its real trades, keep each one's holding length, but give it a random entry
 date in the same test years, with no overlaps (one position at a time). The
 random trades go through the **same engine and fill rules** (ARA, liquidity,
@@ -318,14 +320,17 @@ Python writes five tables in schema `backtest`: `runs` (one row: id, time,
 git commit, data end, grid sizes, coverage counts), `trades`, `fold_params`,
 `skips` and `chance_baseline`. Each run **replaces** the previous one inside
 one transaction, so a failure halfway leaves the old run intact, and every
-row carries the `run_id`. The table definitions live in one place and both
+row carries the `run_id`. The marts carry it too, and `backtest-report` refuses
+to run (exit 1, "rerun `idx backtest`") if the marts' `run_id` differs from the
+latest run, which happens when dbt fails after the tables were written. The table definitions live in one place and both
 `CREATE TABLE` and `INSERT` are generated from them.
 
 dbt then builds two marts (tag `backtest`): `fct_backtest_trade` (one row per
 trade, with the `board_history_unknown` flag) and `fct_strategy_performance`
 (one row per strategy x stock: trades, win rate, compounded return, max
-drawdown, exposure, buy-and-hold and IHSG over the same window, and the
-qualification flags). The qualification rule is visible in SQL, and a test
+drawdown, exposure, buy-and-hold and IHSG over the same window, the
+qualification flags `pair_qualified` and `strategy_qualified`, and
+`may_signal` = both). The qualification rule is visible in SQL, and a test
 checks that it matches the Python `qualify`. CI never runs these models on
 real data; it uses made-up sample data.
 
@@ -363,6 +368,11 @@ never per-stock results. The token is exposed to the run step only.
   is tested with main-board rules. 82 stocks now on the acceleration or
   special-monitoring boards are still tested that way but flagged
   (1,366 trades), because their older limits may have differed.
+- **Tick-inconsistent rows.** About 1% of traded rows have
+  `is_tick_consistent` false (Yahoo applied an adjustment we do not record), so
+  their traded prices can be slightly wrong. Lot rounding and the ARA/ARB
+  limit checks use traded prices and can be off on those rows; returns use
+  adjusted prices and are unaffected.
 - **Forced exits** (25) are closed at the last traded close; the real result
   was probably worse.
 - **State-based entries** inflate trade counts (above).

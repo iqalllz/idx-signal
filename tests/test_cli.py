@@ -530,3 +530,27 @@ def test_backtest_report_without_results_is_a_clean_error(tmp_path, monkeypatch)
     assert result.exit_code == 1
     assert "idx backtest" in result.output
     assert "Traceback" not in result.output
+
+
+def test_backtest_report_marts_from_another_run_is_a_clean_error(tmp_path, monkeypatch):
+    from test_backtest_report import _marts
+    from test_backtest_store import make_baseline, make_result
+
+    from idx_signal.backtest.store import write_results
+
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    con = warehouse.connect()
+    write_results(
+        con,
+        make_result(),
+        make_baseline(),
+        git_commit="abc1234",
+        data_end=date(2026, 1, 15),
+    )
+    _marts(con, "an-older-run")  # as if the dbt step of the latest run failed
+    con.close()
+    result = runner.invoke(cli.app, ["backtest-report"])
+    assert result.exit_code == 1
+    assert "different runs" in result.output
+    assert "idx backtest" in result.output
+    assert "Traceback" not in result.output

@@ -8,6 +8,7 @@
 -- before, so the backtest's main-board rules are doubtful for its history.
 
 select
+    t.run_id,
     t.strategy,
     t.fold,
     t.params_key,

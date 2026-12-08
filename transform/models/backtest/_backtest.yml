@@ -28,6 +28,11 @@ models:
       Rebuilt only by `idx backtest` (the daily build skips these models), so
       the board columns refresh monthly, not daily.
     columns:
+      - name: run_id
+        description: >
+          backtest.runs.run_id of the run that produced the row. The report
+          refuses to read marts whose run_id differs from the latest run.
+        data_tests: [not_null]
       - name: strategy
         data_tests: [not_null]
       - name: ticker
@@ -63,6 +68,9 @@ models:
           arguments:
             combination_of_columns: [strategy, ticker]
     columns:
+      - name: run_id
+        description: backtest.runs.run_id of the run that produced the row.
+        data_tests: [not_null]
       - name: strategy
         data_tests: [not_null]
       - name: ticker
@@ -110,5 +118,9 @@ models:
         description: At least 15 closed trades and mean net return above zero.
       - name: strategy_qualified
         description: Mean net return of all the strategy's closed trades is above zero.
+      - name: may_signal
+        description: >
+          pair_qualified AND strategy_qualified: the single flag phase 5 uses
+          to decide whether a strategy x stock pair may send live signals.
       - name: board_history_unknown
         description: See fct_backtest_trade.

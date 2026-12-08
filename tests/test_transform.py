@@ -630,6 +630,25 @@ def test_backtest_dbt_tests_pass(backtest_marts):
     assert set(statuses.values()) == {"success", "pass"}
 
 
+def test_marts_carry_the_run_id_of_the_stored_run(backtest_marts):
+    con, _, _ = backtest_marts
+    (run_id,) = con.execute("SELECT run_id FROM backtest.runs").fetchone()
+    for mart in ("fct_backtest_trade", "fct_strategy_performance"):
+        ids = con.execute(f"SELECT DISTINCT run_id FROM marts.{mart}").fetchall()
+        assert ids == [(run_id,)], mart
+
+
+def test_may_signal_is_pair_and_strategy_qualified(backtest_marts):
+    con, _, _ = backtest_marts
+    performance = _performance(con)
+    expected = performance["pair_qualified"] & performance["strategy_qualified"]
+    assert performance["may_signal"].tolist() == expected.tolist()
+    # donchian is negative overall, ma_cross AAAA qualifies and is positive:
+    assert performance.loc[("ma_cross", "AAAA"), "may_signal"]
+    assert not performance.loc[("ma_cross", "BBBB"), "may_signal"]  # 3 trades
+    assert performance["may_signal"].any() and not performance["may_signal"].all()
+
+
 def test_fct_backtest_trade_keeps_every_trade_with_board(backtest_marts):
     con, result, _ = backtest_marts
     rows = con.execute(
