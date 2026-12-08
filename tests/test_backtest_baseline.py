@@ -1,0 +1,151 @@
+"""Chance-baseline tests: random entry dates, same holding lengths, same fill rules."""
+
+from datetime import date
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from idx_signal.backtest.baseline import (
+    chance_baseline,
+    random_entries,
+    simulate_random,
+)
+from idx_signal.backtest.rules import Rules
+
+DATA_END = date(2024, 12, 31)
+GROWTH = 1.003  # per day; a 2-day hold gains ~0.6%, more than the ~0.4% fees
+
+
+@pytest.fixture(scope="module")
+def rules():
+    return Rules.load()
+
+
+def rising_stock(start=date(2022, 1, 3), end=DATA_END, adv20=1e12):
+    """Up 0.3% every day: any trade held 2+ days makes money after fees."""
+    dates = pd.bdate_range(start, end).date
+    n = len(dates)
+    close = 1000 * GROWTH ** np.arange(n)
+    open_ = np.r_[close[0], close[:-1]]  # opens at yesterday's close
+    return pd.DataFrame(
+        {
+            "date": dates,
+            "trading_day_index": range(n),
+            "open_traded": open_,
+            "close_traded": close,
+            "adj_open": open_,
+            "adj_high": close,
+            "adj_low": open_,
+            "adj_close": close,
+            "volume": 1e6,
+            "value_traded": 1e12,
+            "has_trade": True,
+            "adv20": adv20,
+        }
+    )
+
+
+def oos_trades(strategy, ticker, n, holding, year=2023, reason="signal"):
+    """Minimal out-of-sample trades table (only the columns the baseline reads)."""
+    d = date(year, 3, 1)
+    return pd.DataFrame(
+        {
+            "strategy": strategy,
+            "fold": str(year),
+            "ticker": ticker,
+            "entry_date": [d] * n,
+            "holding_days": holding,
+            "net_return": 0.01,
+            "exit_reason": reason,
+        }
+    )
+
+
+def test_baseline_keeps_holding_lengths_and_trade_counts():
+    frame = rising_stock()
+    holdings = [3, 5, 5, 10, 1, 20]
+    draws = random_entries(frame, holdings, [2023], np.random.default_rng(0))
+    assert len(draws) == len(holdings)  # before any fill or overlap filter
+    assert sorted(h for _, h in draws) == sorted(holdings)
+    assert [f for f, _ in draws] == sorted(f for f, _ in draws)
+
+
+def test_baseline_random_dates_within_test_years():
+    frame = rising_stock()
+    holdings = [4] * 200
+    draws = random_entries(frame, holdings, [2023], np.random.default_rng(1))
+    years = {frame.loc[f, "date"].year for f, _ in draws}
+    assert years == {2023}
+    assert all(1 <= f and f + h <= len(frame) - 1 for f, h in draws)
+    # Many draws spread over the year, not one fixed day.
+    assert len({f for f, _ in draws}) > 50
+
+
+def test_random_entries_cannot_run_past_the_data():
+    frame = rising_stock(end=date(2023, 1, 10))  # 2023 has 7 rows
+    draws = random_entries(frame, [3, 30], [2023], np.random.default_rng(0))
+    # A 30-day hold cannot start and finish inside the data: dropped.
+    assert [h for _, h in draws] == [3]
+
+
+def test_simulate_random_keeps_holding_length_and_one_position(rules):
+    frame = rising_stock()
+    dates = list(frame["date"])
+    f1 = dates.index(date(2023, 3, 1))
+    # Second draw starts while the first is still held: dropped.
+    draws = [(f1, 5), (f1 + 2, 3), (f1 + 10, 2)]
+    trades = simulate_random(frame, draws, rules, data_end=DATA_END)
+    assert [(t.entry_idx, t.holding_days) for t in trades] == [(f1, 5), (f1 + 10, 2)]
+
+
+def test_simulate_random_applies_fill_rules(rules):
+    frame = rising_stock(adv20=1e6)  # far too illiquid for a Rp10m position
+    dates = list(frame["date"])
+    f1 = dates.index(date(2023, 3, 1))
+    assert simulate_random(frame, [(f1, 5)], rules, data_end=DATA_END) == []
+
+
+def test_baseline_qualifies_profitable_liquid_pair(rules):
+    prices = {"UP": rising_stock(), "THIN": rising_stock(adv20=1e6)}
+    trades = pd.concat([oos_trades("s", "UP", 30, 2), oos_trades("s", "THIN", 30, 2)])
+    out = chance_baseline(trades, prices, rules, repeats=3, data_end=DATA_END)
+    assert list(out.columns) == ["strategy", "repeat", "pairs_qualified"]
+    # UP: every random trade makes money and fills. THIN: every buy is skipped
+    # for liquidity, so luck cannot rescue it.
+    assert out.to_dict("records") == [
+        {"strategy": "s", "repeat": r, "pairs_qualified": 1} for r in range(3)
+    ]
+
+
+def test_baseline_excludes_open_at_end(rules):
+    prices = {"UP": rising_stock()}
+    trades = pd.concat(
+        [
+            oos_trades("s", "UP", 10, 2),
+            oos_trades("s", "UP", 20, 2, reason="open_at_end"),
+        ]
+    )
+    out = chance_baseline(trades, prices, rules, repeats=2, data_end=DATA_END)
+    assert (out["pairs_qualified"] == 0).all()  # only 10 usable trades < 15
+
+
+def test_baseline_is_deterministic(rules):
+    rng = np.random.default_rng(7)
+    prices = {}
+    parts = []
+    for i, t in enumerate(["AAAA", "BBBB", "CCCC"]):
+        frame = rising_stock()
+        noise = rng.normal(0, 0.02, len(frame))
+        for col in ("open_traded", "adj_open", "close_traded", "adj_close"):
+            frame[col] = (
+                frame[col] / GROWTH ** np.arange(len(frame)) * np.exp(np.cumsum(noise))
+            )
+        prices[t] = frame
+        parts += [oos_trades("s1", t, 18, 2 + i), oos_trades("s2", t, 16, 5)]
+    trades = pd.concat(parts)
+    a = chance_baseline(trades, prices, rules, data_end=DATA_END)
+    b = chance_baseline(trades, prices, rules, data_end=DATA_END)
+    pd.testing.assert_frame_equal(a, b)
+    assert len(a) == 2 * 20 and list(a["repeat"].unique()) == list(range(20))
+    assert set(a["strategy"]) == {"s1", "s2"}
