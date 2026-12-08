@@ -119,17 +119,31 @@ used in phase 4, the column exists for later).
 
 ```python
 def test_tick_size_bands():
-    assert [tick_size(p) for p in (199, 200, 498, 500, 1995, 2000, 4990, 5000)] == [1, 2, 2, 5, 5, 10, 10, 25]
+    assert [tick_size(p) for p in (199, 200, 498, 500, 1995, 2000, 4990, 5000)] == [
+        1,
+        2,
+        2,
+        5,
+        5,
+        10,
+        10,
+        25,
+    ]
+
 
 def test_fees_default():
     r = Rules.load()
-    assert r.buy_fee(date(2024, 5, 2)) == 0.0015 and r.sell_fee(date(2024, 5, 2)) == 0.0025
+    assert (
+        r.buy_fee(date(2024, 5, 2)) == 0.0015 and r.sell_fee(date(2024, 5, 2)) == 0.0025
+    )
+
 
 def test_ara_rounds_down_to_tick():
     r = Rules.load()
     # 1,000 * 1.25 = 1,250 is on the Rp5 grid; 1,003 * 1.25 = 1,253.75 -> 1,250
     assert r.ara_price(1000, date(2024, 5, 2)) == 1250
     assert r.ara_price(1003, date(2024, 5, 2)) == 1250
+
 
 def test_arb_uses_rule_in_force_on_that_day():
     r = Rules.load()
