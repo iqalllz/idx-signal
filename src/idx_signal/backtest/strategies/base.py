@@ -1,0 +1,51 @@
+"""Base class shared by all backtest strategies.
+
+A strategy turns one stock's price frame into two boolean arrays, `entries`
+and `exits`, with one value per row. A True on row t means "the rule fired on
+day t's close"; the engine then trades at day t+1's open. So a flag on row t
+may use data from rows 0..t only, never later rows. Every strategy is tested
+for this by cutting the frame short and checking the flags do not change.
+
+Strategies only emit raw flags. The engine applies the one-open-position rule
+and the 20-day time stop. Indicators use the adjusted prices (adj_*) and
+volume, never the traded prices, so splits do not create fake signals.
+"""
+
+from typing import ClassVar
+
+import numpy as np
+import pandas as pd
+
+DEFAULT_TIME_STOP = 20
+
+
+class Strategy:
+    name: str = ""
+    grid: ClassVar[list[dict]] = []
+
+    def __init__(self, **params):
+        self.params = params
+
+    def signals(self, prices: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+        raise NotImplementedError
+
+    def time_stop(self) -> int:
+        return DEFAULT_TIME_STOP
+
+    def params_key(self) -> str:
+        """Stable, readable id such as "fast=10,slow=50" (keys in grid order)."""
+        return ",".join(f"{k}={v}" for k, v in self.params.items())
+
+
+def finish(entries: pd.Series, exits: pd.Series, prices: pd.DataFrame):
+    """Turn raw boolean Series into arrays the engine can use.
+
+    NaN comparisons are already False in pandas, so indicator warm-up rows give
+    False flags. Entries on padding rows (no trade that day) are removed: a
+    buy could not be filled there anyway, and the signal comes from a carried
+    forward price, not a real one.
+    """
+    entries = entries.fillna(False).to_numpy(dtype=bool)
+    exits = exits.fillna(False).to_numpy(dtype=bool)
+    entries = entries & prices["has_trade"].fillna(False).to_numpy(dtype=bool)
+    return entries, exits

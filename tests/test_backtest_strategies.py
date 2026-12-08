@@ -1,0 +1,146 @@
+"""Strategy tests: crafted series with known crossings, plus a look-ahead check."""
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from idx_signal.backtest.strategies import STRATEGIES
+
+
+def make_prices(close, volume=None, high=None, low=None, has_trade=None):
+    """Frame with the columns strategies read; adj_* come from `close`."""
+    close = pd.Series(close, dtype=float)
+    n = len(close)
+    return pd.DataFrame(
+        {
+            "adj_open": close,
+            "adj_high": close + 1 if high is None else pd.Series(high, dtype=float),
+            "adj_low": close - 1 if low is None else pd.Series(low, dtype=float),
+            "adj_close": close,
+            "volume": 1000.0 if volume is None else pd.Series(volume, dtype=float),
+            "has_trade": True if has_trade is None else pd.Series(has_trade),
+        },
+        index=range(n),
+    )
+
+
+def true_rows(flags):
+    return list(np.flatnonzero(flags))
+
+
+def test_registry_has_five_strategies():
+    assert set(STRATEGIES) == {
+        "ma_cross",
+        "rsi_reversion",
+        "donchian",
+        "bollinger",
+        "volume_spike",
+    }
+    for name, cls in STRATEGIES.items():
+        assert cls.name == name
+
+
+def test_grid_sizes_between_10_and_20():
+    for cls in STRATEGIES.values():
+        assert 10 <= len(cls.grid) <= 20
+        keys = {tuple(g) for g in cls.grid}
+        assert len(keys) == 1  # every set has the same parameter names
+        assert len({tuple(g.values()) for g in cls.grid}) == len(cls.grid)
+
+
+def test_params_key_and_time_stop():
+    s = STRATEGIES["ma_cross"](fast=10, slow=50)
+    assert s.params_key() == "fast=10,slow=50"
+    assert s.time_stop() == 20
+    assert STRATEGIES["volume_spike"](x=3, h=5).time_stop() == 5
+
+
+def test_ma_cross_up_then_down():
+    close = [100] * 60 + [200] * 15 + [100] * 25
+    entries, exits = STRATEGIES["ma_cross"](fast=5, slow=20).signals(make_prices(close))
+    assert true_rows(entries) == [60]
+    assert true_rows(exits) == [76]
+
+
+def test_rsi_reversion_enters_on_fall_exits_on_rebound():
+    close = [100 + i * 0.5 + (i % 2) for i in range(40)]  # gentle uptrend
+    last = close[-1]
+    close += [last - 3 * (i + 1) for i in range(10)]  # sharp fall
+    bottom = close[-1]
+    close += [bottom + 3 * (i + 1) for i in range(15)]  # rebound
+    s = STRATEGIES["rsi_reversion"](n=7, lower=30, exit=50)
+    entries, exits = s.signals(make_prices(close))
+    assert len(true_rows(entries)) == 1
+    assert 40 <= true_rows(entries)[0] < 50
+    assert len(true_rows(exits)) == 1
+    assert true_rows(exits)[0] > 50
+
+
+def test_donchian_breakout_and_breakdown():
+    close = [100] * 50 + [105] * 20 + [90] * 5
+    s = STRATEGIES["donchian"](n=10, m=5)
+    entries, exits = s.signals(make_prices(close))
+    # Entry: 105 beats the previous 10 highs (101). Row 51 does not beat 106.
+    assert true_rows(entries) == [50]
+    # Exit: 90 is below the previous 5 lows (104). Row 71 is not below 89.
+    assert true_rows(exits) == [70]
+
+
+def test_bollinger_entry_below_lower_exit_above_middle():
+    close = [100, 102] * 20 + [90, 101, 100]
+    entries, exits = STRATEGIES["bollinger"](n=20, k=2.0).signals(make_prices(close))
+    assert true_rows(entries) == [40]
+    assert exits[41]
+    assert not exits[40]
+
+
+def test_volume_spike_needs_up_close_and_trading():
+    n = 60
+    close = np.full(n, 100.0)
+    close[30:] += 1  # up on row 30
+    close[40] = 99  # down on row 40
+    close[41:] = 100
+    volume = np.full(n, 1000.0)
+    volume[[30, 40, 50]] = 5000
+    has_trade = np.ones(n, dtype=bool)
+    has_trade[50] = False
+    close[50] = 101  # up, but a padding row
+    s = STRATEGIES["volume_spike"](x=3, h=5)
+    entries, exits = s.signals(make_prices(close, volume=volume, has_trade=has_trade))
+    assert true_rows(entries) == [30]
+    assert not exits.any()
+
+
+@pytest.mark.parametrize("name", sorted(STRATEGIES))
+def test_warmup_rows_are_false(name):
+    rng = np.random.default_rng(1)
+    close = 100 + np.cumsum(rng.normal(0, 1, 300))
+    strategy = STRATEGIES[name](**STRATEGIES[name].grid[-1])
+    entries, exits = strategy.signals(make_prices(close))
+    assert entries.dtype == bool and exits.dtype == bool
+    assert len(entries) == len(exits) == 300
+    assert not entries[:5].any() and not exits[:5].any()
+
+
+@pytest.mark.parametrize("name", sorted(STRATEGIES))
+def test_no_look_ahead(name):
+    """Flags on rows 0..k must not change when rows after k are removed."""
+    rng = np.random.default_rng(42)
+    close = 1000 * np.exp(np.cumsum(rng.normal(0, 0.03, 400)))
+    spread = rng.uniform(0.0, 0.02, 400)
+    volume = rng.lognormal(10, 0.8, 400)
+    prices = make_prices(
+        close,
+        volume=volume,
+        high=close * (1 + spread),
+        low=close * (1 - spread),
+        has_trade=rng.random(400) > 0.05,
+    )
+    cls = STRATEGIES[name]
+    for params in (cls.grid[0], cls.grid[-1]):
+        strategy = cls(**params)
+        full_entries, full_exits = strategy.signals(prices)
+        for k in (150, 250, 399):
+            entries, exits = strategy.signals(prices.iloc[: k + 1])
+            assert np.array_equal(entries, full_entries[: k + 1])
+            assert np.array_equal(exits, full_exits[: k + 1])
