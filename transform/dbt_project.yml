@@ -7,6 +7,11 @@ profile: idx_signal   # looked up in transform/profiles.yml
 model-paths: ["models"]
 macro-paths: ["macros"]
 
+vars:
+  # Closed trades a strategy x stock pair needs to qualify (keep in step with
+  # MIN_PAIR_TRADES in src/idx_signal/backtest/walkforward.py).
+  min_pair_trades: 15
+
 clean-targets: ["target", "dbt_packages"]
 
 models:

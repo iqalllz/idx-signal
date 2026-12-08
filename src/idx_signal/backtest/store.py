@@ -12,18 +12,21 @@ fct_strategy_performance).
     backtest.chance_baseline pairs that "qualified" by luck, per strategy x repeat
 
 Design choices worth knowing:
-- Every run REPLACES the previous run's rows (latest run wins). Delete and
-  insert happen in ONE transaction, so a failure halfway leaves the previous
+- Every run REPLACES the previous run's rows (latest run wins). Re-creating
+  and inserting happen in ONE transaction, so a failure halfway leaves the previous
   run exactly as it was, and readers never see a half-written run.
 - Every table carries the `run_id`, so a row can always be traced to its run
   (and a mix of two runs would be visible).
 - The table definitions below are the only place that lists columns and types;
   both the CREATE TABLE and the INSERT are generated from them.
+- Tables are re-created (CREATE OR REPLACE) on every run, inside the same
+  transaction, so a column added in a later version never strands a database
+  that still has the old layout.
 - The qualification flags are NOT stored: dbt recomputes them from the trades
-  so the rule is visible in SQL. `qualified` is accepted by write_results and
-  checked for consistency in the tests instead.
+  so the rule is visible in SQL (a test checks it equals walkforward.qualify).
 """
 
+import contextlib
 import json
 import uuid
 from datetime import UTC, date, datetime
@@ -103,7 +106,7 @@ TABLES = {
 
 def _create_sql(table: str, columns: dict[str, str]) -> str:
     cols = ", ".join(f"{name} {sql_type}" for name, sql_type in columns.items())
-    return f"CREATE TABLE IF NOT EXISTS {SCHEMA}.{table} (run_id VARCHAR, {cols})"
+    return f"CREATE OR REPLACE TABLE {SCHEMA}.{table} (run_id VARCHAR, {cols})"
 
 
 def _select_sql(columns: dict[str, str], source: str) -> str:
@@ -134,7 +137,6 @@ def grid_sizes() -> dict[str, int]:
 def write_results(
     con: duckdb.DuckDBPyConnection,
     result: BacktestResult,
-    qualified: pd.DataFrame,
     baseline: pd.DataFrame,
     *,
     git_commit: str,
@@ -142,10 +144,7 @@ def write_results(
 ) -> str:
     """Replace the stored backtest with this run; return the new run id.
 
-    `qualified` (the output of walkforward.qualify) is not stored: the dbt
-    model recomputes it from the trades. It is a parameter so the caller keeps
-    one place that decides what "qualified" means, and so a later version can
-    store it without changing callers.
+    Qualification is not stored: the dbt model recomputes it from the trades.
     """
     run_id = str(uuid.uuid4())
     run_row = {
@@ -177,7 +176,6 @@ def write_results(
     try:
         for table, columns in TABLES.items():
             con.execute(_create_sql(table, columns))
-            con.execute(f"DELETE FROM {SCHEMA}.{table}")
             # Register the DataFrame under a temporary name so SQL can read it.
             con.register("_frame", frames[table])
             try:
@@ -189,6 +187,9 @@ def write_results(
                 con.unregister("_frame")
         con.execute("COMMIT")
     except BaseException:
-        con.execute("ROLLBACK")
+        # A dead connection may not roll back; the caller must still see the
+        # error that started this, not the rollback's.
+        with contextlib.suppress(Exception):
+            con.execute("ROLLBACK")
         raise
     return run_id

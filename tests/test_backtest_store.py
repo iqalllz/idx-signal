@@ -12,7 +12,6 @@ from idx_signal.backtest.walkforward import (
     SKIPS_COLUMNS,
     TRADES_COLUMNS,
     BacktestResult,
-    qualify,
 )
 
 COVERAGE = {
@@ -80,7 +79,6 @@ def write(con, result, baseline=None):
     return store.write_results(
         con,
         result,
-        qualify(result.trades),
         make_baseline() if baseline is None else baseline,
         git_commit="abc1234",
         data_end=date(2026, 1, 15),
@@ -158,3 +156,39 @@ def test_empty_baseline_and_trades_are_fine(con):
     baseline = make_baseline().iloc[0:0]
     write(con, result, baseline)
     assert con.execute("SELECT count(*) FROM backtest.trades").fetchone() == (0,)
+
+
+def test_old_table_schema_is_replaced(con):
+    """A table left by an older version (other columns) must not strand the write."""
+    con.execute("CREATE SCHEMA backtest")
+    con.execute("CREATE TABLE backtest.trades (run_id VARCHAR, old_column INTEGER)")
+    con.execute("INSERT INTO backtest.trades VALUES ('old', 1)")
+    run_id = write(con, make_result("AAAA"))
+    columns = [r[0] for r in con.execute("DESCRIBE backtest.trades").fetchall()]
+    assert columns == ["run_id", *store.TRADES]
+    assert con.execute("SELECT run_id, ticker FROM backtest.trades").fetchall() == [
+        (run_id, "AAAA")
+    ]
+
+
+class RollbackFails:
+    """Connection wrapper whose ROLLBACK raises, like a lost connection."""
+
+    def __init__(self, real):
+        self.real = real
+
+    def execute(self, sql, *args):
+        if sql == "ROLLBACK":
+            raise RuntimeError("connection lost")
+        return self.real.execute(sql, *args)
+
+    def __getattr__(self, name):
+        return getattr(self.real, name)
+
+
+def test_failed_rollback_does_not_mask_the_original_error(con):
+    broken = make_result("BBBB")
+    broken.skips = broken.skips.drop(columns=["liquidity"])
+    # The error the caller sees is the write failure, not the rollback failure.
+    with pytest.raises(duckdb.Error):
+        write(RollbackFails(con), broken)

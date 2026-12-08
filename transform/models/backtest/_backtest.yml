@@ -25,6 +25,8 @@ models:
       One row per out-of-sample trade of the latest backtest run (open_at_end
       trades included, so the open position is visible), with the stock's
       current board.
+      Rebuilt only by `idx backtest` (the daily build skips these models), so
+      the board columns refresh monthly, not daily.
     columns:
       - name: strategy
         data_tests: [not_null]
@@ -51,7 +53,11 @@ models:
     description: >
       One row per strategy x stock over the out-of-sample window, from closed
       trades only (open_at_end excluded), with benchmarks and the
-      qualification flags.
+      qualification flags. The out-of-sample window is one per run: 1 January
+      of the earliest numeric fold in backtest.fold_params up to the run's
+      data_end. Pairs with skipped signals but no trades have a row with
+      zero trades. Rebuilt only by `idx backtest` (the daily build skips these
+      models), so benchmark and board columns refresh monthly, not daily.
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:

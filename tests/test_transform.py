@@ -548,6 +548,14 @@ def _backtest_result() -> BacktestResult:
         _trade("ma_cross", "BBBB", "2026-01-13", 0.02, holding=1, idx=3),
         _trade("ma_cross", "BBBB", "2026-01-05", 0.10, holding=1, idx=1),
         _trade("ma_cross", "BBBB", "2026-01-08", -0.05, holding=2, idx=2),
+        # Qualification edges (bollinger): 14 trades (one short), exactly 15,
+        # and a mean of exactly zero (+-0.25 are exact in binary floating point).
+        *[_trade("bollinger", "HHHH", days[i % 8], 0.02, idx=i) for i in range(14)],
+        *[_trade("bollinger", "GGGG", days[i % 8], 0.02, idx=i) for i in range(15)],
+        *[
+            _trade("bollinger", "EEEE", days[i % 8], 0.25 if i % 2 else -0.25, idx=i)
+            for i in range(16)
+        ],
         # A second strategy that loses money, so strategy_qualified differs.
         _trade("donchian", "EEEE", "2026-01-06", -0.03, holding=2, idx=1),
         # IIII has a board that makes its history unknown.
@@ -558,6 +566,8 @@ def _backtest_result() -> BacktestResult:
         [
             ("ma_cross", "BBBB", "2026", 2, 1, 0, 0),
             ("ma_cross", "BBBB", "2027", 1, 0, 4, 5),
+            # Tested but never traded: still gets a row, with zero trades.
+            ("ma_cross", "GGGG", "2026", 3, 2, 1, 0),
         ],
         columns=SKIPS_COLUMNS,
     )
@@ -589,14 +599,12 @@ DAYS_ISO = [
 def backtest_marts(built_warehouse):
     """Write a hand-made backtest result, then `dbt build --select tag:backtest`."""
     result = _backtest_result()
-    qualified = qualify(result.trades)
     baseline = pd.DataFrame(
         {"strategy": ["ma_cross"] * 2, "repeat": [0, 1], "pairs_qualified": [0, 1]}
     )
     write_results(
         built_warehouse,
         result,
-        qualified,
         baseline,
         git_commit="test123",
         data_end=date(2026, 1, 15),
@@ -671,7 +679,7 @@ def test_open_at_end_trades_are_left_out_of_metrics(backtest_marts):
 def test_qualification_in_sql_equals_python_qualify(backtest_marts):
     con, result, _ = backtest_marts
     expected = qualify(result.trades).set_index(["strategy", "ticker"])
-    got = _performance(con).loc[expected.index]
+    got = _performance(con).loc[expected.index]  # skips-only pairs are not in qualify()
     assert list(got["trades"]) == list(expected["trades"])
     assert got["mean_net"].tolist() == pytest.approx(expected["mean_net"].tolist())
     assert list(got["pair_qualified"]) == list(expected["pair_qualified"])
@@ -684,3 +692,25 @@ def test_board_history_unknown_flows_to_performance(backtest_marts):
     performance = _performance(con)
     assert performance.loc[("donchian", "IIII"), "board_history_unknown"]
     assert not performance.loc[("donchian", "EEEE"), "board_history_unknown"]
+
+
+def test_pair_with_skips_only_gets_a_row(backtest_marts):
+    con, _, _ = backtest_marts
+    row = _performance(con).loc[("ma_cross", "GGGG")]
+    assert row["trades"] == 0
+    assert pd.isna(row["win_rate"]) and pd.isna(row["mean_net"])
+    assert (row["ara_no_fill"], row["liquidity"]) == (3, 2)
+    assert (row["zero_lots"], row["no_trade_day"]) == (1, 0)
+    assert row["exposure_pct"] == 0
+    assert not row["pair_qualified"]
+
+
+def test_qualification_edges_14_15_trades_and_zero_mean(backtest_marts):
+    con, _, _ = backtest_marts
+    performance = _performance(con)
+    assert performance.loc[("bollinger", "HHHH"), "trades"] == 14
+    assert not performance.loc[("bollinger", "HHHH"), "pair_qualified"]
+    assert performance.loc[("bollinger", "GGGG"), "trades"] == 15
+    assert performance.loc[("bollinger", "GGGG"), "pair_qualified"]
+    assert performance.loc[("bollinger", "EEEE"), "mean_net"] == 0
+    assert not performance.loc[("bollinger", "EEEE"), "pair_qualified"]

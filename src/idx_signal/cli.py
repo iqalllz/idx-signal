@@ -167,7 +167,10 @@ def transform(
         typer.Option(help="dbt target: dev (local DuckDB) or prod (MotherDuck)."),
     ] = "dev",
 ) -> None:
-    """Build the staging views and marts tables with dbt, running tests too."""
+    """Build the staging views and marts tables with dbt, running tests too.
+
+    The backtest models (tag backtest) are left out: `idx backtest` builds them.
+    """
     if target not in ("dev", "prod"):
         raise typer.BadParameter("--target must be dev or prod")
     # prod reads raw tables that already live in MotherDuck, so only dev needs

@@ -6,13 +6,13 @@
 --
 -- Rules every number follows:
 --   * open_at_end trades are excluded: they have no real exit yet.
---   * Window = first out-of-sample test year of the strategy (1 January of its
---     earliest fold) up to data_end of the latest run.
+--   * Window = 1 January of the earliest out-of-sample fold of the run (from
+--     fold_params) up to data_end of the latest run; the same for every pair.
 --   * Equity curve = trades compounded one after the other (1 + net_return),
 --     ordered by entry date. Max drawdown is its biggest fall from a peak; the
 --     curve starts at 1.0, so losing on the first trade counts.
---   * A pair qualifies with >= 15 trades and mean net return > 0 (keep in
---     step with MIN_PAIR_TRADES in walkforward.py); a strategy qualifies when
+--   * A pair qualifies with >= 15 trades and mean net return > 0 (the
+--     dbt var min_pair_trades, kept in step with MIN_PAIR_TRADES); a strategy qualifies when
 --     its mean net return pooled over all its closed trades is > 0.
 
 with trades as (
@@ -33,24 +33,35 @@ closed as (
 
 ),
 
--- Every strategy x stock with any trade (open ones too), so a pair whose only
--- trade is still open shows up with zero closed trades.
+-- Every strategy x stock that was tested: it has a trade (open ones too) or a
+-- skipped signal. A pair that never traded still gets a row with zero trades,
+-- so "tested, never traded" differs from "not tested" (no row).
 pairs as (
 
-    select distinct strategy, ticker from trades
+    select strategy, ticker from trades
+    union
+    select strategy, ticker from {{ source('backtest', 'skips') }}
 
 ),
 
--- The out-of-sample window per strategy. try_cast turns the "live" fold into
--- NULL, which min() ignores.
+-- ONE out-of-sample window per run: from 1 January of the earliest numeric
+-- fold in fold_params (try_cast turns "live" into NULL, which min() ignores)
+-- to the run's data_end. Taken from fold_params, not from the trades, so a
+-- strategy that happened to trade only in later years is judged on the same
+-- window. It is repeated per strategy only to keep the joins below simple.
 windows as (
 
     select
-        strategy,
-        make_date(min(try_cast(fold as integer)), 1, 1) as window_start,
-        (select day from data_end) as window_end
-    from trades
-    group by strategy
+        s.strategy,
+        g.window_start,
+        g.window_end
+    from (select distinct strategy from pairs) as s
+    cross join (
+        select
+            make_date(min(try_cast(fold as integer)), 1, 1) as window_start,
+            (select day from data_end) as window_end
+        from {{ source('backtest', 'fold_params') }}
+    ) as g
 
 ),
 
@@ -189,7 +200,7 @@ select
     coalesce(skip_totals.no_trade_day, 0) as no_trade_day,
     stock.end_close / nullif(stock.start_close, 0) - 1 as buy_and_hold_return,
     index_bench.end_close / nullif(index_bench.start_close, 0) - 1 as ihsg_return,
-    coalesce(pair_stats.trades, 0) >= 15 and coalesce(pair_stats.mean_net, 0) > 0
+    coalesce(pair_stats.trades, 0) >= {{ var('min_pair_trades') }} and coalesce(pair_stats.mean_net, 0) > 0
         as pair_qualified,
     coalesce(strategy_stats.strategy_qualified, false) as strategy_qualified,
     coalesce(company.board in ('Akselerasi', 'Pemantauan Khusus'), false)
