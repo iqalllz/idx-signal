@@ -243,3 +243,43 @@ def test_decisions_for_day_lists_entries_and_exits():
 def test_decisions_for_empty_day_has_the_columns():
     out = decisions_for_day(frame(), DAY)
     assert out.empty and "kind" in out.columns
+
+
+def test_days_held_uses_market_calendar_and_singular():
+    # SUSP has no rows on PREV (suspended); the market (BBCA) still traded.
+    susp = pd.DataFrame(
+        {
+            "date": [date(2026, 12, 4), DAY],
+            "close_traded": [100.0, 120.0],
+            "adj_close": [100.0, 120.0],
+            "adj_open": [100.0, 100.0],
+        }
+    )
+    prices = {**prices_for("BBCA"), "SUSP": susp}
+    row = position(
+        ticker="SUSP",
+        status="exit_signalled",
+        entry_date=date(2026, 12, 4),
+        exit_signal_date=DAY,
+    )
+    assert "2 days held" in digest(frame(row), prices, since=DAY)
+    row["entry_date"] = PREV
+    assert "1 day held" in digest(frame(row), prices, since=DAY)
+
+
+def test_missing_track_record_degrades_to_na():
+    text = digest(
+        frame(position(oos_trades=None, win_rate=float("nan"), mean_net=None))
+    )
+    assert "n/a trades" in text and "win n/a" in text and "mean n/a" in text
+
+
+def test_long_digest_splits_and_keeps_disclaimer_last():
+    rows = frame(*[position(ticker=f"T{i:04d}") for i in range(80)])
+    prices = {}
+    for i in range(80):
+        prices.update(prices_for(f"T{i:04d}"))
+    parts = build_digest(DAY, rows, prices, PREV, SNAPSHOT, False, False)
+    assert len(parts) > 1
+    assert all(len(p) <= 4096 for p in parts)
+    assert parts[-1].rstrip().endswith(DISCLAIMER)

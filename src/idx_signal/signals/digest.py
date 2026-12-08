@@ -44,6 +44,7 @@ def build_digest(
     """The digest for trading day `day`, split into Telegram-sized messages.
 
     `since` is the previous digest's day (None for the very first digest).
+    `prices` must be the same frames passed to replay (python dates).
     """
     rows = [_clean(r) for r in positions.to_dict("records")]
 
@@ -160,7 +161,7 @@ def _exits_section(rows, prices, day) -> str:
         )
         lines.append(
             f"{_who(r)} - {note}\n"
-            f"  {_days_held(prices, r, day)} days held, "
+            f"  {_held_text(_days_held(prices, r, day))}, "
             f"{_return_so_far(prices, r, day)} before fees"
         )
     return "\n".join(lines)
@@ -233,10 +234,11 @@ def _pct(value) -> str:
 
 def _record(r) -> str:
     """Out-of-sample record and liquidity label of an entry."""
+    trades, win, mean = r["oos_trades"], r["win_rate"], r["mean_net"]
     parts = [
-        f"{r['oos_trades']} trades",
-        f"win {r['win_rate'] * 100:.0f}%",
-        f"mean {_pct(r['mean_net'])}",
+        "n/a trades" if trades is None else f"{trades:.0f} trades",
+        "win n/a" if win is None else f"win {win * 100:.0f}%",
+        f"mean {_pct(mean)}",
     ]
     if r["liquidity_label"]:
         parts.append(r["liquidity_label"])
@@ -261,12 +263,18 @@ def _price_on(prices, ticker, day, column):
     return None if hit.empty else float(hit.iloc[0])
 
 
+def _held_text(days: int) -> str:
+    return f"{days} day held" if days == 1 else f"{days} days held"
+
+
 def _days_held(prices, r, day) -> int:
-    """Trading days after the entry day, up to `day`."""
-    frame = prices.get(r["ticker"])
-    if frame is None:
-        return 0
-    return int(((frame["date"] > r["entry_date"]) & (frame["date"] <= day)).sum())
+    """Market trading days after the entry day, up to `day`.
+
+    Counted on the market calendar (the dates of all tickers together), so a
+    suspended ticker with no rows still ages, as in fct_signal.
+    """
+    market = {d for frame in prices.values() for d in frame["date"]}
+    return sum(r["entry_date"] < d <= day for d in market)
 
 
 def _return_so_far(prices, r, day) -> str:
