@@ -1,0 +1,126 @@
+version: 2
+
+# Tables written by Python (idx_signal.backtest.store), not by dbt. No tests on
+# the sources: `dbt build` runs source tests too, and the daily build must not
+# touch tables that may not exist yet.
+sources:
+  - name: backtest
+    description: Latest backtest run, written by `idx backtest`.
+    schema: backtest
+    tables:
+      - name: runs
+        description: One row for the latest run (id, time, git commit, data end, coverage).
+      - name: trades
+        description: Every out-of-sample trade of the latest run.
+      - name: fold_params
+        description: Parameter set chosen per strategy and fold.
+      - name: skips
+        description: Skipped entry signals per strategy, stock and fold.
+      - name: chance_baseline
+        description: Pairs that qualified by chance per strategy and repeat.
+
+models:
+  - name: fct_backtest_trade
+    description: >
+      One row per out-of-sample trade of the latest backtest run (open_at_end
+      trades included, so the open position is visible), with the stock's
+      current board.
+      Rebuilt only by `idx backtest` (the daily build skips these models), so
+      the board columns refresh monthly, not daily.
+    columns:
+      - name: run_id
+        description: >
+          backtest.runs.run_id of the run that produced the row. The report
+          refuses to read marts whose run_id differs from the latest run.
+        data_tests: [not_null]
+      - name: strategy
+        data_tests: [not_null]
+      - name: ticker
+        data_tests: [not_null]
+      - name: exit_reason
+        description: How the trade ended.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [signal, time_stop, forced_exit, open_at_end, fold_end]
+      - name: net_return
+        description: Return after buy and sell fees, on the rupiah invested.
+        data_tests: [not_null]
+      - name: board
+        description: Current board from dim_company (NULL when unknown).
+      - name: board_history_unknown
+        description: >
+          True when the current board is Akselerasi or Pemantauan Khusus: the
+          stock may have been on another board earlier, so main-board rules
+          applied to its history are uncertain.
+
+  - name: fct_strategy_performance
+    description: >
+      One row per strategy x stock over the out-of-sample window, from closed
+      trades only (open_at_end excluded), with benchmarks and the
+      qualification flags. The out-of-sample window is one per run: 1 January
+      of the earliest numeric fold in backtest.fold_params up to the run's
+      data_end. Pairs with skipped signals but no trades have a row with
+      zero trades. Rebuilt only by `idx backtest` (the daily build skips these
+      models), so benchmark and board columns refresh monthly, not daily.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [strategy, ticker]
+    columns:
+      - name: run_id
+        description: backtest.runs.run_id of the run that produced the row.
+        data_tests: [not_null]
+      - name: strategy
+        data_tests: [not_null]
+      - name: ticker
+        data_tests: [not_null]
+      - name: trades
+        description: Closed out-of-sample trades.
+      - name: win_rate
+        description: Share of trades with net return above zero (0 to 1); NULL without trades.
+        data_tests:
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: "between 0 and 1"
+      - name: mean_net
+        description: Mean net return per trade.
+      - name: median_net
+        description: Median net return per trade.
+      - name: total_compounded
+        description: Net returns compounded trade by trade, minus 1.
+      - name: max_drawdown
+        description: >
+          Largest fall (zero or negative) of the trade-by-trade equity curve
+          (1 + net_return, ordered by entry date) from its running peak.
+      - name: exposure_pct
+        description: >
+          Percent (0 to 100) of the window's trading days spent in a position.
+          The window runs from the first out-of-sample test-year start to the
+          run's data_end.
+      - name: ara_no_fill
+        description: Entry signals dropped because the open was at the upper limit.
+      - name: liquidity
+        description: Entry signals dropped because the position was too big for the volume.
+      - name: zero_lots
+        description: Entry signals dropped because not even one lot fit.
+      - name: no_trade_day
+        description: Entry signals dropped because the stock did not trade the next day.
+      - name: overlap
+        description: >
+          Out-of-sample trades dropped because the previous fold's trade in the
+          same stock was still open (one position per strategy x stock).
+      - name: buy_and_hold_return
+        description: Same stock's adj_close return over the same window.
+      - name: ihsg_return
+        description: IHSG index return over the same window.
+      - name: pair_qualified
+        description: At least 15 closed trades and mean net return above zero.
+      - name: strategy_qualified
+        description: Mean net return of all the strategy's closed trades is above zero.
+      - name: may_signal
+        description: >
+          pair_qualified AND strategy_qualified: the single flag phase 5 uses
+          to decide whether a strategy x stock pair may send live signals.
+      - name: board_history_unknown
+        description: See fct_backtest_trade.

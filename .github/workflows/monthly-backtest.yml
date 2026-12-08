@@ -1,0 +1,62 @@
+# Monthly backtest: runs `idx backtest` against production (MotherDuck).
+#
+# Schedule: 13:00 UTC on the 1st = 20:00 WIB, well after the daily run
+# (11:00 UTC on weekdays) so it sees the latest prices. Manual runs: Actions
+# tab -> "Monthly backtest" -> "Run workflow" (or
+# `gh workflow run monthly-backtest.yml`). Schedule and button only work once
+# this file is on the default branch (main).
+#
+# The job log and summary show counts only. The report with per-stock results
+# is made on the laptop (`idx backtest-report`) into git-ignored data/reports/.
+#
+# Required repository configuration (Settings -> Secrets and variables -> Actions):
+#   secret   MOTHERDUCK_TOKEN   MotherDuck access token (Read/Write)
+# See docs/setup/motherduck.md. No variables are needed.
+name: Monthly backtest
+
+on:
+  schedule:
+    - cron: "0 13 1 * *"
+  workflow_dispatch:
+
+# Least privilege: the workflow token may only read the repository.
+permissions:
+  contents: read
+
+# Same group as daily.yml: the two jobs write to the same MotherDuck database,
+# so one waits for the other instead of running at the same time.
+# GitHub keeps only ONE pending run per group: a newer queued run replaces an
+# older pending one (unlikely here: daily is 11:00 UTC, the backtest 13:00 UTC).
+concurrency:
+  group: motherduck-writes
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    # Cost guard: the run should take well under 20 minutes.
+    timeout-minutes: 45
+    steps:
+      # Pinned to major tags for readability. Pinning to a full commit SHA is
+      # the stricter option (a tag can be moved; a SHA cannot).
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      # --locked: install exactly what uv.lock says, and fail if it is stale.
+      - run: uv sync --locked
+
+      # The token comes only from the repository secret, never from this file,
+      # and is set on this one step so no other step can read it.
+      - name: Run monthly backtest
+        run: uv run idx backtest --target prod
+        env:
+          MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
+
+      # Shows a hint on the run page when anything above failed.
+      - name: Summarise failure
+        if: failure()
+        run: |
+          echo "Monthly backtest failed - see the 'Run monthly backtest' step log; GitHub emails the owner on scheduled-run failures." >> "$GITHUB_STEP_SUMMARY"

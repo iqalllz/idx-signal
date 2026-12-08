@@ -1,0 +1,61 @@
+# IDX trading rules used by the backtester (src/idx_signal/backtest/rules.py).
+# Lines starting with '#' and text after a '#' on a row are ignored when loading.
+# Price bands are (price_min, price_max]; blank price_max = no upper limit; blank valid_to = still in force.
+# Board '*' = all boards; phase 4 only uses '*'.
+#
+# SOURCES (ARA/ARB). Primary IDX pages (idx.co.id) refused automated fetches (HTTP 403), so the
+# decree numbers below are as reported by the news / exchange-notice pages listed. Values were
+# cross-checked between at least two outlets unless a row says '# unverified'.
+#  - 2020-03-09 asymmetric ARB 7%, decree Kep-00023/BEI/03-2020 (and Kep-00024/BEI/03-2020, trading continuity):
+#      https://market.bisnis.com/read/20221228/7/1612953/bei-tegaskan-jam-perdagangan-saat-pandemi-dan-arb-asimetris-masih-berlaku
+#      (Dec 2022: ARB 7% still in force)
+#  - ARA 35% (Rp50-200) / 25% (>200-5,000) / 20% (>5,000) in force through 2022-2023:
+#      https://katadata.co.id/amp/finansial/bursa/64263cfd109b9/bei-berlakukan-batasan-auto-reject-bawah-15-mulai-5-juni-2023
+#      https://market.bisnis.com/read/20220616/7/1544674/kamus-bursa-apa-itu-auto-rejection-saham-ara-dan-arb
+#      The specific decree that set these ARA bands was not found; the ARA rows are unchanged in every later source.
+#  - 2023 staged restoration, decree Kep-00055/BEI/03-2023 (30 Mar 2023, amends Peraturan II-A; OJK letter S-52/PM.01/2023):
+#      step 1: ARB 7% -> 15% from 2023-06-05
+#      step 2: ARB symmetric with ARA (35/25/20) from 2023-09-04
+#      https://katadata.co.id/amp/finansial/bursa/64eef397456f3/bei-kembalikan-aturan-saham-auto-reject-bawah-35-mulai-pekan-depan
+#      https://katadata.co.id/amp/finansial/bursa/64263cfd109b9/bei-berlakukan-batasan-auto-reject-bawah-15-mulai-5-juni-2023
+#      https://www.cnnindonesia.com/ekonomi/20230530141054-92-955791/bei-kerek-batas-arb-saham-jadi-15-persen-mulai-5-juni
+#  - 2025-04-08 ARB 15% for all price bands, decree Kep-00003/BEI/04-2025 (IDX notice S-03134/BEI.POP/04-2025, 8 Apr 2025;
+#    revoked Kep-00196/BEI/12-2024 and Kep-00024/BEI/03-2020; IDX press release 2353):
+#      https://www.antaranews.com/berita/4756225/bei-ubah-batasan-arb-dan-trading-halt-demi-jaga-perdagangan-teratur
+#      https://www.bareksa.com/berita/saham/2025-04-08/aturan-baru-bei-soal-trading-halt-berlaku-mulai-8-april-2025-ihsg-bisa-stop-seharian
+#      https://www.aseanexchanges.org/content/idx-adjusted-rules-on-lower-limit-of-auto-rejection-and-rules-on-temporary-halt-on-securities-trading/
+#  - 2026-09-28 minimum price Rp1; ARB stays 15% above Rp10 until 2026-12-31, decree Kep-00136/BEI/09-2026 (21 Sep 2026):
+#      https://katadata.co.id/finansial/bursa/6ab0fe985f085/harga-minimum-saham-jadi-rp-1-mulai-pekan-depan-auto-rejection-disesuaikan
+#  - 2026-10-19 ARB cut to asymmetric 7% until 2026-12-31 (to be re-evaluated), decree Kep-00157/BEI/10-2026 (replaces Kep-00136):
+#      https://market.bisnis.com/read/20261019/7/2013651/bei-pangkas-batas-auto-rejection-bawah-arb-jadi-asimetris-7
+#      https://www.thailand-business-news.com/asean/indonesia/340581-idx-revises-minimum-threshold-for-auto-rejection-of-equity-securities
+#      (Tirto reports 20 Oct as start; Bisnis, Okezone and others say 19 Oct, used here.)
+#
+# KNOWN LIMITS: from 2026-09-28 stocks priced Rp1-10 have a fixed Rp1 limit, not a percentage; the table
+# cannot express that, so the lowest band applies its percentage to them. Nothing is published yet for 2027, so the last regime stays open-ended.
+#
+# FEES: buy 0.15% / sell 0.25% are the brief's default for a typical Indonesian retail broker
+# (commission + levy + VAT; sell adds 0.1% final income tax). Brokers differ; this is not an IDX-set rule.
+#
+rule,valid_from,valid_to,board,price_min,price_max,value
+buy_fee,2021-12-01,,*,,,0.0015
+sell_fee,2021-12-01,,*,,,0.0025
+ara_pct,2021-12-01,,*,0,200,0.35  # unverified: start date 2021-12-01 not tied to a decree; bands confirmed for 2022-2023 and unchanged since
+ara_pct,2021-12-01,,*,200,5000,0.25
+ara_pct,2021-12-01,,*,5000,,0.2
+arb_pct,2021-12-01,2023-06-04,*,0,200,0.07  # Kep-00023/BEI/03-2020; start 2021-12-01 is our history start
+arb_pct,2021-12-01,2023-06-04,*,200,5000,0.07
+arb_pct,2021-12-01,2023-06-04,*,5000,,0.07
+arb_pct,2023-06-05,2023-09-03,*,0,200,0.15
+arb_pct,2023-06-05,2023-09-03,*,200,5000,0.15
+arb_pct,2023-06-05,2023-09-03,*,5000,,0.15
+arb_pct,2023-09-04,2025-04-07,*,0,200,0.35
+arb_pct,2023-09-04,2025-04-07,*,200,5000,0.25
+arb_pct,2023-09-04,2025-04-07,*,5000,,0.2
+arb_pct,2025-04-08,2026-10-18,*,0,200,0.15
+arb_pct,2025-04-08,2026-10-18,*,200,5000,0.15
+arb_pct,2025-04-08,2026-10-18,*,5000,,0.15
+# IDX said it would re-evaluate by 2026-12-31; update when a new decree is published.
+arb_pct,2026-10-19,,*,0,200,0.07
+arb_pct,2026-10-19,,*,200,5000,0.07
+arb_pct,2026-10-19,,*,5000,,0.07

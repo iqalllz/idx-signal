@@ -4,6 +4,9 @@ Each command is a thin wrapper that wires config and dates to a module
 function, so the logic stays testable without going through the CLI.
 """
 
+import os
+import subprocess
+import time
 from datetime import date
 from pathlib import Path
 from typing import Annotated
@@ -12,6 +15,16 @@ import duckdb
 import typer
 
 from idx_signal import cloud, config, warehouse
+from idx_signal.backtest import report
+from idx_signal.backtest.baseline import chance_baseline
+from idx_signal.backtest.data import load_companies, load_ihsg, load_prices
+from idx_signal.backtest.rules import Rules
+from idx_signal.backtest.store import write_results
+from idx_signal.backtest.walkforward import (
+    first_test_year,
+    qualify,
+    run_walkforward,
+)
 from idx_signal.coverage import coverage_report, summary
 from idx_signal.prices import backfill_prices
 from idx_signal.transform import ensure_packages, run_dbt
@@ -167,7 +180,10 @@ def transform(
         typer.Option(help="dbt target: dev (local DuckDB) or prod (MotherDuck)."),
     ] = "dev",
 ) -> None:
-    """Build the staging views and marts tables with dbt, running tests too."""
+    """Build the staging views and marts tables with dbt, running tests too.
+
+    The backtest models (tag backtest) are left out: `idx backtest` builds them.
+    """
     if target not in ("dev", "prod"):
         raise typer.BadParameter("--target must be dev or prod")
     # prod reads raw tables that already live in MotherDuck, so only dev needs
@@ -190,7 +206,14 @@ def transform(
         typer.echo(f"Cannot install dbt packages (are you offline?): {error}")
         raise typer.Exit(code=1) from None
     try:
-        ok = run_dbt(["build"] + (["--select", select] if select else []), target)
+        # tag:backtest models need the backtest.* tables, which only a backtest
+        # run creates, so a plain transform must not build them.
+        ok = run_dbt(
+            ["build"]
+            + (["--select", select] if select else [])
+            + ["--exclude", "tag:backtest"],
+            target,
+        )
     except (RuntimeError, ValueError) as error:  # e.g. token missing, bad name
         typer.echo(str(error))
         raise typer.Exit(code=1) from None
@@ -287,7 +310,7 @@ def cloud_bootstrap() -> None:
         typer.echo(f"Cannot install dbt packages (are you offline?): {error}")
         raise typer.Exit(code=1) from None
     try:
-        ok = run_dbt(["build"], "prod")
+        ok = run_dbt(["build", "--exclude", "tag:backtest"], "prod")
     except (RuntimeError, ValueError) as error:
         typer.echo(str(error))
         raise typer.Exit(code=1) from None
@@ -295,3 +318,150 @@ def cloud_bootstrap() -> None:
         typer.echo("dbt build failed: see the dbt output above.")
         raise typer.Exit(code=1)
     typer.echo("Cloud bootstrap succeeded.")
+
+
+def _git_commit() -> str:
+    """The commit this run used: $GITHUB_SHA in Actions, else `git rev-parse`.
+
+    A missing git or a folder that is not a repository must never fail a
+    backtest, so any problem gives "unknown".
+    """
+    sha = os.environ.get("GITHUB_SHA")
+    if sha:
+        return sha
+    try:
+        out = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    return out.stdout.strip() or "unknown"
+
+
+def _connect_target(target: str):
+    """Open the warehouse for `target`; a clean one-line exit on failure."""
+    if target == "dev":
+        return warehouse.connect()
+    try:
+        return cloud.connect()
+    except (RuntimeError, ValueError) as error:
+        # No token, bad database name, or a connect failure (cloud.connect
+        # already replaced the driver's text with a fixed message).
+        typer.echo(str(error))
+        raise typer.Exit(code=1) from None
+
+
+@app.command("backtest")
+def backtest(
+    target: Annotated[
+        str, typer.Option(help="dev (local DuckDB) or prod (MotherDuck).")
+    ] = "dev",
+) -> None:
+    """Run the walk-forward backtest, store the results and build the marts."""
+    if target not in ("dev", "prod"):
+        raise typer.BadParameter("--target must be dev or prod")
+    started = time.monotonic()
+
+    # Read the marts, then close: the engine runs for minutes and an idle
+    # cloud connection (or a locked local file) helps nobody meanwhile.
+    con = _connect_target(target)
+    try:
+        prices = load_prices(con)
+        ihsg = load_ihsg(con)
+        companies = load_companies(con)
+    except duckdb.Error as error:
+        # Class name only: a cloud driver's text is not echoed (see cloud.connect).
+        typer.echo(
+            f"Cannot read the price marts ({type(error).__name__}): "
+            "run `idx transform` first."
+        )
+        raise typer.Exit(code=1) from None
+    finally:
+        con.close()
+    if ihsg.empty or not prices:
+        typer.echo("No prices in the marts: run `idx transform` first.")
+        raise typer.Exit(code=1)
+    # The last IHSG date is the global last trading day: a delisted stock's
+    # open position is closed against it instead of hanging open.
+    data_end = ihsg["date"].max()
+
+    rules = Rules.load()
+    result = run_walkforward(prices, companies, rules, data_end=data_end)
+    pairs = qualify(result.trades)
+    baseline = chance_baseline(
+        result.trades,
+        prices,
+        rules,
+        data_end=data_end,
+        first_test_year=first_test_year(result.fold_params, data_end.year),
+    )
+
+    con = _connect_target(target)
+    try:
+        write_results(
+            con, result, baseline, git_commit=_git_commit(), data_end=data_end
+        )
+    except duckdb.Error as error:
+        typer.echo(f"Writing results failed ({type(error).__name__}); details hidden.")
+        raise typer.Exit(code=1) from None
+    finally:
+        con.close()  # dbt opens the same database next
+
+    try:
+        ensure_packages()
+    except RuntimeError as error:
+        typer.echo(f"Cannot install dbt packages (are you offline?): {error}")
+        raise typer.Exit(code=1) from None
+    try:
+        ok = run_dbt(["build", "--select", "tag:backtest"], target)
+    except (RuntimeError, ValueError) as error:
+        typer.echo(str(error))
+        raise typer.Exit(code=1) from None
+    if not ok:
+        typer.echo("dbt build failed: see the dbt output above.")
+        raise typer.Exit(code=1)
+
+    # Counts only: per-stock results must not appear in a public Actions log.
+    chance = baseline.groupby("strategy")["pairs_qualified"].mean().sum()
+    n_open = int((result.trades["exit_reason"] == "open_at_end").sum())
+    n_closed = len(result.trades) - n_open
+    line = (
+        f"Backtest done: {result.fold_params['strategy'].nunique()} strategies, "
+        f"{result.coverage['stocks_tested']} stocks, {n_closed:,} closed OOS trades (+{n_open:,} still open), "
+        f"{int(pairs['pair_qualified'].sum())} qualifying pairs "
+        f"(chance {chance:.1f} pairs), "
+        f"{(time.monotonic() - started) / 60:.1f} min."
+    )
+    typer.echo(line)
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary_path:
+        with open(summary_path, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+
+
+@app.command("backtest-report")
+def backtest_report(
+    target: Annotated[
+        str, typer.Option(help="dev (local DuckDB) or prod (MotherDuck).")
+    ] = "dev",
+) -> None:
+    """Write data/reports/backtest-YYYY-MM.md from the stored backtest results."""
+    if target not in ("dev", "prod"):
+        raise typer.BadParameter("--target must be dev or prod")
+    con = _connect_target(target)
+    try:
+        path = report.write_report(con, config.data_dir() / "reports")
+    except report.NoResultsError as error:
+        typer.echo(str(error))
+        raise typer.Exit(code=1) from None
+    except duckdb.Error as error:
+        # Class name only: a cloud driver's text is not echoed (see cloud.connect).
+        typer.echo(f"Report failed ({type(error).__name__}); details hidden.")
+        raise typer.Exit(code=1) from None
+    finally:
+        con.close()
+    typer.echo(f"Wrote {path}")

@@ -53,3 +53,11 @@ def today_jakarta() -> date:
     GitHub runner is UTC) could otherwise be a day off around midnight.
     """
     return datetime.now(ZoneInfo(TZ)).date()
+
+
+# Backtester defaults (phase 4). Kept here so a sensitivity run can change one
+# number in one place.
+BACKTEST_POSITION_IDR = 10_000_000  # Rp per trade
+BACKTEST_MAX_ADV_SHARE = 0.05  # never trade more than 5% of average daily volume
+BACKTEST_TIME_STOP_DAYS = 20  # sell after this many trading days if no exit
+LOT_SIZE = 100  # IDX trades in lots of 100 shares

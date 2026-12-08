@@ -11,6 +11,14 @@ from dbt_fixtures import build_raw_fixture
 from typer.testing import CliRunner
 
 from idx_signal import cli, config, storage, transform, warehouse
+from idx_signal.backtest.store import write_results
+from idx_signal.backtest.walkforward import (
+    FOLD_PARAMS_COLUMNS,
+    SKIPS_COLUMNS,
+    TRADES_COLUMNS,
+    BacktestResult,
+    qualify,
+)
 from idx_signal.transform import PROJECT_DIR, ensure_packages, run_dbt
 
 # Status and failing-row count of every dbt test of the module's build, by test name.
@@ -34,7 +42,8 @@ def built_warehouse(tmp_path_factory):
         mp.setenv("IDX_DATA_DIR", str(tmp_path_factory.mktemp("data")))
         build_raw_fixture()
         ensure_packages()
-        assert run_dbt(["build"])
+        # The daily build: it must work with no backtest tables in the warehouse.
+        assert run_dbt(["build", "--exclude", "tag:backtest"])
         # target/ is shared and overwritten by later dbt runs, so read it now.
         results = json.loads((PROJECT_DIR / "target" / "run_results.json").read_text())
         TEST_RESULTS.clear()
@@ -491,3 +500,237 @@ def test_cloud_bootstrap_twice_same_counts(tmp_path, monkeypatch, restore_env):
         assert result.exit_code == 0, result.output
         counts.append([_row_count(cloud_file, t) for t in tables])
     assert counts[0] == counts[1]
+
+
+# --- Backtest marts (Phase 4) ----------------------------------------------
+
+
+def _trade(strategy, ticker, entry_day, net, holding=1, reason="signal", idx=0):
+    day = pd.Timestamp(entry_day).date()
+    return {
+        "strategy": strategy,
+        "fold": "2026",
+        "params_key": "p=1",
+        "ticker": ticker,
+        "entry_signal_date": day,
+        "entry_date": day,
+        "entry_price": 100.0,
+        "shares": 100,
+        "exit_signal_date": day,
+        "exit_date": day,
+        "exit_price": 100.0,
+        "exit_reason": reason,
+        "holding_days": holding,
+        "gross_return": net,
+        "net_return": net,
+        "entry_idx": idx,
+        "exit_idx": idx + holding,
+    }
+
+
+def _backtest_result() -> BacktestResult:
+    days = [d.date() for d in pd.to_datetime(DAYS_ISO)]
+    rows = [
+        # AAAA: 16 closed trades (enough to qualify) + one open_at_end that must
+        # be left out of every number except fct_backtest_trade.
+        *[
+            _trade(
+                "ma_cross",
+                "AAAA",
+                days[i % 8],
+                -0.01 if i % 4 == 0 else 0.02,
+                idx=i,
+            )
+            for i in range(16)
+        ],
+        _trade("ma_cross", "AAAA", "2026-01-14", -0.5, reason="open_at_end", idx=99),
+        # BBBB: three trades given out of order; the equity curve follows entry_date.
+        _trade("ma_cross", "BBBB", "2026-01-13", 0.02, holding=1, idx=3),
+        _trade("ma_cross", "BBBB", "2026-01-05", 0.10, holding=1, idx=1),
+        _trade("ma_cross", "BBBB", "2026-01-08", -0.05, holding=2, idx=2),
+        # Qualification edges (bollinger): 14 trades (one short), exactly 15,
+        # and a mean of exactly zero (+-0.25 are exact in binary floating point).
+        *[_trade("bollinger", "HHHH", days[i % 8], 0.02, idx=i) for i in range(14)],
+        *[_trade("bollinger", "GGGG", days[i % 8], 0.02, idx=i) for i in range(15)],
+        *[
+            _trade("bollinger", "EEEE", days[i % 8], 0.25 if i % 2 else -0.25, idx=i)
+            for i in range(16)
+        ],
+        # A second strategy that loses money, so strategy_qualified differs.
+        _trade("donchian", "EEEE", "2026-01-06", -0.03, holding=2, idx=1),
+        # IIII has a board that makes its history unknown.
+        _trade("donchian", "IIII", "2026-01-12", 0.01, holding=1, idx=1),
+    ]
+    trades = pd.DataFrame(rows, columns=TRADES_COLUMNS)
+    skips = pd.DataFrame(
+        [
+            ("ma_cross", "BBBB", "2026", 2, 1, 0, 0, 1),
+            ("ma_cross", "BBBB", "2027", 1, 0, 4, 5, 2),
+            # Tested but never traded: still gets a row, with zero trades.
+            ("ma_cross", "GGGG", "2026", 3, 2, 1, 0, 0),
+        ],
+        columns=SKIPS_COLUMNS,
+    )
+    fold_params = pd.DataFrame(
+        [("ma_cross", "2026", "p=1", 4, 3, 40, 0.01)], columns=FOLD_PARAMS_COLUMNS
+    )
+    coverage = {
+        "stocks_tested": 4,
+        "delisted_included": 0,
+        "delisted_without_prices": 1,
+        "board_history_unknown": 1,
+    }
+    return BacktestResult(trades, fold_params, skips, coverage)
+
+
+DAYS_ISO = [
+    "2026-01-05",
+    "2026-01-06",
+    "2026-01-07",
+    "2026-01-08",
+    "2026-01-12",
+    "2026-01-13",
+    "2026-01-14",
+    "2026-01-15",
+]
+
+
+@pytest.fixture(scope="module")
+def backtest_marts(built_warehouse):
+    """Write a hand-made backtest result, then `dbt build --select tag:backtest`."""
+    result = _backtest_result()
+    baseline = pd.DataFrame(
+        {"strategy": ["ma_cross"] * 2, "repeat": [0, 1], "pairs_qualified": [0, 1]}
+    )
+    write_results(
+        built_warehouse,
+        result,
+        baseline,
+        git_commit="test123",
+        data_end=date(2026, 1, 15),
+    )
+    assert run_dbt(["build", "--select", "tag:backtest"])
+    run_results = json.loads((PROJECT_DIR / "target" / "run_results.json").read_text())
+    statuses = {
+        r["unique_id"].split(".")[2]: r["status"] for r in run_results["results"]
+    }
+    return built_warehouse, result, statuses
+
+
+def _performance(con):
+    frame = con.execute(
+        "SELECT * FROM marts.fct_strategy_performance ORDER BY strategy, ticker"
+    ).df()
+    return frame.set_index(["strategy", "ticker"])
+
+
+def test_backtest_dbt_tests_pass(backtest_marts):
+    _, _, statuses = backtest_marts
+    assert statuses, "no results read"
+    assert set(statuses.values()) == {"success", "pass"}
+
+
+def test_marts_carry_the_run_id_of_the_stored_run(backtest_marts):
+    con, _, _ = backtest_marts
+    (run_id,) = con.execute("SELECT run_id FROM backtest.runs").fetchone()
+    for mart in ("fct_backtest_trade", "fct_strategy_performance"):
+        ids = con.execute(f"SELECT DISTINCT run_id FROM marts.{mart}").fetchall()
+        assert ids == [(run_id,)], mart
+
+
+def test_may_signal_is_pair_and_strategy_qualified(backtest_marts):
+    con, _, _ = backtest_marts
+    performance = _performance(con)
+    expected = performance["pair_qualified"] & performance["strategy_qualified"]
+    assert performance["may_signal"].tolist() == expected.tolist()
+    # donchian is negative overall, ma_cross AAAA qualifies and is positive:
+    assert performance.loc[("ma_cross", "AAAA"), "may_signal"]
+    assert not performance.loc[("ma_cross", "BBBB"), "may_signal"]  # 3 trades
+    assert performance["may_signal"].any() and not performance["may_signal"].all()
+
+
+def test_fct_backtest_trade_keeps_every_trade_with_board(backtest_marts):
+    con, result, _ = backtest_marts
+    rows = con.execute(
+        "SELECT ticker, board, board_history_unknown, exit_reason"
+        " FROM marts.fct_backtest_trade"
+    ).fetchall()
+    assert len(rows) == len(result.trades)  # open_at_end trade is kept here
+    by_ticker = {t: (b, unknown) for t, b, unknown, _ in rows}
+    assert by_ticker["BBBB"] == ("Development", False)
+    assert by_ticker["IIII"] == ("Akselerasi", True)  # current board only
+    assert ("AAAA", "Main", False, "open_at_end") in rows
+
+
+def test_known_row_of_fct_strategy_performance(backtest_marts):
+    con, _, _ = backtest_marts
+    row = _performance(con).loc[("ma_cross", "BBBB")]
+    assert row["trades"] == 3
+    assert row["win_rate"] == pytest.approx(2 / 3)
+    assert row["mean_net"] == pytest.approx(0.07 / 3)
+    assert row["median_net"] == pytest.approx(0.02)
+    # Equity after each trade (by entry_date): 1.10, 1.045, 1.0659.
+    assert row["total_compounded"] == pytest.approx(1.1 * 0.95 * 1.02 - 1)
+    assert row["max_drawdown"] == pytest.approx(0.95 - 1)  # 1.10 -> 1.045
+    # Window 2026-01-01..2026-01-15 has 8 trading days; 1 + 2 + 1 held.
+    assert row["exposure_pct"] == pytest.approx(100 * 4 / 8)
+    assert (row["ara_no_fill"], row["liquidity"]) == (3, 1)
+    assert (row["zero_lots"], row["no_trade_day"]) == (4, 5)
+    assert row["overlap"] == 3  # summed over the two folds
+    assert not row["pair_qualified"]  # only 3 trades
+    assert row["strategy_qualified"]  # ma_cross pooled mean is positive
+    assert row["ihsg_return"] == pytest.approx(7070 / 7000 - 1)
+    close = dict(
+        con.execute(
+            "SELECT date, adj_close FROM marts.fct_daily_price WHERE ticker = 'BBBB'"
+        ).fetchall()
+    )
+    first, last = close[date(2026, 1, 5)], close[date(2026, 1, 15)]
+    assert row["buy_and_hold_return"] == pytest.approx(last / first - 1)
+
+
+def test_open_at_end_trades_are_left_out_of_metrics(backtest_marts):
+    con, _, _ = backtest_marts
+    row = _performance(con).loc[("ma_cross", "AAAA")]
+    assert row["trades"] == 16
+    assert row["pair_qualified"]
+
+
+def test_qualification_in_sql_equals_python_qualify(backtest_marts):
+    con, result, _ = backtest_marts
+    expected = qualify(result.trades).set_index(["strategy", "ticker"])
+    got = _performance(con).loc[expected.index]  # skips-only pairs are not in qualify()
+    assert list(got["trades"]) == list(expected["trades"])
+    assert got["mean_net"].tolist() == pytest.approx(expected["mean_net"].tolist())
+    assert list(got["pair_qualified"]) == list(expected["pair_qualified"])
+    assert list(got["strategy_qualified"]) == list(expected["strategy_qualified"])
+    assert set(got["strategy_qualified"]) == {True, False}  # both cases covered
+
+
+def test_board_history_unknown_flows_to_performance(backtest_marts):
+    con, _, _ = backtest_marts
+    performance = _performance(con)
+    assert performance.loc[("donchian", "IIII"), "board_history_unknown"]
+    assert not performance.loc[("donchian", "EEEE"), "board_history_unknown"]
+
+
+def test_pair_with_skips_only_gets_a_row(backtest_marts):
+    con, _, _ = backtest_marts
+    row = _performance(con).loc[("ma_cross", "GGGG")]
+    assert row["trades"] == 0
+    assert pd.isna(row["win_rate"]) and pd.isna(row["mean_net"])
+    assert (row["ara_no_fill"], row["liquidity"]) == (3, 2)
+    assert (row["zero_lots"], row["no_trade_day"]) == (1, 0)
+    assert row["exposure_pct"] == 0
+    assert not row["pair_qualified"]
+
+
+def test_qualification_edges_14_15_trades_and_zero_mean(backtest_marts):
+    con, _, _ = backtest_marts
+    performance = _performance(con)
+    assert performance.loc[("bollinger", "HHHH"), "trades"] == 14
+    assert not performance.loc[("bollinger", "HHHH"), "pair_qualified"]
+    assert performance.loc[("bollinger", "GGGG"), "trades"] == 15
+    assert performance.loc[("bollinger", "GGGG"), "pair_qualified"]
+    assert performance.loc[("bollinger", "EEEE"), "mean_net"] == 0
+    assert not performance.loc[("bollinger", "EEEE"), "pair_qualified"]
