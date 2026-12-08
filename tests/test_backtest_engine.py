@@ -1,0 +1,229 @@
+"""Engine tests on tiny hand-made frames; expected numbers are worked out inline."""
+
+from datetime import date
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from idx_signal.backtest.engine import SkipCounts, simulate
+from idx_signal.backtest.rules import Rules
+
+# Rules in force in May 2024: buy fee 0.15%, sell fee 0.25%, ARA/ARB +/-25%
+# (band Rp200-5,000), so with prev close 1,000: ARA 1,250 and ARB 750.
+BUY, SELL = 0.9985, 0.9975
+
+
+@pytest.fixture(scope="module")
+def rules():
+    return Rules.load()
+
+
+def make_frame(n=30, **overrides):
+    """Flat Rp1,000 stock on consecutive business days from 2 May 2024.
+
+    Each override is a column name -> either a full list or {row: value}.
+    adj_* default to the traded prices so a test only states what differs.
+    """
+    dates = pd.bdate_range("2024-05-02", periods=n).date
+    f = pd.DataFrame(
+        {
+            "date": dates,
+            "trading_day_index": range(n),
+            "open_traded": 1000.0,
+            "close_traded": 1000.0,
+            "volume": 1_000_000.0,
+            "value_traded": 1e9,
+            "has_trade": True,
+            "adv20": 1e9,
+        }
+    )
+    for col in ("open", "close"):
+        f[f"adj_{col}"] = f[f"{col}_traded"]
+    for col, val in overrides.items():
+        if isinstance(val, dict):
+            for row, v in val.items():
+                f[col] = f[col].astype(float) if col != "has_trade" else f[col]
+                f.loc[row, col] = v
+        else:
+            f[col] = val
+    return f
+
+
+def signals(n, *rows):
+    a = np.zeros(n, dtype=bool)
+    a[list(rows)] = True
+    return a
+
+
+def test_entry_at_next_open_and_fees(rules):
+    # Signal on row 2 -> buy at row 3 open (1,000). Exit signal on row 5 -> sell
+    # at row 6 open (1,100). 10,000,000 / 1,000 = 10,000 shares = 100 lots.
+    f = make_frame(open_traded={6: 1100.0}, adj_open={6: 1100.0})
+    trades, skips = simulate(f, signals(30, 2), signals(30, 5), rules)
+    (t,) = trades
+    assert (t.entry_idx, t.exit_idx) == (3, 6)
+    assert (t.entry_signal_date, t.entry_date) == (f.date[2], f.date[3])
+    assert (t.exit_signal_date, t.exit_date) == (f.date[5], f.date[6])
+    assert (t.entry_price, t.exit_price, t.shares) == (1000.0, 1100.0, 10_000)
+    assert t.exit_reason == "signal" and t.holding_days == 3
+    assert t.gross_return == pytest.approx(0.10)
+    # 0.9985 * 0.9975 * 1.1 - 1 = 0.0956...
+    assert t.net_return == pytest.approx(BUY * SELL * 1.1 - 1)
+    assert skips == SkipCounts()
+
+
+def test_lot_rounding(rules):
+    # 10,000,000 / 3,370 = 2,967.4 shares -> 29 lots = 2,900 shares.
+    f = make_frame(open_traded=3370.0, close_traded=3370.0, adv20=1e10)
+    (t,), _ = simulate(f, signals(30, 2), signals(30, 5), rules)
+    assert t.shares == 2_900
+    # At Rp120,000 one lot costs 12,000,000 > 10,000,000 -> zero lots, no trade.
+    g = make_frame(open_traded=120_000.0, close_traded=120_000.0, adv20=1e12)
+    trades, skips = simulate(g, signals(30, 2), signals(30, 5), rules)
+    assert trades == [] and skips.zero_lots == 1
+
+
+def test_buy_at_ara_not_filled(rules):
+    # Prev close 1,000 -> ARA 1,250. Opening at ARA means no sellers: dropped.
+    f = make_frame(open_traded={3: 1250.0})
+    trades, skips = simulate(f, signals(30, 2), signals(30, 10), rules)
+    assert trades == [] and skips.ara_no_fill == 1
+    # One tick below ARA still fills.
+    g = make_frame(open_traded={3: 1245.0})
+    trades, skips = simulate(g, signals(30, 2), signals(30, 10), rules)
+    assert len(trades) == 1 and skips.ara_no_fill == 0
+
+
+def test_sell_at_arb_retried_next_day(rules):
+    # Exit signal row 5 -> sell attempt row 6, prev close 1,000 -> ARB 750.
+    # Row 6 opens at 750 (locked down): no buyers, retry. Row 7 opens 800, ARB is
+    # now 0.75 * close[6]; close[6] = 750 -> 562.5 -> 565, so 800 sells.
+    f = make_frame(
+        open_traded={6: 750.0, 7: 800.0},
+        close_traded={6: 750.0},
+        adj_open={6: 750.0, 7: 800.0},
+        adj_close={6: 750.0},
+    )
+    (t,), _ = simulate(f, signals(30, 2), signals(30, 5), rules)
+    assert t.exit_idx == 7 and t.exit_price == 800.0 and t.exit_reason == "signal"
+    assert t.exit_signal_date == f.date[5]
+    assert t.net_return == pytest.approx(BUY * SELL * 0.8 - 1)
+
+
+def test_liquidity_skip_uses_adv_up_to_signal_day(rules):
+    # Planned value 10,000,000 vs 5% of adv20 at the signal row.
+    # adv20 = 100M -> cap 5M -> skip.  adv20 = 200M -> cap 10M -> allowed (equal).
+    f = make_frame(adv20={2: 100e6, 3: 1e12})  # row 3 (later) must not rescue it
+    trades, skips = simulate(f, signals(30, 2), signals(30, 10), rules)
+    assert trades == [] and skips.liquidity == 1
+    g = make_frame(adv20={2: 200e6})
+    trades, skips = simulate(g, signals(30, 2), signals(30, 10), rules)
+    assert len(trades) == 1 and skips.liquidity == 0
+    # Fewer than 20 rows of history -> adv20 NaN -> counted as a liquidity skip.
+    h = make_frame(adv20={2: np.nan})
+    trades, skips = simulate(h, signals(30, 2), signals(30, 10), rules)
+    assert trades == [] and skips.liquidity == 1
+
+
+def test_time_stop_after_20_trading_days(rules):
+    # Entry at row 3; held 20 rows -> sell at row 23's open (1,200).
+    f = make_frame(open_traded={23: 1200.0}, adj_open={23: 1200.0})
+    (t,), _ = simulate(f, signals(30, 2), signals(30), rules)
+    assert (t.entry_idx, t.exit_idx, t.holding_days) == (3, 23, 20)
+    assert t.exit_reason == "time_stop" and t.exit_price == 1200.0
+    # A strategy's own time stop is honoured.
+    (u,), _ = simulate(f, signals(30, 2), signals(30), rules, time_stop=5)
+    assert u.exit_idx == 8 and u.exit_reason == "time_stop"
+
+
+def test_one_position_at_a_time(rules):
+    # Signals on rows 2, 4, 6 while holding (exit signal row 8 -> sell row 9).
+    # Only the first is taken; a signal on row 9 (decided after the sell) is taken.
+    f = make_frame()
+    trades, _ = simulate(f, signals(30, 2, 4, 6, 9), signals(30, 8, 12), rules)
+    assert [(t.entry_idx, t.exit_idx) for t in trades] == [(3, 9), (10, 13)]
+
+
+def test_no_trade_day_buy_dropped_sell_waits(rules):
+    # Buy: fill row 3 has no trade -> dropped and counted.
+    f = make_frame(has_trade={3: False}, open_traded={3: np.nan})
+    trades, skips = simulate(f, signals(30, 2), signals(30, 10), rules)
+    assert trades == [] and skips.no_trade_day == 1
+    # Sell: exit signal row 5, rows 6 and 7 do not trade -> sells at row 8's open.
+    g = make_frame(
+        has_trade={6: False, 7: False},
+        open_traded={6: np.nan, 7: np.nan},
+        close_traded={6: np.nan, 7: np.nan},
+    )
+    (t,), skips = simulate(g, signals(30, 2), signals(30, 5), rules)
+    assert t.exit_idx == 8 and t.exit_reason == "signal" and skips.no_trade_day == 0
+
+
+def test_split_during_hold_not_a_loss(rules):
+    # 1:2 split on row 8: traded price 1,000 -> 500, adjusted history is halved
+    # so adj prices stay flat at 500 -> real move is +10% on row 10.
+    adj = [500.0] * 30
+    adj[10] = 550.0
+    f = make_frame(
+        open_traded=[1000.0] * 8 + [500.0] * 22,
+        close_traded=[1000.0] * 8 + [500.0] * 22,
+        adj_open=adj,
+        adj_close=adj,
+    )
+    f.loc[10, "open_traded"] = 550.0
+    # Shares from the traded price: 10,000,000 / 1,000 = 10,000 shares.
+    (t,), _ = simulate(f, signals(30, 2), signals(30, 9), rules)
+    assert t.shares == 10_000 and t.exit_idx == 10
+    assert t.gross_return == pytest.approx(0.10)  # not -45%
+    assert t.net_return == pytest.approx(BUY * SELL * 1.1 - 1)
+
+
+def test_delisted_mid_hold_forced_exit(rules):
+    # Rows 0..10 trade; rows 11+ never trade again. Entry row 3, no exit signal.
+    # Close at the last traded close (row 10: 1,050), flagged forced_exit.
+    nt = {r: False for r in range(11, 30)}
+    nan = {r: np.nan for r in range(11, 30)}
+    f = make_frame(
+        has_trade=nt,
+        open_traded=nan,
+        close_traded={**nan, 10: 1050.0},
+        adj_close={10: 1050.0},
+    )
+    (t,), _ = simulate(f, signals(30, 2), signals(30), rules)
+    assert t.exit_reason == "forced_exit" and t.exit_idx == 10
+    assert t.exit_price == 1050.0 and t.holding_days == 7
+    assert t.net_return == pytest.approx(BUY * SELL * 1.05 - 1)
+
+
+def test_open_at_end_flag(rules):
+    # Entry row 3, data ends at row 29 before the 20-day time stop (row 23)? It
+    # does not: use a short frame so the time stop is out of reach.
+    f = make_frame(n=12, close_traded={11: 1020.0}, adj_close={11: 1020.0})
+    (t,), _ = simulate(f, signals(12, 2), signals(12), rules)
+    assert t.exit_reason == "open_at_end" and t.exit_idx == 11
+    assert t.exit_price == 1020.0
+    assert t.net_return == pytest.approx(BUY * SELL * 1.02 - 1)
+
+
+def test_end_idx_closes_with_given_reason(rules):
+    f = make_frame(close_traded={8: 1040.0}, adj_close={8: 1040.0})
+    (t,), _ = simulate(
+        f, signals(30, 2), signals(30, 15), rules, end_idx=8, end_reason="fold_end"
+    )
+    assert t.exit_reason == "fold_end" and t.exit_idx == 8 and t.exit_price == 1040.0
+    # A signal on the last allowed row cannot fill (row 9 is out of bounds).
+    trades, skips = simulate(f, signals(30, 8), signals(30), rules, end_idx=8)
+    assert trades == [] and skips == SkipCounts()
+
+
+def test_skipcounts_add():
+    a = SkipCounts(ara_no_fill=1, liquidity=2)
+    b = SkipCounts(liquidity=1, zero_lots=3, no_trade_day=4)
+    assert a + b == SkipCounts(1, 3, 3, 4)
+
+
+def test_trade_dates_are_dates(rules):
+    f = make_frame()
+    (t,), _ = simulate(f, signals(30, 2), signals(30, 5), rules)
+    assert isinstance(t.entry_date, date)
