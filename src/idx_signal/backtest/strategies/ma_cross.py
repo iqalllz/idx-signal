@@ -40,5 +40,8 @@ class MACross(Strategy):
         # "Yesterday" is shift(1) = row t-1, a past row. NaN compares False.
         entries = above & ~above.shift(1, fill_value=True)
         entries &= fast.shift(1).notna() & slow.shift(1).notna()
-        exits = below & above.shift(1, fill_value=False)
+        # Symmetric with entry: "not below yesterday" includes an exact tie,
+        # so above -> equal -> below still flags the exit.
+        exits = below & ~below.shift(1, fill_value=True)
+        exits &= fast.shift(1).notna() & slow.shift(1).notna()
         return finish(entries, exits, prices)

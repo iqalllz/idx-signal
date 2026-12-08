@@ -24,6 +24,11 @@ class Strategy:
     grid: ClassVar[list[dict]] = []
 
     def __init__(self, **params):
+        if self.grid and set(params) != set(self.grid[0]):
+            raise ValueError(
+                f"{self.name}: expected parameters {sorted(self.grid[0])}, "
+                f"got {sorted(params)}"
+            )
         self.params = params
 
     def signals(self, prices: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
@@ -33,8 +38,9 @@ class Strategy:
         return DEFAULT_TIME_STOP
 
     def params_key(self) -> str:
-        """Stable, readable id such as "fast=10,slow=50" (keys in grid order)."""
-        return ",".join(f"{k}={v}" for k, v in self.params.items())
+        """Stable, readable id such as "fast=10,slow=50" (keys in the grid's order, not argument order)."""
+        keys = list(self.grid[0]) if self.grid else list(self.params)
+        return ",".join(f"{k}={self.params[k]}" for k in keys)
 
 
 def finish(entries: pd.Series, exits: pd.Series, prices: pd.DataFrame):

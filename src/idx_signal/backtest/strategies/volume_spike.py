@@ -9,6 +9,13 @@ spike does not inflate its own benchmark.
 Exit: after h days. The strategy emits no exit flags; it asks the engine for
 a time stop of h days instead (time_stop() returns h).
 
+Entries are states, not one-off events: the flag fires on every day the
+condition holds, so after an exit the engine can re-enter the next day while
+the state still holds. Each re-entry pays fees again and counts as a new trade.
+
+Padding rows (no trade, volume 0) pull the 20-day average down, so the first
+day back after a suspension can look like a spike.
+
 Grid (12 sets): x in 2, 3, 4 (clear spike to extreme), h in 3, 5, 10, 20
 (short pop to the engine's full 20-day limit).
 """

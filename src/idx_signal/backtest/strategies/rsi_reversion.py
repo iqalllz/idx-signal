@@ -6,6 +6,8 @@ normal. RSI measures recent buying vs selling pressure on a 0-100 scale.
 RSI uses Wilder's smoothing: average gain and average loss are exponential
 averages with alpha = 1/n (pandas ewm(alpha=1/n, adjust=False)), and
 RSI = 100 - 100 / (1 + avg_gain / avg_loss). It needs n price changes first.
+Note: ewm(adjust=False) seeds with the first change, not Wilder's simple
+average of the first n changes, so early values differ slightly from TA-Lib.
 Entry: RSI crosses BELOW the lower level (today < level, yesterday >= level).
 Exit: RSI crosses ABOVE the exit level (today > level, yesterday <= level).
 
@@ -28,8 +30,8 @@ def wilder_rsi(close: pd.Series, n: int) -> pd.Series:
     # NaN in the first diff is skipped; min_periods=n waits for n real changes.
     avg_gain = gain.ewm(alpha=1 / n, adjust=False, min_periods=n).mean()
     avg_loss = loss.ewm(alpha=1 / n, adjust=False, min_periods=n).mean()
-    # avg_loss == 0 gives rs = inf and RSI 100 (correct: no down days). A flat
-    # stretch (0/0) is NaN, so it never triggers a flag.
+    # avg_loss == 0 gives rs = inf and RSI 100 (correct: no down days). 0/0
+    # (prices have never changed) is NaN, so it never flags.
     rs = avg_gain / avg_loss
     return 100 - 100 / (1 + rs)
 

@@ -5,6 +5,7 @@ import pandas as pd
 import pytest
 
 from idx_signal.backtest.strategies import STRATEGIES
+from idx_signal.backtest.strategies.base import Strategy, finish
 
 
 def make_prices(close, volume=None, high=None, low=None, has_trade=None):
@@ -122,25 +123,71 @@ def test_warmup_rows_are_false(name):
     assert not entries[:5].any() and not exits[:5].any()
 
 
-@pytest.mark.parametrize("name", sorted(STRATEGIES))
-def test_no_look_ahead(name):
-    """Flags on rows 0..k must not change when rows after k are removed."""
-    rng = np.random.default_rng(42)
-    close = 1000 * np.exp(np.cumsum(rng.normal(0, 0.03, 400)))
-    spread = rng.uniform(0.0, 0.02, 400)
-    volume = rng.lognormal(10, 0.8, 400)
-    prices = make_prices(
+def look_ahead_mismatches(strategy, prices, first_cut=30):
+    """Cut points k where flags on rows 0..k change when later rows are dropped."""
+    full_entries, full_exits = strategy.signals(prices)
+    bad = []
+    for k in range(first_cut, len(prices)):
+        entries, exits = strategy.signals(prices.iloc[: k + 1])
+        if not (
+            np.array_equal(entries, full_entries[: k + 1])
+            and np.array_equal(exits, full_exits[: k + 1])
+        ):
+            bad.append(k)
+    return bad
+
+
+def random_walk_prices(seed=42, n=400):
+    rng = np.random.default_rng(seed)
+    close = 1000 * np.exp(np.cumsum(rng.normal(0, 0.03, n)))
+    spread = rng.uniform(0.0, 0.02, n)
+    return make_prices(
         close,
-        volume=volume,
+        volume=rng.lognormal(10, 0.8, n),
         high=close * (1 + spread),
         low=close * (1 - spread),
-        has_trade=rng.random(400) > 0.05,
+        has_trade=rng.random(n) > 0.05,
     )
+
+
+@pytest.mark.parametrize("name", sorted(STRATEGIES))
+def test_no_look_ahead(name):
+    """Flags on rows 0..k must not change when rows after k are removed.
+
+    Every cut point is checked, so even a one-row shift(-1) is caught.
+    """
+    prices = random_walk_prices()
     cls = STRATEGIES[name]
     for params in (cls.grid[0], cls.grid[-1]):
-        strategy = cls(**params)
-        full_entries, full_exits = strategy.signals(prices)
-        for k in (150, 250, 399):
-            entries, exits = strategy.signals(prices.iloc[: k + 1])
-            assert np.array_equal(entries, full_entries[: k + 1])
-            assert np.array_equal(exits, full_exits[: k + 1])
+        assert look_ahead_mismatches(cls(**params), prices) == []
+
+
+class LeakyDonchian(Strategy):
+    """Deliberately peeks at tomorrow's close; the guard must catch it."""
+
+    name = "leaky"
+
+    def signals(self, prices):
+        high_n = prices["adj_high"].shift(1).rolling(10).max()
+        entries = prices["adj_close"].shift(-1) > high_n
+        return finish(entries, pd.Series(False, index=prices.index), prices)
+
+
+def test_look_ahead_guard_detects_leak():
+    assert look_ahead_mismatches(LeakyDonchian(), random_walk_prices()) != []
+
+
+def test_ma_cross_exit_after_exact_tie():
+    # fast=1, slow=2: row 10 above, row 11 exactly equal, row 12 below.
+    close = [100] * 10 + [110, 110, 100] + [100] * 5
+    entries, exits = STRATEGIES["ma_cross"](fast=1, slow=2).signals(make_prices(close))
+    assert true_rows(entries) == [10]
+    assert true_rows(exits) == [12]
+
+
+def test_params_key_uses_grid_order_and_validates_names():
+    assert STRATEGIES["ma_cross"](slow=50, fast=10).params_key() == "fast=10,slow=50"
+    with pytest.raises(ValueError):
+        STRATEGIES["ma_cross"](fast=10)
+    with pytest.raises(ValueError):
+        STRATEGIES["ma_cross"](fast=10, slow=50, extra=1)

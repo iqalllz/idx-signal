@@ -8,6 +8,10 @@ lower = middle - k * standard deviation over the same n days (sample std).
 Entry: adj_close is below the lower band.
 Exit: adj_close is back above the middle band.
 
+Entries are states, not one-off events: the flag fires on every day the
+condition holds, so after an exit the engine can re-enter the next day while
+the state still holds. Each re-entry pays fees again and counts as a new trade.
+
 Grid (12 sets): n in 10, 20, 30, 50; k in 1.5, 2.0, 2.5. k 2 is the textbook
 value; 1.5 trades often, 2.5 rarely; n spans two weeks to ten weeks.
 """

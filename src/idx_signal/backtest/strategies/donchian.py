@@ -9,6 +9,10 @@ Exit: adj_close is below the lowest adj_low of the previous m days.
 today's own high would make a close above that high impossible. Using only
 earlier rows keeps the flag knowable at today's close.
 
+Entries are states, not one-off events: the flag fires on every day the
+condition holds, so after an exit the engine can re-enter the next day while
+the state still holds. Each re-entry pays fees again and counts as a new trade.
+
 Grid (12 sets): n in 10, 20, 40, 55 (two weeks to the classic 55-day turtle
 breakout), m in 5, 10, 20 (tight to loose exit).
 """
