@@ -7,8 +7,9 @@ happened:
 
 1. Each out-of-sample trade (not "open_at_end") gets a random fill day in the
    same test years, keeping its realised holding length in trading rows.
-   "The same test years" = the strategy's whole out-of-sample window, from
-   1 January of its first test year to the end of the data.
+   "The same test years" = the run's whole out-of-sample window, from
+   1 January of the first test fold to the end of the data. It is one window
+   for every strategy, the same rule fct_strategy_performance uses.
 2. The random trades are placed so they never overlap (one position at a
    time), so every real trade gets a random twin. They then go through the
    real engine and meet the same fill rules: ARA no-fill, liquidity, whole
@@ -121,17 +122,19 @@ def chance_baseline(
     repeats: int = 20,
     *,
     data_end: date,
+    first_test_year: int,
 ) -> pd.DataFrame:
-    """Pairs qualifying by chance, per strategy and repeat (seed = repeat)."""
+    """Pairs qualifying by chance, per strategy and repeat (seed = repeat).
+
+    `first_test_year` is the first numeric fold of the run (see
+    walkforward.first_test_year): the window starts on 1 January of it for
+    every strategy, even one that only began trading in a later fold.
+    """
     data_end = as_date(data_end)
     prices = ensure_python_dates(prices)
     closed = trades[trades["exit_reason"] != "open_at_end"]
-    # The window comes from ALL of a strategy's trades (open_at_end included:
-    # it was still an out-of-sample year); the pairs below use closed trades.
-    window_start = {
-        s: date(min(int(f) for f in group["fold"] if f != "live"), 1, 1)
-        for s, group in trades.groupby("strategy")
-    }
+    window_start = date(first_test_year, 1, 1)
+    strategies = sorted(trades["strategy"].unique())
     # Fixed order (strategy, ticker, holdings) so a seed always draws the same.
     pairs = sorted(
         (strategy, ticker, sorted(group["holding_days"]))
@@ -144,7 +147,7 @@ def chance_baseline(
         random_rows = []
         for strategy, ticker, holdings in pairs:
             frame = prices[ticker]
-            draws = random_entries(frame, holdings, window_start[strategy], rng)
+            draws = random_entries(frame, holdings, window_start, rng)
             for t in simulate_random(frame, draws, rules, data_end=data_end):
                 random_rows.append(
                     {
@@ -158,7 +161,7 @@ def chance_baseline(
             random_rows, columns=["strategy", "ticker", "net_return", "exit_reason"]
         )
         qualified = qualify(random_trades).groupby("strategy")["pair_qualified"].sum()
-        for strategy in sorted(window_start):
+        for strategy in strategies:
             rows.append(
                 {
                     "strategy": strategy,

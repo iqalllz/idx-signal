@@ -349,9 +349,10 @@ def _fake_engine(monkeypatch, calls):
             + [["ma_cross", "AAAA", "open_at_end"]],
             columns=["strategy", "ticker", "exit_reason"],
         ).reindex(columns=TRADES_COLUMNS),
-        fold_params=pd.DataFrame([["ma_cross"], ["rsi"]], columns=["strategy"]).reindex(
-            columns=FOLD_PARAMS_COLUMNS
-        ),
+        fold_params=pd.DataFrame(
+            [["ma_cross", "2026"], ["rsi", "2026"], ["rsi", "live"]],
+            columns=["strategy", "fold"],
+        ).reindex(columns=FOLD_PARAMS_COLUMNS),
         skips=pd.DataFrame(columns=SKIPS_COLUMNS),
         coverage={"stocks_tested": 7},
     )
@@ -378,8 +379,15 @@ def _fake_engine(monkeypatch, calls):
     monkeypatch.setattr(
         cli,
         "chance_baseline",
-        lambda trades, prices, rules, **kw: pd.DataFrame(
-            {"strategy": ["ma_cross"] * 2, "repeat": [0, 1], "pairs_qualified": [1, 2]}
+        lambda trades, prices, rules, **kw: (
+            kw["first_test_year"] == 2026  # the first numeric fold
+            and pd.DataFrame(
+                {
+                    "strategy": ["ma_cross"] * 2,
+                    "repeat": [0, 1],
+                    "pairs_qualified": [1, 2],
+                }
+            )
         ),
     )
 

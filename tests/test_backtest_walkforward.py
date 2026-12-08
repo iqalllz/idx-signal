@@ -20,6 +20,7 @@ from idx_signal.backtest.walkforward import (
     TuneStats,
     _out_of_sample,
     choose_params,
+    first_test_year,
     folds,
     qualify,
     run_walkforward,
@@ -491,3 +492,9 @@ def test_oos_drops_and_counts_trade_open_across_new_year(rules):
 
 def test_oos_overlap_is_zero_when_the_chosen_set_never_changes(result):
     assert (result.skips["overlap"] == 0).all()
+
+
+def test_first_test_year_ignores_live_and_has_a_default():
+    fp = pd.DataFrame({"fold": ["2024", "2023", "live", "2025"]})
+    assert first_test_year(fp, default=1999) == 2023
+    assert first_test_year(pd.DataFrame({"fold": ["live"]}), default=2026) == 2026

@@ -20,7 +20,11 @@ from idx_signal.backtest.baseline import chance_baseline
 from idx_signal.backtest.data import load_companies, load_ihsg, load_prices
 from idx_signal.backtest.rules import Rules
 from idx_signal.backtest.store import write_results
-from idx_signal.backtest.walkforward import qualify, run_walkforward
+from idx_signal.backtest.walkforward import (
+    first_test_year,
+    qualify,
+    run_walkforward,
+)
 from idx_signal.coverage import coverage_report, summary
 from idx_signal.prices import backfill_prices
 from idx_signal.transform import ensure_packages, run_dbt
@@ -388,7 +392,13 @@ def backtest(
     rules = Rules.load()
     result = run_walkforward(prices, companies, rules, data_end=data_end)
     pairs = qualify(result.trades)
-    baseline = chance_baseline(result.trades, prices, rules, data_end=data_end)
+    baseline = chance_baseline(
+        result.trades,
+        prices,
+        rules,
+        data_end=data_end,
+        first_test_year=first_test_year(result.fold_params, data_end.year),
+    )
 
     con = _connect_target(target)
     try:

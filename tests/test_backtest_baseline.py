@@ -138,7 +138,9 @@ def test_simulate_random_applies_fill_rules(rules):
 def test_baseline_qualifies_profitable_liquid_pair(rules):
     prices = {"UP": rising_stock(), "THIN": rising_stock(adv20=1e6)}
     trades = pd.concat([oos_trades("s", "UP", 30, 2), oos_trades("s", "THIN", 30, 2)])
-    out = chance_baseline(trades, prices, rules, repeats=3, data_end=DATA_END)
+    out = chance_baseline(
+        trades, prices, rules, repeats=3, data_end=DATA_END, first_test_year=2023
+    )
     assert list(out.columns) == ["strategy", "repeat", "pairs_qualified"]
     # UP: every random trade makes money and fills. THIN: every buy is skipped
     # for liquidity, so luck cannot rescue it.
@@ -155,7 +157,9 @@ def test_baseline_excludes_open_at_end(rules):
             oos_trades("s", "UP", 20, 2, reason="open_at_end"),
         ]
     )
-    out = chance_baseline(trades, prices, rules, repeats=2, data_end=DATA_END)
+    out = chance_baseline(
+        trades, prices, rules, repeats=2, data_end=DATA_END, first_test_year=2023
+    )
     assert (out["pairs_qualified"] == 0).all()  # only 10 usable trades < 15
 
 
@@ -173,8 +177,28 @@ def test_baseline_is_deterministic(rules):
         prices[t] = frame
         parts += [oos_trades("s1", t, 18, 2 + i), oos_trades("s2", t, 16, 5)]
     trades = pd.concat(parts)
-    a = chance_baseline(trades, prices, rules, data_end=DATA_END)
-    b = chance_baseline(trades, prices, rules, data_end=DATA_END)
+    a = chance_baseline(trades, prices, rules, data_end=DATA_END, first_test_year=2023)
+    b = chance_baseline(trades, prices, rules, data_end=DATA_END, first_test_year=2023)
     pd.testing.assert_frame_equal(a, b)
     assert len(a) == 2 * 20 and list(a["repeat"].unique()) == list(range(20))
     assert set(a["strategy"]) == {"s1", "s2"}
+
+
+def test_baseline_window_starts_at_the_first_test_year_for_every_strategy(
+    rules, monkeypatch
+):
+    """A strategy that only traded from 2024 still gets the run's 2023 window."""
+    seen = []
+    real = random_entries
+
+    def spy(prices, holdings, window_start, rng):
+        seen.append(window_start)
+        return real(prices, holdings, window_start, rng)
+
+    monkeypatch.setattr("idx_signal.backtest.baseline.random_entries", spy)
+    prices = {"UP": rising_stock()}
+    trades = oos_trades("late", "UP", 20, 2, year=2024)
+    chance_baseline(
+        trades, prices, rules, repeats=1, data_end=DATA_END, first_test_year=2023
+    )
+    assert seen == [date(2023, 1, 1)]

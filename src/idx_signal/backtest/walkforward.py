@@ -435,6 +435,18 @@ def run_walkforward(
     )
 
 
+def first_test_year(fold_params: pd.DataFrame, default: int) -> int:
+    """First numeric fold name in `fold_params` ("live" is not a test year).
+
+    The out-of-sample window of a run starts on 1 January of this year. The
+    mart derives it the same way (SQL: min(try_cast(fold as integer))).
+    `default` is returned when there is no test fold (then there are no trades
+    either, so it is never used for a date).
+    """
+    years = [int(f) for f in fold_params["fold"] if f != "live"]
+    return min(years, default=default)
+
+
 def qualify(trades: pd.DataFrame) -> pd.DataFrame:
     """Label strategy x stock pairs and strategies as qualified or not.
 
