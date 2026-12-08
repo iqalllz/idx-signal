@@ -36,3 +36,9 @@ class Donchian(Strategy):
         entries = prices["adj_close"] > high_n
         exits = prices["adj_close"] < low_m
         return finish(entries, exits, prices)
+
+    def describe_exit(self) -> str:
+        return (
+            f"Sell when the close falls below the {self.params['m']}-day low, "
+            f"or after {self.time_stop()} trading days."
+        )

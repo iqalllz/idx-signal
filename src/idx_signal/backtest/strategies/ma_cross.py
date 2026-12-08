@@ -45,3 +45,10 @@ class MACross(Strategy):
         exits = below & ~below.shift(1, fill_value=True)
         exits &= fast.shift(1).notna() & slow.shift(1).notna()
         return finish(entries, exits, prices)
+
+    def describe_exit(self) -> str:
+        fast, slow = self.params["fast"], self.params["slow"]
+        return (
+            f"Sell when the {fast}-day MA crosses below the {slow}-day MA, "
+            f"or after {self.time_stop()} trading days."
+        )

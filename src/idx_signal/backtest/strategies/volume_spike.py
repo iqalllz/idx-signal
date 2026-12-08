@@ -42,3 +42,7 @@ class VolumeSpike(Strategy):
 
     def time_stop(self) -> int:
         return int(self.params["h"])
+
+    def describe_exit(self) -> str:
+        # No exit signal: the time stop is the whole rule.
+        return f"Sell after {self.time_stop()} trading days."
