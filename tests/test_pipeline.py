@@ -11,6 +11,10 @@ from idx_signal.prices import FetchLooksBlocked, UpdateResult
 
 LOAD = date(2026, 12, 4)
 
+# The daily build must skip the backtest models: their source tables only exist
+# after a backtest run, so on a fresh warehouse the build would fail.
+DAILY_BUILD = ["build", "--exclude", "tag:backtest"]
+
 
 @pytest.fixture
 def calls(tmp_path, monkeypatch):
@@ -72,7 +76,7 @@ def test_daily_job_runs_steps_in_order_dev(calls):
     result = _run("dev")
     assert result.success
     assert [c[0] for c in calls.log] == ["universe", "prices", "dbt"]
-    assert calls.log[-1][1:] == (["build"], "dev")
+    assert calls.log[-1][1:] == (DAILY_BUILD, "dev")
     prices_kwargs = calls.log[1][3]
     assert prices_kwargs["expected_active"] is None  # no blocking check locally
 
@@ -89,7 +93,7 @@ def test_daily_job_prod_loads_then_transforms(calls):
         "close",
         "dbt",
     ]
-    assert calls.log[-1][1:] == (["build"], "prod")
+    assert calls.log[-1][1:] == (DAILY_BUILD, "prod")
     # Today's own full loads are ignored, so a same-day re-run redoes them.
     assert calls.log[1] == ("full_before", LOAD)
     kwargs = calls.log[3][3]
@@ -203,3 +207,11 @@ def test_daily_prod_post_connect_duckdb_error_is_sanitized(calls, monkeypatch):
     assert result.output.startswith("IOException:")
     assert "super-secret-token" not in result.output
     assert len(result.output.splitlines()) == 1
+
+
+@pytest.mark.parametrize("target", ["dev", "prod"])
+def test_daily_build_excludes_backtest(calls, target):
+    assert _run(target).success
+    dbt_args = calls.log[-1][1]
+    assert dbt_args[:1] == ["build"]
+    assert dbt_args[-2:] == ["--exclude", "tag:backtest"]

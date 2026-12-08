@@ -166,10 +166,13 @@ def test_transform_runs_build_and_passes_select(tmp_path, monkeypatch):
     )
     result = runner.invoke(cli.app, ["transform", "--select", "fct_daily_price"])
     assert result.exit_code == 0, result.output
-    assert calls == ["deps", ["build", "--select", "fct_daily_price"]]
+    assert calls == [
+        "deps",
+        ["build", "--select", "fct_daily_price", "--exclude", "tag:backtest"],
+    ]
     calls.clear()
     runner.invoke(cli.app, ["transform"])
-    assert calls[-1] == ["build"]
+    assert calls[-1] == ["build", "--exclude", "tag:backtest"]
 
 
 def test_transform_exit_code_on_failure(tmp_path, monkeypatch):
@@ -228,7 +231,7 @@ def test_transform_cli_target_prod_skips_local_warehouse(monkeypatch):
     )
     result = runner.invoke(cli.app, ["transform", "--target", "prod"])
     assert result.exit_code == 0
-    assert calls == [(["build"], "prod")]
+    assert calls == [(["build", "--exclude", "tag:backtest"], "prod")]
 
 
 def test_cloud_bootstrap_missing_token_is_a_clean_error(monkeypatch):
@@ -313,7 +316,7 @@ def test_cloud_bootstrap_loads_then_builds_prod(monkeypatch):
         ("bootstrap", "FakeCon"),
         ("close",),
         ("deps",),
-        (["build"], "prod"),
+        (["build", "--exclude", "tag:backtest"], "prod"),
     ]
 
 

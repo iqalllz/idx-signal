@@ -19,3 +19,10 @@ models:
     marts:
       +materialized: table
       +schema: marts
+    # Backtest results: built only after `idx backtest` has written the
+    # backtest.* tables, so the tag keeps them out of the daily build
+    # (`dbt build --exclude tag:backtest`).
+    backtest:
+      +materialized: table
+      +schema: marts
+      +tags: ["backtest"]

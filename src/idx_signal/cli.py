@@ -190,7 +190,14 @@ def transform(
         typer.echo(f"Cannot install dbt packages (are you offline?): {error}")
         raise typer.Exit(code=1) from None
     try:
-        ok = run_dbt(["build"] + (["--select", select] if select else []), target)
+        # tag:backtest models need the backtest.* tables, which only a backtest
+        # run creates, so a plain transform must not build them.
+        ok = run_dbt(
+            ["build"]
+            + (["--select", select] if select else [])
+            + ["--exclude", "tag:backtest"],
+            target,
+        )
     except (RuntimeError, ValueError) as error:  # e.g. token missing, bad name
         typer.echo(str(error))
         raise typer.Exit(code=1) from None
@@ -287,7 +294,7 @@ def cloud_bootstrap() -> None:
         typer.echo(f"Cannot install dbt packages (are you offline?): {error}")
         raise typer.Exit(code=1) from None
     try:
-        ok = run_dbt(["build"], "prod")
+        ok = run_dbt(["build", "--exclude", "tag:backtest"], "prod")
     except (RuntimeError, ValueError) as error:
         typer.echo(str(error))
         raise typer.Exit(code=1) from None

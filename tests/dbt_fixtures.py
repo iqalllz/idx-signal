@@ -137,7 +137,8 @@ def build_raw_fixture(with_actions: bool = True) -> None:
                 "Iota Tbk",
             ],
             "sector": [None] * 9,
-            "board": ["Main", "Development", "", "Main", "Main", "Main"] + ["Main"] * 3,
+            "board": ["Main", "Development", "", "Main", "Main", "Main"]
+            + ["Main", "Main", "Akselerasi"],
             "listing_date": pd.to_datetime(
                 [
                     "2000-01-01",
