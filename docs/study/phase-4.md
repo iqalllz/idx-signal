@@ -50,18 +50,18 @@ and it uses only end-of-day prices, so it cannot see intraday moves.
 ## The real results (read this first)
 
 Run on the laptop on 2026-12-08, data to 2026-12-04: **917 stocks**, **5
-strategies**, **24,472 closed out-of-sample trades** (plus 261 still open on
-the last day, left out of every number), **3.4 minutes** of wall time. The
+strategies**, **24,378 closed out-of-sample trades** (plus 261 still open on
+the last day, left out of every number), **2.7 minutes** of wall time. The
 test years are 2023, 2024, 2025 and 2026 to date.
 
 | Strategy | Trades | Win rate | Mean net / trade | Qualifying pairs | By chance |
 |---|---|---|---|---|---|
-| bollinger | 3,478 | 54.1% | 0.8% | 0 | 0.0 |
-| donchian | 4,686 | 41.5% | 3.1% | 5 | 5.5 |
-| ma_cross | 3,001 | 39.8% | 1.8% | 0 | 0.0 |
+| bollinger | 3,477 | 54.1% | 0.8% | 0 | 0.0 |
+| donchian | 4,683 | 41.4% | 3.1% | 5 | 5.8 |
+| ma_cross | 2,999 | 39.7% | 1.8% | 0 | 0.0 |
 | rsi_reversion | 943 | 57.1% | 3.7% | 0 | 0.0 |
-| volume_spike | 12,364 | 38.8% | 0.6% | 205 | 158.7 |
-| **all** | **24,472** | | | **210** | **164.2** |
+| volume_spike | 12,276 | 38.9% | 0.6% | 206 | 153.9 |
+| **all** | **24,378** | | | **211** | **159.7** |
 
 Next to buy-and-hold, like for like (the median over stock x strategy pairs,
 each measured over the same out-of-sample window; IHSG, the index, fell 21.0%):
@@ -72,14 +72,14 @@ each measured over the same out-of-sample window; IHSG, the index, fell 21.0%):
 | donchian | -11.1% | -15.4% |
 | ma_cross | -3.7% | -17.4% |
 | rsi_reversion | +4.5% | -30.2% |
-| volume_spike | -20.4% | -16.5% |
+| volume_spike | -20.6% | -16.5% |
 
 How to read this honestly:
 
-- 210 pairs passed the qualification test, but luck alone would pass about
-  164. The surplus is small and sits entirely in `volume_spike` (205 vs 158.7).
-  `donchian` is at chance (5 vs 5.5). The other three have none, and none by
-  chance either, because their pairs rarely reach 15 trades.
+- 211 pairs passed the qualification test, but luck alone would pass about
+  160. The surplus is small and sits entirely in `volume_spike` (206 vs
+  153.9). `donchian` is at chance (5 vs 5.8). The other three have none, and
+  none by chance either, because their pairs rarely reach 15 trades.
 - The mean net return per trade is positive for every strategy (0.6% for
   `volume_spike` up to 3.1% for `donchian` and 3.7% for `rsi_reversion`), yet
   three of the five median pair returns are negative. A mean per trade and a
@@ -87,7 +87,7 @@ How to read this honestly:
   trades, and trades compound), so do not mix them up.
 - `rsi_reversion` and `bollinger` were mostly in cash (median time in market
   2.5% and 7.1%), so their small positive medians say little about skill.
-  `volume_spike` trades a lot (12,364 trades) and was in the market far more
+  `volume_spike` trades a lot (12,276 trades) and was in the market far more
   (median 23.5%), paying fees each time.
 - **The lesson: almost nothing beats luck, and that is a finding, not a
   failure.** An honest test that says "no proven edge" is worth more than a
@@ -140,8 +140,8 @@ say this plainly: verified from secondary sources, not from the exchange.
 filter cost about 400 microseconds each; a full run makes millions of lookups.
 `Rules.__init__` now splits the rows once into plain tuples and `_value`
 remembers each (rule, day)'s price bands in a dictionary; measured during
-development, a lookup dropped to about 1 microsecond. That is what lets a full run finish in about 3.5 minutes
-locally.
+development, a lookup dropped to about 1 microsecond. That is what lets a full
+run finish in about 3 minutes locally.
 
 ### `data.py` (reading the marts)
 
@@ -282,10 +282,10 @@ the set chosen for Y-1 may differ, so that position may belong to another set
 or never have been opened. The one-position rule is enforced across the
 stitched sequence: if a Y-1 trade is still open when a new entry of Y's set
 fires in the same stock, the new trade is dropped and counted as `overlap` in
-the skips table (on the real run, 85 trades, mostly volume_spike). The reverse
-case, a phantom Y-1 position blocking an early-Y entry, is not corrected. A trade still open on the last data day is closed there
-and flagged `open_at_end`; it is shown but left out of every number (it has no
-real exit).
+the skips table (on the real run, 94 trades, 88 of them volume_spike). The
+reverse case, a phantom Y-1 position blocking an early-Y entry, is not
+corrected. A trade still open on the last data day is closed there and flagged
+`open_at_end`; it is shown but left out of every number (it has no real exit).
 
 **The `live` parameters.** Each run tunes once more on all data to the run date
 and stores the result as fold `live`; phase 5's signals will use it. Is that
@@ -388,7 +388,7 @@ never per-stock results. The token is exposed to the run step only.
 ## Try it
 
 ```
-uv run idx backtest --target dev          # about 3.5 minutes, no network
+uv run idx backtest --target dev          # about 3 minutes, no network
 uv run idx backtest-report --target dev   # then open data/reports/backtest-*.md
 ```
 
@@ -448,8 +448,8 @@ years it was tuned on, and we never do.
 For each strategy x stock pair we give the pair's trades random entry dates
 (same holding lengths, same fill rules), repeat 20 times, and count how many
 pairs "qualify" (at least 15 trades, positive mean). That is how many luck
-alone produces: 164.2 on average versus 210 real, mostly `volume_spike`
-(205 vs 158.7). Donchian was at chance (5 vs 5.5). Almost nothing beats luck.
+alone produces: 159.7 on average versus 211 real, mostly `volume_spike`
+(206 vs 153.9). Donchian was at chance (5 vs 5.8). Almost nothing beats luck.
 
 **7. What is survivorship bias, and how big is it here?**
 Testing only companies that still exist, so the losers that vanished are
@@ -471,7 +471,7 @@ five regimes since late 2021 (7%, 15%, symmetric, 15%, 7%), so they are dated ro
 in a seed file with a check that there are no gaps or overlaps. The sources are
 news sites because idx.co.id blocks automated access.
 
-**10. How did you make a 3.5-minute run out of something that was too slow?**
+**10. How did you make a 3-minute run out of something that was too slow?**
 The rules lookup was the hot spot: a pandas filter at about 400
 microseconds, called millions of times. Splitting the table into plain
 tuples once and caching each day's price bands brought it to about 1

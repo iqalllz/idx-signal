@@ -249,7 +249,7 @@ after costs) with random entry dates. A pair only **may signal** (the flag
 positive overall.
 
 ```
-uv run idx backtest --target dev          # engine + results + dbt marts, about 3.5 min
+uv run idx backtest --target dev          # engine + results + dbt marts, about 3 min
 uv run idx backtest-report --target dev   # writes data/reports/backtest-YYYY-MM.md
 ```
 
@@ -263,9 +263,9 @@ The monthly workflow `.github/workflows/monthly-backtest.yml` runs
 demand; its summary shows counts only. It shares a concurrency group with
 `daily.yml`.
 
-Real run on 2026-12-08 (data to 2026-12-04): 917 stocks, 24,472 closed
-out-of-sample trades, 210 qualifying pairs against 164.2 expected by chance
-(`volume_spike` 205 vs 158.7, `donchian` 5 vs 5.5, the rest none). Almost
+Real run on 2026-12-08 (data to 2026-12-04): 917 stocks, 24,378 closed
+out-of-sample trades, 211 qualifying pairs against 159.7 expected by chance
+(`volume_spike` 206 vs 153.9, `donchian` 5 vs 5.8, the rest none). Almost
 nothing beats luck. Survivorship bias is large (prices for 1 delisted stock,
 none for 31), so results are biased upward. Not investment advice.
 
