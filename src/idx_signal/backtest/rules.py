@@ -12,7 +12,7 @@ Terms: ARA / ARB = auto-rejection above / below; IDX rejects any order beyond
 """
 
 import math
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Literal
 
@@ -45,6 +45,30 @@ def round_to_tick(price: float, direction: Literal["down", "up"]) -> float:
     return float(steps * tick)
 
 
+def _check_tiling(df: pd.DataFrame) -> None:
+    """Fail loudly at load time if a rule has a gap, an overlap or no open end.
+
+    For each (rule, board, price band) the date ranges must follow each other
+    day by day, and the last must be open-ended. Catching this once on load is
+    better than a ValueError in the middle of a backtest or the monthly job.
+    """
+    keys = ["rule", "board", "price_min", "price_max"]
+    for key, grp in df.groupby(keys, dropna=False):
+        rows = grp.sort_values("valid_from")
+        label = "/".join(str(k) for k in key)
+        previous_end = None
+        for start, end in zip(rows["valid_from"], rows["valid_to"]):
+            if previous_end is not None and start != previous_end + timedelta(days=1):
+                raise ValueError(
+                    f"rules table: gap or overlap before {start} for {label}"
+                )
+            previous_end = end
+        if previous_end != date.max:
+            raise ValueError(
+                f"rules table: last row for {label} must have a blank valid_to"
+            )
+
+
 class Rules:
     """The dated rules table, with lookups by day (and price band)."""
 
@@ -62,6 +86,7 @@ class Rules:
         )
         df["price_min"] = df["price_min"].fillna(0.0)
         df["price_max"] = df["price_max"].fillna(math.inf)
+        _check_tiling(df)
         return cls(df)
 
     def _value(self, rule: str, day: date, price: float = 1.0) -> float:

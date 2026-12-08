@@ -1,4 +1,6 @@
-from datetime import date
+from datetime import date, timedelta
+
+import pytest
 
 from idx_signal.backtest.rules import Rules, tick_size
 
@@ -61,3 +63,59 @@ def test_arb_depends_on_price_band():
     assert r.arb_price(10000, date(2024, 5, 2)) == 8000
     # ARA bands never changed in the period: same 35/25/20 in 2022.
     assert r.ara_price(100, date(2022, 6, 1)) == 135
+
+
+def test_latest_regimes_are_open_ended_so_2027_works():
+    r = Rules.load()
+    assert r.arb_price(1000, date(2027, 3, 1)) == 930
+    assert r.ara_price(1000, date(2027, 3, 1)) == 1250
+    assert r.buy_fee(date(2027, 3, 1)) == 0.0015
+    last = r._table.sort_values("valid_from").groupby(["rule", "price_min"]).tail(1)
+    assert (last["valid_to"] == date.max).all()
+
+
+def test_exactly_one_row_matches_everywhere():
+    r = Rules.load()
+    prices = [50, 199, 200, 200.01, 4999, 5000, 5000.01, 100000]
+    day = date(2021, 12, 1)
+    while day <= date(2027, 12, 31):
+        for p in prices:
+            r.ara_price(p, day)  # _value raises unless exactly one row matches
+            r.arb_price(p, day)
+        r.buy_fee(day)
+        r.sell_fee(day)
+        day += timedelta(days=7)
+    # Weekly steps miss regime edges, so check every boundary +/- 1 day too.
+    edges = set(r._table["valid_from"])
+    for e in edges:
+        for d in (e - timedelta(days=1), e, e + timedelta(days=1)):
+            if d >= date(2021, 12, 1):
+                for p in prices:
+                    r.arb_price(p, d)
+                    r.ara_price(p, d)
+
+
+def test_date_before_history_raises():
+    with pytest.raises(ValueError, match="expected 1"):
+        Rules.load().arb_price(1000, date(2021, 11, 30))
+
+
+def test_load_rejects_gap_in_table(tmp_path):
+    path = tmp_path / "rules.csv"
+    path.write_text(
+        "rule,valid_from,valid_to,board,price_min,price_max,value\n"
+        "buy_fee,2021-12-01,2022-12-31,*,,,0.0015\n"
+        "buy_fee,2023-02-01,,*,,,0.0015\n"
+    )
+    with pytest.raises(ValueError, match="gap or overlap"):
+        Rules.load(path)
+
+
+def test_load_rejects_missing_open_end(tmp_path):
+    path = tmp_path / "rules.csv"
+    path.write_text(
+        "rule,valid_from,valid_to,board,price_min,price_max,value\n"
+        "buy_fee,2021-12-01,2022-12-31,*,,,0.0015\n"
+    )
+    with pytest.raises(ValueError, match="blank valid_to"):
+        Rules.load(path)
