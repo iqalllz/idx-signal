@@ -28,7 +28,7 @@ def _marts(con, pairs: int = 12):
     # `pairs` qualified pairs: more than the 10 the report may list.
     rows = ", ".join(
         f"('ma_cross', 'T{i:03d}', 20, 0.5, {0.01 * (i + 1)}, 0.2, 0.1, 0.3, "
-        f"true, true, false)"
+        f"0.4, 25.0, true, true, false)"
         for i in range(pairs)
     )
     con.execute(
@@ -36,10 +36,17 @@ def _marts(con, pairs: int = 12):
         CREATE TABLE marts.fct_strategy_performance AS
         SELECT * FROM (VALUES {rows}) AS t(
             strategy, ticker, trades, win_rate, mean_net, buy_and_hold_return,
-            ihsg_return, max_drawdown, pair_qualified, strategy_qualified,
+            ihsg_return, max_drawdown, total_compounded, exposure_pct, pair_qualified, strategy_qualified,
             board_history_unknown)
         """
     )
+
+
+def _row(text: str, start: str) -> str:
+    """The one table line that begins with `start`."""
+    rows = [line for line in text.splitlines() if line.startswith(start)]
+    assert len(rows) == 1, (start, rows)
+    return rows[0]
 
 
 @pytest.fixture
@@ -78,12 +85,20 @@ def test_report_has_the_required_sections(con):
     ):
         assert heading in text
     # Pooled numbers: open_at_end excluded, so 2 closed trades, win rate 50%.
-    assert "ma_cross" in text and "50.0%" in text
+    row = _row(text, "| ma_cross | 2 |")
+    assert "| 50.0% |" in row  # win rate: one winner of two closed trades
+    assert "| 4.0% |" in row  # mean net: (10% - 2%) / 2
+    assert "| 40.0% |" in row  # median strategy return per pair
+    assert "| 20.0% |" in row  # median buy-and-hold
+    assert "| 10.0% |" in row  # IHSG
+    assert "like-for-like" in text.lower()
+    assert "not results" in text
     # forced_exit and board_history_unknown counts are stated.
     assert "forced_exit" in text
     assert "board_history_unknown" in text
-    # Chance baseline: repeats 3 and 5 average to 4.0.
-    assert "4.0" in text
+    # Chance baseline: repeats 3 and 5 average to 4.0 (the ma_cross row).
+    chance_row = _row(text, "| ma_cross | yes |")
+    assert "| 4.0 | 2 |" in chance_row
     # Parameters chosen per fold: this fold had no eligible set.
     assert "no eligible set" in text
 

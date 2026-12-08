@@ -417,9 +417,11 @@ def backtest(
 
     # Counts only: per-stock results must not appear in a public Actions log.
     chance = baseline.groupby("strategy")["pairs_qualified"].mean().sum()
+    n_open = int((result.trades["exit_reason"] == "open_at_end").sum())
+    n_closed = len(result.trades) - n_open
     line = (
         f"Backtest done: {result.fold_params['strategy'].nunique()} strategies, "
-        f"{result.coverage['stocks_tested']} stocks, {len(result.trades)} OOS trades, "
+        f"{result.coverage['stocks_tested']} stocks, {n_closed:,} closed OOS trades (+{n_open:,} still open), "
         f"{int(pairs['pair_qualified'].sum())} qualifying pairs "
         f"(chance {chance:.1f} pairs), "
         f"{(time.monotonic() - started) / 60:.1f} min."
@@ -445,6 +447,10 @@ def backtest_report(
         path = report.write_report(con, config.data_dir() / "reports")
     except report.NoResultsError as error:
         typer.echo(str(error))
+        raise typer.Exit(code=1) from None
+    except duckdb.Error as error:
+        # Class name only: a cloud driver's text is not echoed (see cloud.connect).
+        typer.echo(f"Report failed ({type(error).__name__}); details hidden.")
         raise typer.Exit(code=1) from None
     finally:
         con.close()

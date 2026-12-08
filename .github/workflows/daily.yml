@@ -26,6 +26,8 @@ permissions:
 # Never let two runs overlap (also not with the monthly backtest, which shares
 # this group); a new run waits instead of cancelling one that
 # is mid-write to MotherDuck.
+# GitHub keeps only ONE pending run per group: a newer queued run replaces an
+# older pending one (unlikely here: daily is 11:00 UTC, the backtest 13:00 UTC).
 concurrency:
   group: motherduck-writes
   cancel-in-progress: false

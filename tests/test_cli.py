@@ -345,7 +345,9 @@ def _fake_engine(monkeypatch, calls):
     ihsg = pd.DataFrame({"date": [date(2026, 1, 14), date(2026, 1, 15)]})
     result = BacktestResult(
         trades=pd.DataFrame(
-            [["ma_cross", "AAAA"]] * 3, columns=["strategy", "ticker"]
+            [["ma_cross", "AAAA", "signal"]] * 2
+            + [["ma_cross", "AAAA", "open_at_end"]],
+            columns=["strategy", "ticker", "exit_reason"],
         ).reindex(columns=TRADES_COLUMNS),
         fold_params=pd.DataFrame([["ma_cross"], ["rsi"]], columns=["strategy"]).reindex(
             columns=FOLD_PARAMS_COLUMNS
@@ -408,7 +410,9 @@ def test_backtest_dev_runs_engine_writes_then_builds_dbt(tmp_path, monkeypatch):
         (["build", "--select", "tag:backtest"], "dev"),
     ]
     line = result.output.strip().splitlines()[-1]
-    assert line.startswith("Backtest done: 2 strategies, 7 stocks, 3 OOS trades")
+    assert line.startswith(
+        "Backtest done: 2 strategies, 7 stocks, 2 closed OOS trades (+1 still open)"
+    )
     assert "2 qualifying pairs" in line
     assert "chance 1.5 pairs" in line
     assert "min" in line
@@ -422,7 +426,7 @@ def test_backtest_writes_counts_to_step_summary(tmp_path, monkeypatch):
     result = runner.invoke(cli.app, ["backtest"])
     assert result.exit_code == 0, result.output
     text = summary.read_text()
-    assert "3 OOS trades" in text
+    assert "2 closed OOS trades (+1 still open)" in text
     assert "AAAA" not in text  # counts only, never per-stock results
 
 
@@ -497,6 +501,19 @@ def test_backtest_report_writes_file_under_data_reports(tmp_path, monkeypatch):
     assert result.exit_code == 0, result.output
     assert seen["folder"] == tmp_path / "reports"
     assert "backtest-2026-01.md" in result.output
+
+
+def test_backtest_report_database_error_shows_class_only(tmp_path, monkeypatch):
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+
+    def failing(con, folder):
+        raise duckdb.IOException("HTTP error, token super-secret-token")
+
+    monkeypatch.setattr(cli.report, "write_report", failing)
+    result = runner.invoke(cli.app, ["backtest-report"])
+    assert result.exit_code == 1
+    assert "IOException" in result.output
+    assert "super-secret-token" not in result.output
 
 
 def test_backtest_report_without_results_is_a_clean_error(tmp_path, monkeypatch):

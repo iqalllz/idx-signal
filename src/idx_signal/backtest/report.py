@@ -65,15 +65,22 @@ def _pooled_section(con) -> list[str]:
         GROUP BY strategy ORDER BY strategy
         """,
     )
-    # Benchmarks come per pair; pairs that never traded would only dilute the
-    # buy-and-hold average, so it covers pairs with at least one trade.
+    # Per-pair, whole-window figures (the like-for-like comparison). Pairs that
+    # never traded would only dilute the medians, so only traded pairs count.
+    # Buy-and-hold means are dominated by a few multi-baggers, so the median
+    # leads and the mean is shown only beside it, clearly labelled.
     bench = _query(
         con,
         """
         SELECT strategy,
-               avg(buy_and_hold_return) FILTER (WHERE trades > 0) AS buy_and_hold,
+               median(total_compounded) AS strategy_median,
+               median(exposure_pct) AS exposure_median,
+               median(buy_and_hold_return) AS bh_median,
+               avg(buy_and_hold_return) AS bh_mean,
+               count(*) FILTER (WHERE buy_and_hold_return > 3.0) AS bh_over_300,
                max(ihsg_return) AS ihsg
         FROM marts.fct_strategy_performance
+        WHERE trades > 0
         GROUP BY strategy
         """,
     ).set_index("strategy")
@@ -86,7 +93,11 @@ def _pooled_section(con) -> list[str]:
                 r.trades,
                 _pct(r.win_rate),
                 _pct(r.mean_net),
-                "n/a" if b is None else _pct(b.buy_and_hold),
+                "n/a" if b is None else _pct(b.strategy_median),
+                "n/a" if b is None else f"{b.exposure_median:.1f}%",
+                "n/a" if b is None else _pct(b.bh_median),
+                "n/a" if b is None else _pct(b.bh_mean),
+                "n/a" if b is None else int(b.bh_over_300),
                 "n/a" if b is None else _pct(b.ihsg),
             ]
         )
@@ -95,9 +106,13 @@ def _pooled_section(con) -> list[str]:
         "",
         (
             "Closed trades only (positions still open on the last day are left out). "
-            "Mean net is per trade, after fees. Buy-and-hold is the average over the "
-            "stocks the strategy traded, over the same window; IHSG is the index "
-            "over that window."
+            "Like-for-like columns: median strategy return per pair (all trades "
+            "compounded over the window), median buy-and-hold per pair and IHSG "
+            "are all whole-window returns per stock, so compare those with each "
+            "other. Win rate and mean net are per-trade figures, after fees, and "
+            "are not comparable with the whole-window columns. The buy-and-hold "
+            "mean is dominated by a few multi-baggers, so read the median; "
+            "'Stocks above +300%' counts them."
         ),
         "",
         *_table(
@@ -106,7 +121,11 @@ def _pooled_section(con) -> list[str]:
                 "Trades",
                 "Win rate",
                 "Mean net / trade",
-                "Buy-and-hold (avg)",
+                "Strategy return (median per pair)",
+                "Time in market (median)",
+                "Buy-and-hold (median)",
+                "Buy-and-hold (mean)",
+                "Stocks above +300%",
                 "IHSG",
             ],
             rows,
@@ -205,11 +224,20 @@ def _params_section(con, grid_sizes: dict) -> list[str]:
         "",
         (
             "Each fold tunes on earlier data only. Sets tried is the size of the "
-            "grid: the more sets tried, the more luck can look like skill."
+            "grid: the more sets tried, the more luck can look like skill. "
+            "The tuning columns are in-sample (the data the set was picked on), "
+            "so they are not results."
         ),
         "",
         *_table(
-            ["Strategy", "Fold", "Chosen set", "Eligible", "Tune trades", "Tune mean"],
+            [
+                "Strategy",
+                "Fold",
+                "Chosen set",
+                "Eligible",
+                "In-sample (tuning) trades",
+                "In-sample (tuning) mean",
+            ],
             rows,
         ),
         "",
