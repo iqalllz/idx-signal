@@ -80,13 +80,15 @@ How to read this honestly:
   164. The surplus is small and sits entirely in `volume_spike` (205 vs 158.7).
   `donchian` is at chance (5 vs 5.5). The other three have none, and none by
   chance either, because their pairs rarely reach 15 trades.
-- Per trade the strategies look slightly positive (the mean net column), yet
-  the typical stock-strategy pair did badly in a falling market. Averages of
-  trades are pulled up by a few big winners; the median pair is what a typical
-  stock experienced.
-- `volume_spike` trades a lot (12,364 trades) and holds for a large share of
-  the time (median 23.5% in the market), so it mostly rode the same fall as
-  the stocks and paid fees on top.
+- The mean net return per trade is positive for every strategy (0.6% for
+  `volume_spike` up to 3.1% for `donchian` and 3.7% for `rsi_reversion`), yet
+  three of the five median pair returns are negative. A mean per trade and a
+  median per pair measure different things (a mean can be moved by a few large
+  trades, and trades compound), so do not mix them up.
+- `rsi_reversion` and `bollinger` were mostly in cash (median time in market
+  2.5% and 7.1%), so their small positive medians say little about skill.
+  `volume_spike` trades a lot (12,364 trades) and was in the market far more
+  (median 23.5%), paying fees each time.
 - **The lesson: almost nothing beats luck, and that is a finding, not a
   failure.** An honest test that says "no proven edge" is worth more than a
   flattering one. This is exactly what the chance baseline was built to show.
@@ -137,8 +139,8 @@ say this plainly: verified from secondary sources, not from the exchange.
 **Speed.** The engine asks for a rule several times per trade, and a pandas
 filter cost about 400 microseconds each; a full run makes millions of lookups.
 `Rules.__init__` now splits the rows once into plain tuples and `_value`
-remembers each (rule, day)'s price bands in a dictionary, so a lookup costs
-about 1 microsecond. That is what lets a full run finish in about 3.5 minutes
+remembers each (rule, day)'s price bands in a dictionary; measured during
+development, a lookup dropped to about 1 microsecond. That is what lets a full run finish in about 3.5 minutes
 locally.
 
 ### `data.py` (reading the marts)
@@ -146,7 +148,7 @@ locally.
 `load_prices` reads `marts.fct_daily_price` in one query and splits it into one
 DataFrame per stock (the index is excluded; it is never traded).
 `load_ihsg` gives the index for the benchmark. `load_companies` adds
-`board_history_unknown`. It also computes `adv20`, the 20-day average daily
+`board_history_unknown`. `load_prices` also computes `adv20`, the 20-day average daily
 value traded, with a backward-looking `rolling` window, so it cannot see the
 future.
 
@@ -203,10 +205,12 @@ values were chosen.
 
 Things worth knowing for each file:
 
-- Moving averages, Bollinger bands and the Donchian channel use `shift(1)`
-  where needed so that "yesterday" really is row t-1. Donchian compares today's
-  close with the highs of the **previous** n days; including today's own high
-  would make a breakout impossible.
+- Only `donchian` shifts its window by one row: it compares today's close
+  with the highs of the **previous** n days, because including today's own
+  high would make a breakout impossible. The cross rules (`ma_cross`,
+  `rsi_reversion`) compare today with yesterday (`shift(1)`), and the moving
+  averages and Bollinger bands include today's close, which is known at the
+  close. `volume_spike` excludes today from its 20-day volume average.
 - `rsi_reversion` uses Wilder's smoothing (`ewm(alpha=1/n)`), seeded with the
   first change; early values differ slightly from TA-Lib.
 - **State-based entries.** `bollinger`, `donchian` and `volume_spike` fire on
@@ -359,8 +363,8 @@ never per-stock results. The token is exposed to the run step only.
 - **The 2023 fold** tunes on about a year of data (above).
 - **ARA/ARB** history comes from secondary sources, and the Rp1-10 fixed limit
   since 2026-09-28 is not modelled.
-- **Four test years** in one falling market (IHSG -21%): the results say little
-  about a rising one.
+- **Four test years**, a window in which the index fell 21% overall: the
+  results say little about other market conditions.
 - **Trying many things.** 60 parameter sets x 917 stocks were tried; the more
   you try, the more luck looks like skill. That is why the chance baseline
   exists and why the report prints the number of sets tried.
@@ -392,10 +396,11 @@ each test is a tiny trade you can check on paper.
 ## Interview questions
 
 **1. Why did you write your own backtester instead of using backtrader or vectorbt?**
-IDX has rules those libraries do not model: the changing ARA/ARB limits, tick
-sizes, 100-share lots, a liquidity cap and sells that cannot fill at the lower
-limit. Writing it myself meant I could defend every line and every number. The
-cost is that I had to test it carefully (hand-computed fixtures).
+Those libraries do not model IDX rules out of the box (changing ARA/ARB
+limits, ticks, 100-share lots, a liquidity cap, sells that cannot fill at the
+lower limit), though custom code could add them. My reasons: every line is
+small enough to test and explain, and the dated rules live as data in a seed
+file. The cost is that I had to test it carefully (hand-computed fixtures).
 
 **2. What is look-ahead bias and how do you prevent it?**
 Using information that was not available at the time of the decision. A signal
