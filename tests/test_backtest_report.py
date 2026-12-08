@@ -1,0 +1,109 @@
+"""Tests for the backtest report: rendered from a tiny hand-made warehouse."""
+
+from datetime import date
+
+import duckdb
+import pytest
+from test_backtest_store import make_baseline, make_result
+
+from idx_signal.backtest import report, store
+
+DISCLAIMER = "Strategy output based on past data, not investment advice."
+
+
+def _marts(con, pairs: int = 12):
+    """Stand-ins for the two dbt marts the report reads (made by hand here)."""
+    con.execute("CREATE SCHEMA IF NOT EXISTS marts")
+    con.execute(
+        """
+        CREATE TABLE marts.fct_backtest_trade AS
+        SELECT strategy, ticker, exit_reason, net_return, board_history_unknown
+        FROM (VALUES
+            ('ma_cross', 'AAAA', 'signal', 0.10, false),
+            ('ma_cross', 'AAAA', 'forced_exit', -0.02, false),
+            ('ma_cross', 'BBBB', 'open_at_end', 0.50, true)
+        ) AS t(strategy, ticker, exit_reason, net_return, board_history_unknown)
+        """
+    )
+    # `pairs` qualified pairs: more than the 10 the report may list.
+    rows = ", ".join(
+        f"('ma_cross', 'T{i:03d}', 20, 0.5, {0.01 * (i + 1)}, 0.2, 0.1, 0.3, "
+        f"true, true, false)"
+        for i in range(pairs)
+    )
+    con.execute(
+        f"""
+        CREATE TABLE marts.fct_strategy_performance AS
+        SELECT * FROM (VALUES {rows}) AS t(
+            strategy, ticker, trades, win_rate, mean_net, buy_and_hold_return,
+            ihsg_return, max_drawdown, pair_qualified, strategy_qualified,
+            board_history_unknown)
+        """
+    )
+
+
+@pytest.fixture
+def con():
+    connection = duckdb.connect(":memory:")
+    store.write_results(
+        connection,
+        make_result(),
+        make_baseline(),
+        git_commit="abc1234",
+        data_end=date(2026, 1, 15),
+    )
+    _marts(connection)
+    yield connection
+    connection.close()
+
+
+def test_report_month_comes_from_data_end(con):
+    month, _ = report.build_report(con)
+    assert month == "2026-01"
+
+
+def test_report_has_the_required_sections(con):
+    _, text = report.build_report(con)
+    assert DISCLAIMER in text
+    # Survivorship wording from the parent spec, with the actual counts.
+    assert "results are biased upward" in text
+    assert "delisted stocks are missing" in text
+    for heading in (
+        "Pooled out-of-sample results",
+        "Qualifying pairs versus chance",
+        "Parameters chosen per fold",
+        "Skipped signals",
+        "Coverage and survivorship",
+        "Top 10 qualifying pairs",
+    ):
+        assert heading in text
+    # Pooled numbers: open_at_end excluded, so 2 closed trades, win rate 50%.
+    assert "ma_cross" in text and "50.0%" in text
+    # forced_exit and board_history_unknown counts are stated.
+    assert "forced_exit" in text
+    assert "board_history_unknown" in text
+    # Chance baseline: repeats 3 and 5 average to 4.0.
+    assert "4.0" in text
+    # Parameters chosen per fold: this fold had no eligible set.
+    assert "no eligible set" in text
+
+
+def test_report_lists_at_most_ten_pairs(con):
+    _, text = report.build_report(con)
+    listed = [line for line in text.splitlines() if line.startswith("| T0")]
+    assert len(listed) == 10
+    # Best first: the highest mean net return is T011.
+    assert listed[0].startswith("| T011")
+
+
+def test_report_without_results_is_a_clear_error():
+    empty = duckdb.connect(":memory:")
+    with pytest.raises(report.NoResultsError, match="idx backtest"):
+        report.build_report(empty)
+
+
+def test_write_report_creates_folder_and_file(con, tmp_path):
+    target = tmp_path / "reports"  # does not exist yet
+    path = report.write_report(con, target)
+    assert path == target / "backtest-2026-01.md"
+    assert DISCLAIMER in path.read_text(encoding="utf-8")

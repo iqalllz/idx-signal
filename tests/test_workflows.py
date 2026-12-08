@@ -58,7 +58,7 @@ def test_daily_schedule_and_dispatch():
 def test_daily_least_privilege_and_concurrency():
     wf = load("daily.yml")
     assert wf["permissions"] == {"contents": "read"}
-    assert wf["concurrency"]["group"] == "daily"
+    assert wf["concurrency"]["group"] == "motherduck-writes"
     assert wf["concurrency"]["cancel-in-progress"] is False
     assert wf["jobs"]["run"]["timeout-minutes"] == 45
 
@@ -109,3 +109,39 @@ def test_gitignore_blocks_key_files():
 def test_daily_pins_existing_setup_uv_release():
     uses = [s["uses"] for s in steps(load("daily.yml"), "run") if "uses" in s]
     assert "astral-sh/setup-uv@v10.4.2" in uses
+
+
+def test_monthly_backtest_schedule_and_shared_concurrency():
+    wf = load("monthly-backtest.yml")
+    on = triggers(wf)
+    assert on["schedule"] == [{"cron": "0 13 1 * *"}]
+    assert "workflow_dispatch" in on
+    assert wf["permissions"] == {"contents": "read"}
+    # Same group as daily.yml: the two never write to MotherDuck at once.
+    assert wf["concurrency"] == load("daily.yml")["concurrency"]
+    assert wf["jobs"]["run"]["timeout-minutes"] == 45
+
+
+def test_monthly_backtest_token_only_on_run_step_and_pins():
+    text = (WORKFLOWS / "monthly-backtest.yml").read_text()
+    wf = load("monthly-backtest.yml")
+    run = [s for s in steps(wf, "run") if s.get("name") == "Run monthly backtest"]
+    assert len(run) == 1
+    assert run[0]["run"] == "uv run idx backtest --target prod"
+    assert run[0]["env"] == {"MOTHERDUCK_TOKEN": "${{ secrets.MOTHERDUCK_TOKEN }}"}
+    assert "env" not in wf
+    assert "env" not in wf["jobs"]["run"]
+    assert all("env" not in s for s in steps(wf, "run") if s is not run[0])
+    assert text.count("secrets.") == text.count("${{ secrets.MOTHERDUCK_TOKEN }}")
+    uses = [s["uses"] for s in steps(wf, "run") if "uses" in s]
+    assert "actions/checkout@v7" in uses
+    assert "astral-sh/setup-uv@v10.4.2" in uses
+    assert "uv sync --locked" in run_lines(wf, "run")
+    last = steps(wf, "run")[-1]
+    assert last["if"] == "failure()"
+    assert "$GITHUB_STEP_SUMMARY" in last["run"]
+
+
+def test_reports_folder_is_git_ignored():
+    # data/ is ignored, so data/reports/ (private results) can never be committed.
+    assert "data/" in (ROOT / ".gitignore").read_text().splitlines()

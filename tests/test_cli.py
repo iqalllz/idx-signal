@@ -4,7 +4,7 @@ import duckdb
 import pandas as pd
 from typer.testing import CliRunner
 
-from idx_signal import cli, config, storage
+from idx_signal import cli, config, storage, warehouse
 
 runner = CliRunner()
 
@@ -327,4 +327,181 @@ def test_cloud_bootstrap_bad_database_name_is_a_clean_error(monkeypatch):
     assert result.exit_code == 1
     assert "MOTHERDUCK_DATABASE" in result.output
     assert len(result.output.strip().splitlines()) == 1
+    assert "Traceback" not in result.output
+
+
+# ---- idx backtest / idx backtest-report ----
+
+
+def _fake_engine(monkeypatch, calls):
+    """Replace the data loaders, engine and dbt with recorders."""
+    from idx_signal.backtest.walkforward import (
+        FOLD_PARAMS_COLUMNS,
+        SKIPS_COLUMNS,
+        TRADES_COLUMNS,
+        BacktestResult,
+    )
+
+    ihsg = pd.DataFrame({"date": [date(2026, 1, 14), date(2026, 1, 15)]})
+    result = BacktestResult(
+        trades=pd.DataFrame(
+            [["ma_cross", "AAAA"]] * 3, columns=["strategy", "ticker"]
+        ).reindex(columns=TRADES_COLUMNS),
+        fold_params=pd.DataFrame([["ma_cross"], ["rsi"]], columns=["strategy"]).reindex(
+            columns=FOLD_PARAMS_COLUMNS
+        ),
+        skips=pd.DataFrame(columns=SKIPS_COLUMNS),
+        coverage={"stocks_tested": 7},
+    )
+    monkeypatch.setattr(cli, "load_prices", lambda con: {"AAAA": 1})
+    monkeypatch.setattr(cli, "load_ihsg", lambda con: ihsg)
+    monkeypatch.setattr(cli, "load_companies", lambda con: "companies")
+
+    def fake_walkforward(prices, companies, rules, **kwargs):
+        calls.append(("walkforward", kwargs["data_end"]))
+        return result
+
+    monkeypatch.setattr(cli, "run_walkforward", fake_walkforward)
+    monkeypatch.setattr(
+        cli,
+        "qualify",
+        lambda trades: pd.DataFrame(
+            {
+                "strategy": ["ma_cross"] * 3,
+                "ticker": ["A", "B", "C"],
+                "pair_qualified": [True, True, False],
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        cli,
+        "chance_baseline",
+        lambda trades, prices, rules, **kw: pd.DataFrame(
+            {"strategy": ["ma_cross"] * 2, "repeat": [0, 1], "pairs_qualified": [1, 2]}
+        ),
+    )
+
+    def fake_write(con, result, baseline, *, git_commit, data_end):
+        calls.append(("write", git_commit, data_end))
+        return "run-id"
+
+    monkeypatch.setattr(cli, "write_results", fake_write)
+    monkeypatch.setattr(cli, "ensure_packages", lambda: calls.append(("deps",)))
+    monkeypatch.setattr(
+        cli, "run_dbt", lambda args, target="dev": calls.append((args, target)) or True
+    )
+
+
+def test_backtest_dev_runs_engine_writes_then_builds_dbt(tmp_path, monkeypatch):
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("GITHUB_SHA", "deadbeef")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    calls = []
+    _fake_engine(monkeypatch, calls)
+    result = runner.invoke(cli.app, ["backtest"])
+    assert result.exit_code == 0, result.output
+    # data_end is the last IHSG date; the commit comes from $GITHUB_SHA.
+    assert calls == [
+        ("walkforward", date(2026, 1, 15)),
+        ("write", "deadbeef", date(2026, 1, 15)),
+        ("deps",),
+        (["build", "--select", "tag:backtest"], "dev"),
+    ]
+    line = result.output.strip().splitlines()[-1]
+    assert line.startswith("Backtest done: 2 strategies, 7 stocks, 3 OOS trades")
+    assert "2 qualifying pairs" in line
+    assert "chance 1.5 pairs" in line
+    assert "min" in line
+
+
+def test_backtest_writes_counts_to_step_summary(tmp_path, monkeypatch):
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    _fake_engine(monkeypatch, [])
+    result = runner.invoke(cli.app, ["backtest"])
+    assert result.exit_code == 0, result.output
+    text = summary.read_text()
+    assert "3 OOS trades" in text
+    assert "AAAA" not in text  # counts only, never per-stock results
+
+
+def test_backtest_dbt_failure_exits_nonzero(tmp_path, monkeypatch):
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    _fake_engine(monkeypatch, [])
+    monkeypatch.setattr(cli, "run_dbt", lambda args, target="dev": False)
+    result = runner.invoke(cli.app, ["backtest"])
+    assert result.exit_code == 1
+    assert "dbt build failed" in result.output
+
+
+def test_backtest_prod_missing_token_is_a_clean_error(monkeypatch):
+    monkeypatch.delenv("IDX_CLOUD_PATH", raising=False)
+    monkeypatch.delenv("MOTHERDUCK_TOKEN", raising=False)
+
+    def must_not_run(*args, **kwargs):
+        raise AssertionError("must stop before any engine work")
+
+    monkeypatch.setattr(cli, "run_walkforward", must_not_run)
+    monkeypatch.setattr(cli, "run_dbt", must_not_run)
+    result = runner.invoke(cli.app, ["backtest", "--target", "prod"])
+    assert result.exit_code == 1
+    assert "MOTHERDUCK_TOKEN" in result.output
+    assert "Traceback" not in result.output
+
+
+def test_backtest_prod_connection_error_hides_token(monkeypatch):
+    monkeypatch.setenv("MOTHERDUCK_TOKEN", "super-secret-token")
+    monkeypatch.delenv("IDX_CLOUD_PATH", raising=False)
+
+    def refused(*args, **kwargs):
+        raise duckdb.IOException("Failed (token super-secret-token)")
+
+    monkeypatch.setattr(cli.cloud.duckdb, "connect", refused)
+    result = runner.invoke(cli.app, ["backtest", "--target", "prod"])
+    assert result.exit_code == 1
+    assert "super-secret-token" not in result.output
+    assert "Traceback" not in result.output
+
+
+def test_backtest_bad_target_is_rejected():
+    result = runner.invoke(cli.app, ["backtest", "--target", "staging"])
+    assert result.exit_code != 0
+
+
+def test_git_commit_prefers_env_and_never_fails(monkeypatch):
+    monkeypatch.setenv("GITHUB_SHA", "abc")
+    assert cli._git_commit() == "abc"
+    monkeypatch.delenv("GITHUB_SHA")
+
+    def no_git(*args, **kwargs):
+        raise FileNotFoundError("git")
+
+    monkeypatch.setattr(cli.subprocess, "run", no_git)
+    assert cli._git_commit() == "unknown"
+
+
+def test_backtest_report_writes_file_under_data_reports(tmp_path, monkeypatch):
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    con = warehouse.connect()
+    con.execute("CREATE SCHEMA backtest")
+    con.close()
+    seen = {}
+
+    def fake_write(con, folder):
+        seen["folder"] = folder
+        return folder / "backtest-2026-01.md"
+
+    monkeypatch.setattr(cli.report, "write_report", fake_write)
+    result = runner.invoke(cli.app, ["backtest-report"])
+    assert result.exit_code == 0, result.output
+    assert seen["folder"] == tmp_path / "reports"
+    assert "backtest-2026-01.md" in result.output
+
+
+def test_backtest_report_without_results_is_a_clean_error(tmp_path, monkeypatch):
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    result = runner.invoke(cli.app, ["backtest-report"])
+    assert result.exit_code == 1
+    assert "idx backtest" in result.output
     assert "Traceback" not in result.output

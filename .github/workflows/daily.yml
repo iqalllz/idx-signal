@@ -23,10 +23,11 @@ on:
 permissions:
   contents: read
 
-# Never let two runs overlap; a new run waits instead of cancelling one that
+# Never let two runs overlap (also not with the monthly backtest, which shares
+# this group); a new run waits instead of cancelling one that
 # is mid-write to MotherDuck.
 concurrency:
-  group: daily
+  group: motherduck-writes
   cancel-in-progress: false
 
 jobs:
