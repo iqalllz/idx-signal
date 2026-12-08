@@ -15,7 +15,9 @@ that raw data with dbt and builds the tables later phases read. There are no
 backtests or signals yet. **Phase 3 (automate)** runs the whole pipeline every
 weekday on GitHub Actions and stores the production data in MotherDuck (cloud
 DuckDB). Days loaded by that job exist only there; the laptop's Parquet files
-cover the data up to the one-off bootstrap.
+cover the data up to the one-off bootstrap. **Phase 4 (backtest)** tests five
+trading strategies on every stock with an in-house engine under IDX rules, and
+reports only out-of-sample results next to a luck baseline.
 
 ## Setup
 
@@ -233,6 +235,41 @@ first runs against the free monthly GitHub Actions minutes.
 The study guide, `docs/study/phase-3.md`, walks through the code, the design
 choices and queries to try.
 
+## Phase 4: backtest
+
+Phase 4 tests five strategies (moving-average cross, RSI mean reversion,
+Donchian breakout, Bollinger band, volume spike) on every IDX stock. The engine
+models fees, 100-share lots, ARA/ARB price limits that changed over time (the
+dated table is `seeds/idx_trading_rules.csv`), tick sizes, a 5% liquidity cap
+and entry at the next day's open. Parameters are tuned year by year on the
+past only (walk-forward, test years 2023 to now) and only out-of-sample trades
+are reported. A chance baseline counts how many strategy x stock pairs would
+"qualify" with random entry dates.
+
+```
+uv run idx backtest --target dev          # engine + results + dbt marts, about 3.5 min
+uv run idx backtest-report --target dev   # writes data/reports/backtest-YYYY-MM.md
+```
+
+`--target prod` does the same against MotherDuck (needs `MOTHERDUCK_TOKEN`).
+`idx backtest` writes the `backtest.*` tables and the dbt marts
+`marts.fct_backtest_trade` and `marts.fct_strategy_performance`. The report is
+git-ignored (it has per-stock results). Close other DuckDB sessions first.
+
+The monthly workflow `.github/workflows/monthly-backtest.yml` runs
+`idx backtest --target prod` on the 1st of each month at 13:00 UTC and on
+demand; its summary shows counts only. It shares a concurrency group with
+`daily.yml`.
+
+Real run on 2026-12-08 (data to 2026-12-04): 917 stocks, 24,472 closed
+out-of-sample trades, 210 qualifying pairs against 164.2 expected by chance
+(`volume_spike` 205 vs 158.7, `donchian` 5 vs 5.5, the rest none). Almost
+nothing beats luck. Survivorship bias is large (prices for 1 delisted stock,
+none for 31), so results are biased upward. Not investment advice.
+
+The study guide, `docs/study/phase-4.md`, walks through the code, the design
+decisions, the known limits and interview questions.
+
 ## Architecture (Phase 1)
 
 ```
@@ -296,6 +333,8 @@ empty (31 delisted + 27 listed). See `docs/sources.md` for the full results.
 - `docs/study/phase-2.md`: the same for the dbt models and marts.
 - `docs/study/phase-3.md`: the same for the daily pipeline, the workflows and
   MotherDuck.
+- `docs/study/phase-4.md`: the same for the backtest engine, walk-forward
+  testing and the chance baseline.
 - `docs/setup/motherduck.md`: the one-off MotherDuck and GitHub setup.
 - `docs/sources.md`: what was probed, what is blocked, and the real backfill
   results.
