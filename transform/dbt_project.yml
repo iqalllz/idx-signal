@@ -31,3 +31,10 @@ models:
       +materialized: table
       +schema: marts
       +tags: ["backtest"]
+    # Live signals: built only by the evening signal step, after it has written
+    # signals.positions (`dbt build --select tag:signals`); every other build
+    # adds `--exclude tag:signals`.
+    signals:
+      +materialized: table
+      +schema: marts
+      +tags: ["signals"]

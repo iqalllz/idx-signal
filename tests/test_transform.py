@@ -43,7 +43,9 @@ def built_warehouse(tmp_path_factory):
         build_raw_fixture()
         ensure_packages()
         # The daily build: it must work with no backtest tables in the warehouse.
-        assert run_dbt(["build", "--exclude", "tag:backtest"])
+        assert run_dbt(
+            ["build", "--exclude", "tag:backtest", "--exclude", "tag:signals"]
+        )
         # target/ is shared and overwritten by later dbt runs, so read it now.
         results = json.loads((PROJECT_DIR / "target" / "run_results.json").read_text())
         TEST_RESULTS.clear()

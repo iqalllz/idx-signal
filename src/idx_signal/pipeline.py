@@ -111,9 +111,12 @@ def transform_op(context: OpExecutionContext, update, loaded):
         finally:
             con.close()  # dbt opens the same file next
     transform.ensure_packages()
-    # The backtest models read tables that only exist after a backtest run;
-    # on a fresh warehouse the daily build would fail without this exclusion.
-    if not transform.run_dbt(["build", "--exclude", "tag:backtest"], target):
+    # The backtest and signals models read tables that only exist after a
+    # backtest run / the evening signal step; on a fresh warehouse the daily
+    # build would fail without these exclusions.
+    if not transform.run_dbt(
+        ["build", "--exclude", "tag:backtest", "--exclude", "tag:signals"], target
+    ):
         raise RuntimeError("dbt build failed: see the dbt output above")
     return "dbt build succeeded"
 

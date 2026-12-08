@@ -1,0 +1,47 @@
+version: 2
+
+# Table written by Python (idx_signal.signals), not by dbt. No tests on the
+# source: `dbt build` runs source tests too, and every build except the evening
+# signal step excludes tag:signals because this table may not exist yet.
+sources:
+  - name: signals
+    description: Live signal state, written by the evening signal step.
+    schema: signals
+    tables:
+      - name: positions
+        description: >
+          One row per entry signal, replaced in full on every run. Columns are
+          POSITION_COLUMNS in src/idx_signal/signals/replay.py.
+
+models:
+  - name: fct_signal
+    description: >
+      One row per entry signal with its lifecycle status, the company name and
+      board, the position size in rupiah and how the position is doing. Built
+      only by the evening signal step (`dbt build --select tag:signals`); every
+      other build skips it.
+    columns:
+      - name: signal_id
+        data_tests: [unique, not_null]
+      - name: status
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [signalled, not_filled, open, exit_signalled, closed]
+      - name: company_name
+        description: Company name from dim_company (NULL when unknown).
+      - name: board
+        description: Current board from dim_company (NULL when unknown).
+      - name: position_value_idr
+        description: shares x entry_price; NULL until the position has an entry.
+      - name: last_close
+        description: Latest traded close of the ticker in fct_daily_price.
+      - name: return_to_date
+        description: >
+          Closed: net_return (after both fees). Open or exit_signalled: latest
+          adjusted close / adjusted open on the entry day - 1, before fees (fees
+          are not deducted until the position closes). NULL otherwise.
+      - name: days_held
+        description: >
+          Closed: holding_days. Open or exit_signalled: trading days after the
+          entry day up to the latest trading day. NULL otherwise.
