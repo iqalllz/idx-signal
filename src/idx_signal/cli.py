@@ -4,6 +4,7 @@ Each command is a thin wrapper that wires config and dates to a module
 function, so the logic stays testable without going through the CLI.
 """
 
+import contextlib
 import os
 import subprocess
 import time
@@ -27,6 +28,8 @@ from idx_signal.backtest.walkforward import (
 )
 from idx_signal.coverage import coverage_report, summary
 from idx_signal.prices import backfill_prices
+from idx_signal.signals.snapshot import build_snapshot
+from idx_signal.signals.store import write_snapshot
 from idx_signal.transform import ensure_packages, run_dbt
 from idx_signal.universe import (
     SEEDS_DIR,
@@ -400,16 +403,33 @@ def backtest(
         first_test_year=first_test_year(result.fold_params, data_end.year),
     )
 
+    # Built before connecting: the snapshot is written in the same
+    # transaction as the backtest tables, so both change or neither does.
+    snapshot = build_snapshot(result.trades, result.fold_params, companies, data_end)
+    kept = []  # one entry if write_snapshot refused (digests already used it)
+
+    def write_the_snapshot(connection, run_id):
+        if not write_snapshot(connection, snapshot, run_id, data_end=data_end):
+            kept.append(True)
+
     con = _connect_target(target)
     try:
         write_results(
-            con, result, baseline, git_commit=_git_commit(), data_end=data_end
+            con,
+            result,
+            baseline,
+            git_commit=_git_commit(),
+            data_end=data_end,
+            before_commit=write_the_snapshot,
         )
     except duckdb.Error as error:
         typer.echo(f"Writing results failed ({type(error).__name__}); details hidden.")
         raise typer.Exit(code=1) from None
     finally:
         con.close()  # dbt opens the same database next
+
+    if kept:
+        typer.echo(f"Snapshot for {data_end} kept: digests already used it.")
 
     try:
         ensure_packages()
@@ -465,3 +485,46 @@ def backtest_report(
     finally:
         con.close()
     typer.echo(f"Wrote {path}")
+
+
+@app.command("signals-snapshot")
+def signals_snapshot(
+    target: Annotated[
+        str, typer.Option(help="dev (local DuckDB) or prod (MotherDuck).")
+    ] = "dev",
+) -> None:
+    """Rebuild the signals snapshot from the stored backtest (no new backtest)."""
+    if target not in ("dev", "prod"):
+        raise typer.BadParameter("--target must be dev or prod")
+    con = _connect_target(target)
+    try:
+        trades = con.execute("SELECT * FROM backtest.trades").df()
+        fold_params = con.execute("SELECT * FROM backtest.fold_params").df()
+        run_id, data_end = con.execute(
+            "SELECT run_id, data_end FROM backtest.runs"
+        ).fetchone()
+        companies = load_companies(con)
+        snapshot = build_snapshot(trades, fold_params, companies, data_end)
+        # Same BEGIN/COMMIT/ROLLBACK as write_results: write_snapshot leaves
+        # the transaction to its caller.
+        con.execute("BEGIN TRANSACTION")
+        try:
+            written = write_snapshot(con, snapshot, run_id, data_end=data_end)
+            con.execute("COMMIT")
+        except BaseException:
+            with contextlib.suppress(Exception):
+                con.execute("ROLLBACK")
+            raise
+    except (duckdb.Error, TypeError) as error:
+        # TypeError: fetchone() gave None, i.e. no backtest.runs row.
+        typer.echo(
+            f"Cannot build the snapshot ({type(error).__name__}): "
+            "run `idx backtest` first."
+        )
+        raise typer.Exit(code=1) from None
+    finally:
+        con.close()
+    if written:
+        typer.echo(f"Snapshot for {data_end}: {len(snapshot)} pairs.")
+    else:
+        typer.echo(f"Snapshot for {data_end} kept: digests already used it.")

@@ -391,9 +391,11 @@ def _fake_engine(monkeypatch, calls):
         ),
     )
 
-    def fake_write(con, result, baseline, *, git_commit, data_end):
+    def fake_write(con, result, baseline, *, git_commit, data_end, before_commit):
         calls.append(("write", git_commit, data_end))
         return "run-id"
+
+    monkeypatch.setattr(cli, "build_snapshot", lambda *args: "snapshot")
 
     monkeypatch.setattr(cli, "write_results", fake_write)
     monkeypatch.setattr(cli, "ensure_packages", lambda: calls.append(("deps",)))
@@ -554,3 +556,60 @@ def test_backtest_report_marts_from_another_run_is_a_clean_error(tmp_path, monke
     assert "different runs" in result.output
     assert "idx backtest" in result.output
     assert "Traceback" not in result.output
+
+
+def _stored_backtest(tmp_path, monkeypatch):
+    """A dev warehouse holding one backtest run and a company table."""
+    from test_backtest_store import make_baseline, make_result
+
+    from idx_signal.backtest.store import write_results
+
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    con = warehouse.connect()
+    write_results(
+        con,
+        make_result(),
+        make_baseline(),
+        git_commit="abc1234",
+        data_end=date(2026, 1, 15),
+    )
+    return con
+
+
+def test_signals_snapshot_builds_from_stored_backtest(tmp_path, monkeypatch):
+    con = _stored_backtest(tmp_path, monkeypatch)
+    con.close()
+    companies = pd.DataFrame(
+        {"ticker": ["AAAA"], "board": ["Utama"], "is_delisted": [False]}
+    )
+    monkeypatch.setattr(cli, "load_companies", lambda con: companies)
+    result = runner.invoke(cli.app, ["signals-snapshot"])
+    assert result.exit_code == 0, result.output
+    # One trade is far below the 15 a pair needs: counts only, zero pairs.
+    assert result.output.strip() == "Snapshot for 2026-01-15: 0 pairs."
+    assert "AAAA" not in result.output
+    con = warehouse.connect()
+    assert con.execute("SELECT count(*) FROM signals.snapshots").fetchone() == (0,)
+
+
+def test_signals_snapshot_without_backtest_exits_cleanly(tmp_path, monkeypatch):
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    result = runner.invoke(cli.app, ["signals-snapshot"])
+    assert result.exit_code == 1
+    assert "idx backtest" in result.output
+
+
+def test_backtest_reports_kept_snapshot_without_tickers(tmp_path, monkeypatch):
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    _fake_engine(monkeypatch, [])
+
+    def write_that_runs_the_callback(con, result, baseline, *, before_commit, **kw):
+        before_commit(con, "run-id")
+        return "run-id"
+
+    monkeypatch.setattr(cli, "write_results", write_that_runs_the_callback)
+    monkeypatch.setattr(cli, "write_snapshot", lambda *a, **kw: False)
+    result = runner.invoke(cli.app, ["backtest"])
+    assert result.exit_code == 0, result.output
+    assert "Snapshot for 2026-01-15 kept: digests already used it." in result.output
