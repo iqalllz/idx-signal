@@ -126,7 +126,9 @@ digest untrue. So:
 - **`signals.decisions`**, an **append-only** log of every entry signal and
   every exit signal a digest announced (trading date, strategy, ticker,
   snapshot, kind). Written in the same transaction as the `signals.digests`
-  row, just before sending.
+  row, right after Telegram accepted the messages *(Claude's call: if the
+  write then fails, a rerun sends a duplicate digest, which beats a logged
+  digest nobody received)*.
 - When replaying, **for days that already have a sent digest, the entry and
   exit flags come from the log**, not from recomputed indicators. Only days
   without a sent digest get freshly computed flags. Fills, ARA/ARB,
