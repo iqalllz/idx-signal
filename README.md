@@ -11,8 +11,7 @@ end to end in a job interview. The full design is in
 
 **Phase 1 (collect)** gathers the raw data (the list of tickers, daily prices,
 dividends and splits) and puts a SQL layer on top. **Phase 2 (model)** cleans
-that raw data with dbt and builds the tables later phases read. There are no
-backtests or signals yet. **Phase 3 (automate)** runs the whole pipeline every
+that raw data with dbt and builds the tables later phases read. There are no signals yet. **Phase 3 (automate)** runs the whole pipeline every
 weekday on GitHub Actions and stores the production data in MotherDuck (cloud
 DuckDB). Days loaded by that job exist only there; the laptop's Parquet files
 cover the data up to the one-off bootstrap. **Phase 4 (backtest)** tests five
@@ -244,7 +243,8 @@ dated table is `seeds/idx_trading_rules.csv`), tick sizes, a 5% liquidity cap
 and entry at the next day's open. Parameters are tuned year by year on the
 past only (walk-forward, test years 2023 to now) and only out-of-sample trades
 are reported. A chance baseline counts how many strategy x stock pairs would
-"qualify" with random entry dates.
+"qualify" (at least 15 out-of-sample trades and a positive mean net return
+after costs, with the strategy positive overall) with random entry dates.
 
 ```
 uv run idx backtest --target dev          # engine + results + dbt marts, about 3.5 min
