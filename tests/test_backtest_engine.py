@@ -1,6 +1,6 @@
 """Engine tests on tiny hand-made frames; expected numbers are worked out inline."""
 
-from datetime import date
+from datetime import date, timedelta
 
 import numpy as np
 import pandas as pd
@@ -197,8 +197,9 @@ def test_delisted_mid_hold_forced_exit(rules):
 
 
 def test_open_at_end_flag(rules):
-    # Entry row 3, data ends at row 29 before the 20-day time stop (row 23)? It
-    # does not: use a short frame so the time stop is out of reach.
+    # Entry fills on row 3. The frame has only 12 rows, so the time stop (row
+    # 23) is never reached and no exit signal fires: the position is still open
+    # when the data ends and is closed at the last row's close.
     f = make_frame(n=12, close_traded={11: 1020.0}, adj_close={11: 1020.0})
     (t,), _ = simulate(f, signals(12, 2), signals(12), rules)
     assert t.exit_reason == "open_at_end" and t.exit_idx == 11
@@ -227,3 +228,85 @@ def test_trade_dates_are_dates(rules):
     f = make_frame()
     (t,), _ = simulate(f, signals(30, 2), signals(30, 5), rules)
     assert isinstance(t.entry_date, date)
+
+
+def test_buy_at_ara_when_limit_is_rounded_down(rules):
+    # Prev close 1,003 -> raw limit 1,253.75 -> rounded DOWN to 1,250.
+    # Opening at 1,250 is the limit (no fill); 1,245 is below it (fills).
+    base = {"close_traded": {2: 1003.0}, "adj_close": {2: 1003.0}}
+    f = make_frame(open_traded={3: 1250.0}, **base)
+    trades, skips = simulate(f, signals(30, 2), signals(30, 10), rules)
+    assert trades == [] and skips.ara_no_fill == 1
+    g = make_frame(open_traded={3: 1245.0}, **base)
+    trades, skips = simulate(g, signals(30, 2), signals(30, 10), rules)
+    assert len(trades) == 1 and skips.ara_no_fill == 0
+
+
+def test_exit_signal_beats_time_stop_on_same_row(rules):
+    # time_stop=5: entry row 3 -> time stop sells at row 8. An exit signal on
+    # row 7 also sells at row 8. The documented precedence: reason "signal".
+    f = make_frame()
+    (t,), _ = simulate(f, signals(30, 2), signals(30, 7), rules, time_stop=5)
+    assert t.exit_idx == 8 and t.exit_reason == "signal"
+    assert t.exit_signal_date == f.date[7]
+
+
+def test_no_reference_close_buy_dropped(rules):
+    # Rows 0 and 1 never traded, so the fill row (1) has no earlier close to
+    # compute ARA from: dropped and counted as a no-trade day, no crash.
+    f = make_frame(
+        has_trade={0: False},
+        open_traded={0: np.nan},
+        close_traded={0: np.nan},
+    )
+    trades, skips = simulate(f, signals(30, 0), signals(30, 10), rules)
+    assert trades == [] and skips.no_trade_day == 1
+
+
+def delisted_frame():
+    """Frame that simply ends at row 10 (as load_prices returns delisted stocks)."""
+    return make_frame(n=11, close_traded={10: 1050.0}, adj_close={10: 1050.0})
+
+
+def test_frame_ends_before_data_end_is_forced_exit(rules):
+    f = delisted_frame()
+    later = f.date[10] + timedelta(days=30)
+    (t,), _ = simulate(f, signals(11, 2), signals(11), rules, data_end=later)
+    assert t.exit_reason == "forced_exit" and t.exit_idx == 10
+    assert t.exit_price == 1050.0
+    assert t.net_return == pytest.approx(BUY * SELL * 1.05 - 1)
+
+
+def test_frame_ends_at_data_end_is_open_at_end(rules):
+    f = delisted_frame()
+    (t,), _ = simulate(f, signals(11, 2), signals(11), rules, data_end=f.date[10])
+    assert t.exit_reason == "open_at_end"
+
+
+def test_fold_end_inside_frame_for_delisted_stock_is_forced_exit(rules):
+    # Fold boundary at row 8, but the stock's last traded row is 10 < data_end?
+    # Not "never trades again" after row 8 (rows 9, 10 trade), so fold_end.
+    f = delisted_frame()
+    later = f.date[10] + timedelta(days=30)
+    (t,), _ = simulate(
+        f,
+        signals(11, 2),
+        signals(11),
+        rules,
+        end_idx=8,
+        end_reason="fold_end",
+        data_end=later,
+    )
+    assert t.exit_reason == "fold_end"
+    # Rows 9+ never trade: the stock is gone after the boundary -> forced_exit.
+    g = make_frame(n=11, has_trade={r: False for r in (9, 10)})
+    (u,), _ = simulate(
+        g,
+        signals(11, 2),
+        signals(11),
+        rules,
+        end_idx=9,
+        end_reason="fold_end",
+        data_end=later,
+    )
+    assert u.exit_reason == "forced_exit" and u.exit_idx == 8

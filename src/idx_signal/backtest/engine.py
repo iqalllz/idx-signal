@@ -83,12 +83,20 @@ def simulate(
     end_idx: int | None = None,
     end_reason: str = "open_at_end",
     ticker: str = "",
+    data_end: date | None = None,
 ) -> tuple[list[Trade], SkipCounts]:
     """Run one stock through one set of signals.
 
     `entries[t]` / `exits[t]` are True when the signal fires at the close of
     row t. `end_idx` (inclusive) is the last row we may use; a position still
     open there is closed at that row's close with `end_reason`.
+
+    `data_end` is the global last trading date (e.g. the index's last date).
+    A delisted stock's frame simply stops at its last trading day, so without
+    it we could not tell "delisted" from "data ends here". If the stock never
+    trades again and its last traded date is before `data_end`, an open
+    position is closed as `forced_exit` (a real loss that must be counted),
+    whatever `end_reason` says.
     """
     n = len(prices)
     last = n - 1 if end_idx is None else min(end_idx, n - 1)
@@ -103,6 +111,9 @@ def simulate(
     adv20 = prices["adv20"].to_numpy(dtype=float)
     # ARA/ARB reference: the latest real close before each row. A no-trade day
     # has no close of its own, so carry the previous one forward.
+    # Last row in the whole frame that traded (not just up to `last`).
+    traded_rows = np.flatnonzero(traded)
+    frame_last_traded = int(traded_rows[-1]) if len(traded_rows) else -1
     ref_close = prices["close_traded"].ffill().shift(1).to_numpy(dtype=float)
 
     signal_rows = np.flatnonzero(np.asarray(entries, dtype=bool))
@@ -124,6 +135,9 @@ def simulate(
         # --- Buy rules, cheapest check first -----------------------------
         if not traded[f]:
             skips.no_trade_day += 1  # nothing traded: no price, no fill
+            continue
+        if np.isnan(ref_close[f]):
+            skips.no_trade_day += 1  # no earlier close: ARA cannot be computed
             continue
         entry_price = open_t[f]
         if entry_price >= rules.ara_price(ref_close[f], dates[f]):
@@ -156,6 +170,8 @@ def simulate(
                     wanting, reason, decided_row = True, "time_stop", j - 1
             if not wanting or not traded[j]:
                 continue  # holding on, or the market did not trade today
+            if np.isnan(ref_close[j]):
+                continue  # no reference close, treat like a no-trade day
             if open_t[j] <= rules.arb_price(ref_close[j], dates[j]):
                 continue  # opens at the lower limit: no buyers, retry
             exit_idx, exit_price, exit_adj = j, open_t[j], adj_open[j]
@@ -169,7 +185,14 @@ def simulate(
                 exit_idx -= 1
             exit_price, exit_adj = close_t[exit_idx], adj_close[exit_idx]
             decided_row = None
-            if exit_idx == last or last < n - 1:
+            never_trades_again = frame_last_traded <= last
+            if (
+                data_end is not None
+                and never_trades_again
+                and dates[frame_last_traded] < data_end
+            ):
+                reason = "forced_exit"  # delisted: market went on without it
+            elif exit_idx == last or last < n - 1:
                 reason = end_reason  # data end or fold boundary
             else:
                 reason = "forced_exit"  # stopped trading before the data ended
