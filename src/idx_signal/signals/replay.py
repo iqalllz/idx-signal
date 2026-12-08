@@ -59,6 +59,35 @@ POSITION_COLUMNS = [
     "mean_net",
 ]
 
+# SQL type of each position column, for signals.positions. Needed because a
+# column that is NULL in every row (say entry_date, on an evening where no
+# entry has filled yet) has no type pandas can pass on, and DuckDB would guess
+# one that fct_signal cannot compare with a date.
+POSITION_TYPES = {
+    "signal_id": "VARCHAR",
+    "strategy": "VARCHAR",
+    "ticker": "VARCHAR",
+    "params_key": "VARCHAR",
+    "snapshot_data_end": "DATE",
+    "signal_date": "DATE",
+    "status": "VARCHAR",
+    "not_filled_reason": "VARCHAR",
+    "entry_date": "DATE",
+    "entry_price": "DOUBLE",
+    "shares": "BIGINT",
+    "exit_signal_date": "DATE",
+    "exit_reason": "VARCHAR",
+    "exit_date": "DATE",
+    "exit_price": "DOUBLE",
+    "net_return": "DOUBLE",
+    "holding_days": "INTEGER",
+    "est_adv_share": "DOUBLE",
+    "liquidity_label": "VARCHAR",
+    "oos_trades": "INTEGER",
+    "win_rate": "DOUBLE",
+    "mean_net": "DOUBLE",
+}
+
 # Estimated position / adv20 below this is "deep"; up to the engine's 5% cap
 # it is "thin" (above the cap the entry is not sent at all).
 DEEP_ADV_SHARE = 0.01

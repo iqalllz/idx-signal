@@ -161,15 +161,34 @@ def record_digest(
         raise
 
 
-def write_positions(con: duckdb.DuckDBPyConnection, positions: pd.DataFrame) -> None:
-    """Replace signals.positions with `positions`, in one transaction."""
+def write_positions(
+    con: duckdb.DuckDBPyConnection,
+    positions: pd.DataFrame,
+    types: dict[str, str] | None = None,
+) -> None:
+    """Replace signals.positions with `positions`, in one transaction.
+
+    `types` ({column: SQL type}) fixes the table's columns and types; without
+    it the table takes whatever types DuckDB reads from the frame.
+    """
     con.execute(f"CREATE SCHEMA IF NOT EXISTS {SCHEMA}")
     con.register("_positions", positions)
     con.execute("BEGIN TRANSACTION")
     try:
-        con.execute(
-            f"CREATE OR REPLACE TABLE {SCHEMA}.positions AS SELECT * FROM _positions"
-        )
+        if types is None:
+            con.execute(
+                f"CREATE OR REPLACE TABLE {SCHEMA}.positions AS "
+                "SELECT * FROM _positions"
+            )
+        else:
+            cols = ", ".join(f"{name} {sql_type}" for name, sql_type in types.items())
+            names = ", ".join(types)
+            con.execute(f"CREATE OR REPLACE TABLE {SCHEMA}.positions ({cols})")
+            # Columns named on both sides, so the order in the frame is free.
+            con.execute(
+                f"INSERT INTO {SCHEMA}.positions ({names}) "
+                f"SELECT {names} FROM _positions"
+            )
         con.execute("COMMIT")
     except BaseException:
         with contextlib.suppress(Exception):

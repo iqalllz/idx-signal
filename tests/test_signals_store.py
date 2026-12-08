@@ -189,3 +189,20 @@ def test_write_snapshot_empty_frame_with_explicit_data_end_replaces(con):
 def test_write_snapshot_empty_frame_without_data_end_is_an_error(con):
     with pytest.raises(ValueError):
         store.write_snapshot(con, snapshot().iloc[0:0], "run-1")
+
+
+def test_write_positions_with_types_keeps_all_null_dates_as_dates(con):
+    from idx_signal.signals.replay import POSITION_COLUMNS, POSITION_TYPES
+
+    assert list(POSITION_TYPES) == POSITION_COLUMNS
+    frame = pd.DataFrame([dict.fromkeys(POSITION_COLUMNS)], columns=POSITION_COLUMNS)
+    frame["entry_date"] = float("nan")  # what pandas makes of an all-missing column
+    store.write_positions(con, frame, POSITION_TYPES)
+    types = dict(
+        con.execute(
+            "SELECT column_name, data_type FROM information_schema.columns"
+            " WHERE table_schema = 'signals' AND table_name = 'positions'"
+        ).fetchall()
+    )
+    assert types["entry_date"] == "DATE"
+    assert types["shares"] == "BIGINT"

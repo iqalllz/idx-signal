@@ -7,6 +7,7 @@ and we raise *outside* the `except` block so Python does not attach it as
 `__context__` either.
 """
 
+import math
 import os
 import time
 from collections.abc import Callable
@@ -50,9 +51,13 @@ def _post(
 
 def _retry_after(response: requests.Response) -> float:
     """Seconds Telegram asks us to wait, capped so a run cannot hang."""
+    # float() inside the try: a string, null or other odd value in the body
+    # must fall back to the default, not crash the run with a TypeError.
     try:
-        wait = response.json()["parameters"]["retry_after"]
+        wait = float(response.json()["parameters"]["retry_after"])
     except (ValueError, KeyError, TypeError):
+        wait = DEFAULT_RETRY_WAIT_S
+    if not math.isfinite(wait) or wait < 0:  # NaN or negative: sleep() would fail
         wait = DEFAULT_RETRY_WAIT_S
     return min(wait, MAX_RETRY_WAIT_S)
 

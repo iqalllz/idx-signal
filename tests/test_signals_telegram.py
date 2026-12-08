@@ -125,3 +125,17 @@ def test_credentials_read_from_env(monkeypatch):
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", TOKEN)
     monkeypatch.setenv("TELEGRAM_CHAT_ID", CHAT)
     assert telegram.credentials_from_env() == (TOKEN, CHAT)
+
+
+@responses.activate
+@pytest.mark.parametrize(
+    ("retry_after", "expected"),
+    [("5", 5.0), ("soon", 1), (None, 1), (float("nan"), 1), (-3, 1)],
+)
+def test_429_odd_retry_after_falls_back_to_default(retry_after, expected):
+    body = {"ok": False, "parameters": {"retry_after": retry_after}}
+    responses.add(responses.POST, URL, body=json.dumps(body), status=429)
+    responses.add(responses.POST, URL, json={"ok": True}, status=200)
+    waits = []
+    telegram.send_messages(TOKEN, CHAT, ["a"], sleep=waits.append)
+    assert waits == [expected]

@@ -5,6 +5,7 @@ function, so the logic stays testable without going through the CLI.
 """
 
 import contextlib
+import html
 import os
 import subprocess
 import time
@@ -28,8 +29,14 @@ from idx_signal.backtest.walkforward import (
 )
 from idx_signal.coverage import coverage_report, summary
 from idx_signal.prices import backfill_prices
+from idx_signal.signals.run import resend_digest, run_signals, summary_line
 from idx_signal.signals.snapshot import build_snapshot
 from idx_signal.signals.store import write_snapshot
+from idx_signal.signals.telegram import (
+    TelegramError,
+    credentials_from_env,
+    send_messages,
+)
 from idx_signal.transform import ensure_packages, run_dbt
 from idx_signal.universe import (
     SEEDS_DIR,
@@ -530,3 +537,108 @@ def signals_snapshot(
         typer.echo(f"Snapshot for {data_end}: {len(snapshot)} pairs.")
     else:
         typer.echo(f"Snapshot for {data_end} kept: digests already used it.")
+
+
+def _public_line(line: str) -> None:
+    """Echo `line` and append it to the Actions summary when there is one."""
+    typer.echo(line)
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary_path:
+        with open(summary_path, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+
+
+def _print_messages(messages: list[str]) -> int:
+    """The --no-send stand-in for Telegram: print the digest (dev only)."""
+    for message in messages:
+        typer.echo(message)
+    return len(messages)
+
+
+@app.command("signals")
+def signals(
+    target: Annotated[
+        str, typer.Option(help="dev (local DuckDB) or prod (MotherDuck).")
+    ] = "dev",
+    send: Annotated[
+        bool | None,
+        typer.Option(
+            "--send/--no-send",
+            help="Send to Telegram or print. Default: send on prod, print on dev.",
+        ),
+    ] = None,
+    resend: Annotated[
+        bool, typer.Option(help="Re-send the logged digest of --date as stored.")
+    ] = False,
+    date_text: Annotated[
+        str | None,
+        typer.Option(
+            "--date",
+            help="Run as if today were this day, YYYY-MM-DD; default today.",
+        ),
+    ] = None,
+) -> None:
+    """Send the evening digest for every trading day not yet sent."""
+    if target not in ("dev", "prod"):
+        raise typer.BadParameter("--target must be dev or prod")
+    if resend and date_text is None:
+        raise typer.BadParameter("--resend needs --date (the digest's trading day)")
+    today = _parse_date("--date", date_text) if date_text else _today()
+    if send is None:
+        send = target == "prod"
+
+    try:
+        sender = None
+        if send:
+            # Read before any work, so a missing secret fails the run early.
+            token, chat_id = credentials_from_env()
+
+            def sender(messages: list[str]) -> int:
+                return send_messages(token, chat_id, messages)
+
+        def connect():
+            return _connect_target(target)
+
+        if resend:
+            count = resend_digest(connect, today, sender or _print_messages)
+            typer.echo(f"Resent the digest for {today}: {count} messages.")
+            return
+        result = run_signals(
+            connect, today=today, send=send, sender=sender, target=target
+        )
+    except duckdb.Error as error:
+        # Class name only: a cloud driver's text is not echoed (see cloud.connect).
+        typer.echo(f"Signals failed ({type(error).__name__}); details hidden.")
+        raise typer.Exit(code=1) from None
+    except (RuntimeError, ValueError) as error:
+        # SignalsFailed and TelegramError are written to be printed (no token,
+        # no tickers); so are dbt setup errors and the split_messages bug check.
+        typer.echo(str(error))
+        raise typer.Exit(code=1) from None
+    _public_line(summary_line(result))
+
+
+# Telegram rejects longer messages; a reason is a short note, not a log dump.
+MAX_ALERT_REASON = 500
+
+
+@app.command("alert")
+def alert(
+    reason: Annotated[str, typer.Option(help="Why there is no digest today.")],
+) -> None:
+    """Tell the Telegram group there is no digest today.
+
+    Always exits 0: this runs after another step failed, and that step's
+    failure (not a Telegram problem here) is what the run must report.
+    """
+    text = (
+        f"⚠️ No digest today: {html.escape(reason[:MAX_ALERT_REASON])}. "
+        "See the GitHub run."
+    )
+    try:
+        token, chat_id = credentials_from_env()
+        send_messages(token, chat_id, [text])
+    except TelegramError as error:
+        typer.echo(f"Alert not sent: {error}")
+        return
+    typer.echo("Alert sent.")
