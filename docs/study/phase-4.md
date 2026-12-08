@@ -276,8 +276,14 @@ later prices and asserts earlier folds do not change.
 
 **Out-of-sample trades** for fold Y are made by simulating the chosen set over
 the whole history and keeping trades whose **entry** date is in Y. Simulating
-the whole history means a position held from late Y-1 blocks early entries in
-Y, as it would live. A trade still open on the last data day is closed there
+the whole history means a position that set would hold from late Y-1 blocks
+early entries in Y. This approximates live trading rather than replaying it:
+the set chosen for Y-1 may differ, so that position may belong to another set
+or never have been opened. The one-position rule is enforced across the
+stitched sequence: if a Y-1 trade is still open when a new entry of Y's set
+fires in the same stock, the new trade is dropped and counted as `overlap` in
+the skips table (on the real run, 85 trades, mostly volume_spike). The reverse
+case, a phantom Y-1 position blocking an early-Y entry, is not corrected. A trade still open on the last data day is closed there
 and flagged `open_at_end`; it is shown but left out of every number (it has no
 real exit).
 

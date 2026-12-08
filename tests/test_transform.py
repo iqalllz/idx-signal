@@ -564,10 +564,10 @@ def _backtest_result() -> BacktestResult:
     trades = pd.DataFrame(rows, columns=TRADES_COLUMNS)
     skips = pd.DataFrame(
         [
-            ("ma_cross", "BBBB", "2026", 2, 1, 0, 0),
-            ("ma_cross", "BBBB", "2027", 1, 0, 4, 5),
+            ("ma_cross", "BBBB", "2026", 2, 1, 0, 0, 1),
+            ("ma_cross", "BBBB", "2027", 1, 0, 4, 5, 2),
             # Tested but never traded: still gets a row, with zero trades.
-            ("ma_cross", "GGGG", "2026", 3, 2, 1, 0),
+            ("ma_cross", "GGGG", "2026", 3, 2, 1, 0, 0),
         ],
         columns=SKIPS_COLUMNS,
     )
@@ -657,6 +657,7 @@ def test_known_row_of_fct_strategy_performance(backtest_marts):
     assert row["exposure_pct"] == pytest.approx(100 * 4 / 8)
     assert (row["ara_no_fill"], row["liquidity"]) == (3, 1)
     assert (row["zero_lots"], row["no_trade_day"]) == (4, 5)
+    assert row["overlap"] == 3  # summed over the two folds
     assert not row["pair_qualified"]  # only 3 trades
     assert row["strategy_qualified"]  # ma_cross pooled mean is positive
     assert row["ihsg_return"] == pytest.approx(7070 / 7000 - 1)

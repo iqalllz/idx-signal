@@ -18,6 +18,7 @@ from idx_signal.backtest.strategies.base import Strategy
 from idx_signal.backtest.walkforward import (
     Fold,
     TuneStats,
+    _out_of_sample,
     choose_params,
     folds,
     qualify,
@@ -335,6 +336,7 @@ def test_skips_frame_per_strategy_ticker_fold(result, prices):
         "liquidity",
         "zero_lots",
         "no_trade_day",
+        "overlap",
     ]
     every = sk[sk.strategy == "every_n"]
     assert len(every) == len(prices) * 3  # 3 test folds
@@ -432,3 +434,60 @@ def test_timestamp_dates_and_data_end_are_accepted(prices, rules, result):
     )
     pd.testing.assert_frame_equal(again.fold_params, result.fold_params)
     pd.testing.assert_frame_equal(again.trades, result.trades)
+
+
+class Pick(Strategy):
+    """Enter on fixed rows only; the time stop (10 rows) sells."""
+
+    name = "pick"
+    grid: ClassVar[list[dict]] = [{"row": 0}, {"row": 0}]  # rows set per test
+
+    def time_stop(self):
+        return 10
+
+
+def test_oos_drops_and_counts_trade_open_across_new_year(rules):
+    """Set A (2023) holds a trade over New Year; set B (2024) enters on 2 Jan."""
+    dates = list(pd.bdate_range("2023-12-01", "2024-02-29").date)
+    stock = make_stock(0, start=dates[0], end=dates[-1])
+    assert list(stock["date"]) == dates
+    row_dec = dates.index(date(2023, 12, 27))  # signal; fills 28 Dec, held 10 rows
+    row_jan = dates.index(date(2024, 1, 2))  # signal; fills 3 Jan: overlaps
+    row_feb = dates.index(date(2024, 2, 12))  # signal; fills later: no overlap
+
+    def flags(*rows):
+        e = np.zeros(len(stock), dtype=bool)
+        e[list(rows)] = True
+        return e, np.zeros(len(stock), dtype=bool)
+
+    sets = [Pick(row=row_dec), Pick(row=row_jan)]
+    signals = {(0, "AAAA"): flags(row_dec), (1, "AAAA"): flags(row_jan, row_feb)}
+    # Tuning is not under test here; build the two test folds by hand.
+    folds_ = [
+        Fold(
+            "2023", dates[0], date(2022, 12, 31), date(2023, 1, 1), date(2023, 12, 31)
+        ),
+        Fold(
+            "2024", dates[0], date(2023, 12, 31), date(2024, 1, 1), date(2024, 12, 31)
+        ),
+    ]
+    trades, skips = _out_of_sample(
+        "pick",
+        sets,
+        signals,
+        {"AAAA": stock},
+        rules,
+        folds_,
+        {"2023": 0, "2024": 1},
+        dates[-1],
+    )
+    kept = [(r["fold"], r["entry_date"]) for r in trades]
+    assert kept == [("2023", date(2023, 12, 28)), ("2024", date(2024, 2, 13))]
+    by_fold = {r["fold"]: r["overlap"] for r in skips}
+    assert by_fold == {"2023": 0, "2024": 1}
+    # The kept trades never overlap.
+    assert trades[0]["exit_date"] < trades[1]["entry_date"]
+
+
+def test_oos_overlap_is_zero_when_the_chosen_set_never_changes(result):
+    assert (result.skips["overlap"] == 0).all()

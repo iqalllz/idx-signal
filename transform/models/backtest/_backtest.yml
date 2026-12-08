@@ -98,6 +98,10 @@ models:
         description: Entry signals dropped because not even one lot fit.
       - name: no_trade_day
         description: Entry signals dropped because the stock did not trade the next day.
+      - name: overlap
+        description: >
+          Out-of-sample trades dropped because the previous fold's trade in the
+          same stock was still open (one position per strategy x stock).
       - name: buy_and_hold_return
         description: Same stock's adj_close return over the same window.
       - name: ihsg_return

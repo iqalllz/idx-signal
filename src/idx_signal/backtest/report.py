@@ -253,21 +253,41 @@ def _skips_section(con) -> list[str]:
         """
         SELECT strategy,
                CAST(sum(ara_no_fill) AS BIGINT) AS ara_no_fill, CAST(sum(liquidity) AS BIGINT) AS liquidity,
-               CAST(sum(zero_lots) AS BIGINT) AS zero_lots, CAST(sum(no_trade_day) AS BIGINT) AS no_trade_day
+               CAST(sum(zero_lots) AS BIGINT) AS zero_lots, CAST(sum(no_trade_day) AS BIGINT) AS no_trade_day,
+               CAST(sum(overlap) AS BIGINT) AS overlap
         FROM backtest.skips GROUP BY strategy ORDER BY strategy
         """,
     )
     rows = [
-        [r.strategy, r.ara_no_fill, r.liquidity, r.zero_lots, r.no_trade_day]
+        [
+            r.strategy,
+            r.ara_no_fill,
+            r.liquidity,
+            r.zero_lots,
+            r.no_trade_day,
+            r.overlap,
+        ]
         for r in skips.itertuples()
     ]
     return [
         "## Skipped signals",
         "",
-        "Entry signals that could not be traded, so they are not in the results.",
+        (
+            "Entry signals that could not be traded, so they are not in the "
+            "results. Overlap counts trades dropped because the previous "
+            "fold's trade in the same stock was still open when the next "
+            "fold's chosen set entered (one position per strategy and stock)."
+        ),
         "",
         *_table(
-            ["Strategy", "ARA no fill", "Liquidity", "Zero lots", "No trade day"],
+            [
+                "Strategy",
+                "ARA no fill",
+                "Liquidity",
+                "Zero lots",
+                "No trade day",
+                "Overlap",
+            ],
             rows,
         ),
     ]

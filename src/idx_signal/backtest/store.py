@@ -76,6 +76,7 @@ SKIPS = {
     "liquidity": "INTEGER",
     "zero_lots": "INTEGER",
     "no_trade_day": "INTEGER",
+    "overlap": "INTEGER",  # trades dropped: previous fold's position still open
 }
 CHANCE_BASELINE = {
     "strategy": "VARCHAR",

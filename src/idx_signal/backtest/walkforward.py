@@ -27,8 +27,17 @@ out-of-sample trades for that strategy.
 
 Out-of-sample trades for fold Y come from simulating the chosen set over the
 full history, keeping trades whose ENTRY date is in Y. Simulating the full
-history (not just year Y) means a position the set would still hold from
-late Y-1 blocks new entries early in Y, exactly as it would live.
+history (not just year Y) means a position that set would hold from late Y-1
+blocks new entries early in Y. That is an approximation of live trading, not
+an exact replay: the set chosen for Y-1 may differ, so the position held
+from Y-1 may belong to another set (or may never have been opened live).
+
+One position per strategy x stock is enforced across the stitched
+out-of-sample sequence: a trade whose entry date is on or before the previous
+kept trade's exit date (a Y-1 trade still open in January plus a new entry of
+Y's set) is dropped and counted in the skips table as "overlap". The reverse
+effect, a phantom Y-1 position of set Y blocking an early-Y entry that the
+real, different Y-1 set would not have blocked, is not corrected.
 """
 
 from bisect import bisect_right
@@ -58,7 +67,8 @@ FOLD_PARAMS_COLUMNS = [
     "tune_trades",
     "tune_mean_net",
 ]
-SKIPS_COLUMNS = ["strategy", "ticker", "fold", *_SKIP_FIELDS]
+# "overlap" is not an engine skip: walkforward counts it when stitching folds.
+SKIPS_COLUMNS = ["strategy", "ticker", "fold", *_SKIP_FIELDS, "overlap"]
 TRADES_COLUMNS = ["strategy", "fold", "params_key", *_TRADE_FIELDS]
 
 
@@ -311,8 +321,15 @@ def _out_of_sample(
 
     Trades belong to the fold of their entry (fill) year; skips to the fold of
     their signal year (see skips_by_signal_year).
+
+    Folds run in date order, so a trade is kept only if it enters after the
+    previous kept trade of the same stock has exited (one position per
+    strategy x stock). A trade that does not is dropped and counted as
+    "overlap" in its fold's skip row. This only happens when the chosen set
+    changes between folds and a trade straddles the new year.
     """
     trade_rows, skip_rows = [], []
+    last_exit: dict[str, date] = {}  # ticker -> exit date of its last kept trade
     full: dict[tuple[int, str], list[Trade]] = {}  # full-history runs, reused
     for fold in test_folds:
         if fold.name not in chosen:
@@ -332,16 +349,22 @@ def _out_of_sample(
                     data_end=data_end,
                     ticker=ticker,
                 )
+            overlap = 0
             for t in full[(i, ticker)]:
-                if t.entry_date.year == year:
-                    trade_rows.append(
-                        {
-                            "strategy": name,
-                            "fold": fold.name,
-                            "params_key": strategy.params_key(),
-                            **asdict(t),
-                        }
-                    )
+                if t.entry_date.year != year:
+                    continue
+                if ticker in last_exit and t.entry_date <= last_exit[ticker]:
+                    overlap += 1  # the previous fold's trade is still open
+                    continue
+                last_exit[ticker] = t.exit_date
+                trade_rows.append(
+                    {
+                        "strategy": name,
+                        "fold": fold.name,
+                        "params_key": strategy.params_key(),
+                        **asdict(t),
+                    }
+                )
             skips = skips_by_signal_year(
                 frame,
                 entries,
@@ -352,7 +375,13 @@ def _out_of_sample(
                 data_end=data_end,
             )[year]
             skip_rows.append(
-                {"strategy": name, "ticker": ticker, "fold": fold.name, **asdict(skips)}
+                {
+                    "strategy": name,
+                    "ticker": ticker,
+                    "fold": fold.name,
+                    **asdict(skips),
+                    "overlap": overlap,
+                }
             )
     return trade_rows, skip_rows
 

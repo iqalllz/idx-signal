@@ -60,6 +60,7 @@ def make_result(ticker: str = "AAAA", net: float = 0.05) -> BacktestResult:
         "liquidity": 2,
         "zero_lots": 3,
         "no_trade_day": 4,
+        "overlap": 5,
     }
     return BacktestResult(
         trades=pd.DataFrame([trade], columns=TRADES_COLUMNS),

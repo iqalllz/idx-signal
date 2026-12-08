@@ -146,7 +146,8 @@ skip_totals as (
         sum(ara_no_fill) as ara_no_fill,
         sum(liquidity) as liquidity,
         sum(zero_lots) as zero_lots,
-        sum(no_trade_day) as no_trade_day
+        sum(no_trade_day) as no_trade_day,
+        sum(overlap) as overlap
     from {{ source('backtest', 'skips') }}
     group by strategy, ticker
 
@@ -198,6 +199,7 @@ select
     coalesce(skip_totals.liquidity, 0) as liquidity,
     coalesce(skip_totals.zero_lots, 0) as zero_lots,
     coalesce(skip_totals.no_trade_day, 0) as no_trade_day,
+    coalesce(skip_totals.overlap, 0) as overlap,
     stock.end_close / nullif(stock.start_close, 0) - 1 as buy_and_hold_return,
     index_bench.end_close / nullif(index_bench.start_close, 0) - 1 as ihsg_return,
     coalesce(pair_stats.trades, 0) >= {{ var('min_pair_trades') }} and coalesce(pair_stats.mean_net, 0) > 0
