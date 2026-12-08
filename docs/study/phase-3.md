@@ -393,8 +393,16 @@ from idx_signal.raw.prices
 where ticker = 'IHSG'
 ```
 
-(real output to be added after the first scheduled run on `main`; the
-workflow cannot run before it is merged there)
+Real output after the first scheduled run (2026-12-08):
+
+| latest_ihsg_date |
+|---|
+| 2026-12-07 |
+
+That scheduled run started at 07:15 WIB, before the market opened, so it found
+no new trading data, loaded nothing and skipped dbt. The newest rows come from
+the manual run on 2026-12-07. The next run with data starts its window the day
+after this date (2026-12-08).
 
 **Stocks fully reloaded in the latest run**
 
@@ -407,8 +415,28 @@ group by ticker, load_date
 order by ticker
 ```
 
-(real output to be added after the first scheduled run on `main`; the
-workflow cannot run before it is merged there)
+Real output after the first scheduled run (2026-12-08); as above, the latest
+`load_date` is the manual run of 2026-12-07 (11 rows in total):
+
+| ticker | load_date | rows_loaded |
+|---|---|---|
+| ASGR | 2026-12-07 | 1,204 |
+| BAIK | 2026-12-07 | 668 |
+| BBCA | 2026-12-07 | 1,204 |
+| BFIN | 2026-12-07 | 1,204 |
+| BOBA | 2026-12-07 | 1,204 |
+| IPCC | 2026-12-07 | 1,204 |
+| JTPE | 2026-12-07 | 1,204 |
+| MLBI | 2026-12-07 | 1,204 |
+| PSGO | 2026-12-07 | 1,204 |
+| VAST | 2026-12-07 | 910 |
+| VICI | 2026-12-07 | 1,204 |
+
+Only 11 of about 900 tickers were fully reloaded; the rest got the small daily
+window. A ticker is fully reloaded when it is new, or when it had a corporate
+action (split or dividend) in the window, because Yahoo then restates its whole
+adjusted history. BAIK and VAST have fewer than 1,204 rows because their price
+history on Yahoo is shorter.
 
 ## Interview questions
 
