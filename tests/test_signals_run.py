@@ -518,7 +518,10 @@ def test_cli_resend_sends_stored_text(dev_wh, monkeypatch):
 def test_cli_resend_needs_a_date(dev_wh):
     result = runner.invoke(cli.app, ["signals", "--resend"])
     assert result.exit_code != 0
-    assert "--date" in result.output
+    # On GitHub Actions Typer colours its error box, and the colour codes can
+    # split "--date"; strip them (ESC [ ... m) before looking for the text.
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
+    assert "--date" in plain
 
 
 TOKEN = "123:SECRET-abc"
