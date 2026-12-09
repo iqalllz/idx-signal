@@ -53,15 +53,15 @@ def marker_traces(fig):
 def test_trace_types_and_counts():
     fig = charts.price_chart(PRICES, TRADES, OPEN_SIGNAL, None)
     assert isinstance(fig.data[0], go.Candlestick)
-    # candles + backtest entry + backtest exit + live entry (open: no exit)
-    assert len(fig.data) == 4
+    # candles + backtest entry win/loss + exit win/loss + live entry (open)
+    assert len(fig.data) == 6
     by_name = {t.name: t for t in marker_traces(fig)}
-    assert by_name["Backtest entry"].marker.symbol == "triangle-up"
-    assert by_name["Backtest exit"].marker.symbol == "triangle-down"
-    assert by_name["Live entry"].marker.symbol == "triangle-up"
-    assert "Live exit" not in by_name
-    assert by_name["Backtest entry"].legendgroup == "backtest"
-    assert by_name["Live entry"].legendgroup == "live"
+    assert by_name["Backtest entry (win)"].marker.symbol == "triangle-up"
+    assert by_name["Backtest exit (loss)"].marker.symbol == "triangle-down"
+    assert by_name["Live entry (open)"].marker.symbol == "triangle-up"
+    assert not any(n.startswith("Live exit") for n in by_name)
+    assert by_name["Backtest entry (win)"].legendgroup == "backtest"
+    assert by_name["Live entry (open)"].legendgroup == "live"
 
 
 def test_candles_skip_days_without_trade():
@@ -72,8 +72,10 @@ def test_candles_skip_days_without_trade():
 def test_marker_colours_win_loss_open():
     fig = charts.price_chart(PRICES, TRADES, OPEN_SIGNAL, None)
     by_name = {t.name: t for t in marker_traces(fig)}
-    assert by_name["Backtest entry"].marker.color == (charts.WIN, charts.LOSS)
-    assert by_name["Live entry"].marker.color == (charts.OPEN,)
+    assert by_name["Backtest entry (win)"].marker.color == charts.WIN
+    assert by_name["Backtest entry (loss)"].marker.color == charts.LOSS
+    assert by_name["Live entry (open)"].marker.color == charts.OPEN
+    assert charts.LOSS == "#d62728"
 
 
 def test_closed_live_signal_gets_both_markers_and_signalled_none():
@@ -91,17 +93,68 @@ def test_closed_live_signal_gets_both_markers_and_signalled_none():
     )
     fig = charts.price_chart(PRICES, TRADES.iloc[0:0], live, None)
     by_name = {t.name: t for t in marker_traces(fig)}
-    assert len(by_name["Live entry"].x) == 1
-    assert len(by_name["Live exit"].x) == 1
-    assert by_name["Live exit"].marker.color == (charts.LOSS,)
+    assert set(by_name) == {"Live entry (loss)", "Live exit (loss)"}
+    assert len(by_name["Live exit (loss)"].x) == 1
+
+
+def test_backtest_row_without_exit_gets_grey_entry_only():
+    open_trade = TRADES.iloc[:1].copy()
+    open_trade["exit_date"] = None
+    open_trade["exit_price"] = None
+    open_trade["exit_reason"] = "open_at_end"
+    fig = charts.price_chart(PRICES, open_trade, pd.DataFrame(), None)
+    names = [t.name for t in marker_traces(fig)]
+    assert names == ["Backtest entry (open)"]
+    assert fig.data[1].marker.color == charts.OPEN
+
+
+def test_y_range_ignores_prices_outside_the_window():
+    old = pd.DataFrame(
+        {
+            "date": [date(2020, 1, 2)],
+            "open_traded": [1000.0],
+            "high_traded": [1100.0],
+            "low_traded": [950.0],
+            "close_traded": [1050.0],
+            "has_trade": [True],
+        }
+    )
+    fig = charts.price_chart(
+        pd.concat([old, PRICES], ignore_index=True),
+        pd.DataFrame(),
+        pd.DataFrame(),
+        None,
+    )
+    low, high = fig.layout.yaxis.range
+    assert 90 < low < 95 and 120 < high < 130
+
+
+def test_y_range_includes_markers_in_window():
+    signal = OPEN_SIGNAL.copy()
+    signal["entry_price"] = 200.0
+    fig = charts.price_chart(PRICES, pd.DataFrame(), signal, None)
+    assert fig.layout.yaxis.range[1] > 200
+
+
+def test_empty_or_malformed_prices_give_empty_figure():
+    assert (
+        len(charts.price_chart(PRICES.iloc[0:0], TRADES, OPEN_SIGNAL, None).data) == 0
+    )
+    no_flag = PRICES.drop(columns="has_trade")
+    assert len(charts.price_chart(no_flag, TRADES, OPEN_SIGNAL, None).data) == 0
+
+
+def test_hover_formats_timestamp_and_missing_price():
+    text = charts._hover(pd.Timestamp("2025-03-03 00:00"), None, "ma_cross", None)
+    assert text.startswith("2025-03-03<br>") and "price n/a" in text
 
 
 def test_strategy_filter_drops_other_strategies():
     fig = charts.price_chart(PRICES, TRADES, OPEN_SIGNAL, "donchian")
     # only the donchian loss remains; the ma_cross live signal is gone
     names = [t.name for t in marker_traces(fig)]
-    assert names == ["Backtest entry", "Backtest exit"]
-    assert fig.data[1].marker.color == (charts.LOSS,)
+    assert names == ["Backtest entry (loss)", "Backtest exit (loss)"]
+    assert fig.data[1].marker.color == charts.LOSS
 
 
 def test_empty_trades_and_signals_leave_only_candles():
@@ -126,7 +179,7 @@ def test_layout_height_dragmode_range_and_weekends():
 
 def test_hover_text_has_date_price_strategy_return():
     fig = charts.price_chart(PRICES, TRADES, OPEN_SIGNAL, None)
-    text = fig.data[1].text[0]
+    text = {t.name: t for t in marker_traces(fig)}["Backtest entry (win)"].text[0]
     assert "2025-03-03" in text and "100" in text
     assert "ma_cross" in text and "+10.0%" in text
 

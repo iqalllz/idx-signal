@@ -11,11 +11,10 @@ import plotly.graph_objects as go
 # the toolbar only takes up room.
 CHART_CONFIG = {"displayModeBar": False, "scrollZoom": True}
 
-# Blue/orange would be safer for colour-blindness, but green/red is what a
-# trader expects; these two shades stay apart in the common colour-blind
-# types, and the note on the chart says what each colour means.
-WIN = "#1b9e77"
-LOSS = "#d95f02"
+# Green and red are what a trader expects; these two shades stay apart in the
+# common colour-blind types, and the legend names each outcome in words.
+WIN = "#2ca02c"
+LOSS = "#d62728"
 OPEN = "#9e9e9e"
 
 
@@ -28,12 +27,17 @@ def _outcome_colour(net_return, closed: bool) -> str:
 
 def _hover(day, price, strategy, net_return) -> str:
     """The hover text: date, price, strategy, net return (the page shows the ticker)."""
+    # A date and a Timestamp both become YYYY-MM-DD.
+    when = pd.Timestamp(day).strftime("%Y-%m-%d")
+    cost = "n/a" if pd.isna(price) else f"{price:,.0f}"
     ret = "open" if pd.isna(net_return) else f"{net_return:+.1%}"
-    return f"{day}<br>price {price:,.0f}<br>{strategy}<br>net return {ret}"
+    return f"{when}<br>price {cost}<br>{strategy}<br>net return {ret}"
 
 
-def _markers(rows: list[tuple], name: str, group: str, symbol: str) -> go.Scatter:
-    """One marker trace; rows are (date, price, strategy, net_return, colour)."""
+def _markers(
+    rows: list[tuple], name: str, group: str, symbol: str, colour: str
+) -> go.Scatter:
+    """One marker trace; rows are (date, price, strategy, net_return)."""
     return go.Scatter(
         x=[r[0] for r in rows],
         y=[r[1] for r in rows],
@@ -44,7 +48,7 @@ def _markers(rows: list[tuple], name: str, group: str, symbol: str) -> go.Scatte
         marker={
             "symbol": symbol,
             "size": 11,
-            "color": tuple(r[4] for r in rows),
+            "color": colour,
             "line": {"width": 1, "color": "white"},
         },
         text=[_hover(r[0], r[1], r[2], r[3]) for r in rows],
@@ -89,6 +93,8 @@ def price_chart(
 ) -> go.Figure:
     """Candlesticks of traded prices with backtest and live entry/exit markers."""
     # Days without a trade carry no price; drawing them would put flat fake candles.
+    if prices.empty or "has_trade" not in prices.columns:
+        return go.Figure().update_layout(height=380, dragmode="pan")
     traded = prices[prices["has_trade"]]
     fig = go.Figure(
         go.Candlestick(
@@ -107,10 +113,18 @@ def price_chart(
         ("Live", "live", signals),
     ):
         entries, exits = _trade_rows(source, strategy)
-        if entries:
-            fig.add_trace(_markers(entries, f"{label} entry", group, "triangle-up"))
-        if exits:
-            fig.add_trace(_markers(exits, f"{label} exit", group, "triangle-down"))
+        # One trace per outcome colour, not one trace with a colour per point:
+        # a legend swatch can only show a trace's single colour, so splitting
+        # is what lets the legend say green = win, red = loss, grey = open.
+        for kind, rows, symbol in (
+            ("entry", entries, "triangle-up"),
+            ("exit", exits, "triangle-down"),
+        ):
+            for outcome, colour in (("win", WIN), ("loss", LOSS), ("open", OPEN)):
+                part = [r for r in rows if r[4] == colour]
+                if part:
+                    name = f"{label} {kind} ({outcome})"
+                    fig.add_trace(_markers(part, name, group, symbol, colour))
 
     fig.update_layout(
         height=380,
@@ -118,17 +132,6 @@ def price_chart(
         margin={"l": 10, "r": 10, "t": 30, "b": 10},
         legend={"orientation": "h", "y": -0.25},
         xaxis_rangeslider_visible=False,
-        annotations=[
-            {
-                "text": "Marker colour: green = win, red = loss, grey = open",
-                "xref": "paper",
-                "yref": "paper",
-                "x": 0,
-                "y": 1.08,
-                "showarrow": False,
-                "font": {"size": 11},
-            }
-        ],
     )
     xaxis = {
         # Hide weekends only; holidays differ by year and show as small gaps.
@@ -144,9 +147,35 @@ def price_chart(
     if not traded.empty:
         # Start on the last 12 months; the buttons and panning reach the rest.
         end = pd.Timestamp(traded["date"].max())
-        xaxis["range"] = [end - pd.DateOffset(years=1), end]
+        start = end - pd.DateOffset(years=1)
+        xaxis["range"] = [start, end]
+        _fit_y(fig, traded, start, end)
     fig.update_xaxes(**xaxis)
     return fig
+
+
+def _fit_y(fig: go.Figure, traded: pd.DataFrame, start, end) -> None:
+    """Fit the y-axis to the first view: the 12-month window plus ~5% padding.
+
+    A fixed y range means the 3M/1Y/All buttons do not rescale y. That is
+    accepted on a phone: users pan or pinch, and a double-tap resets. Without
+    it an old, much higher price would squash the visible candles.
+    """
+    day = pd.to_datetime(traded["date"])
+    inside = traded[(day >= start) & (day <= end)]
+    lows = list(inside["low_traded"].dropna())
+    highs = list(inside["high_traded"].dropna())
+    for trace in fig.data:
+        if isinstance(trace, go.Scatter):
+            for x, y in zip(trace.x, trace.y):
+                if pd.notna(y) and start <= pd.Timestamp(x) <= end:
+                    lows.append(y)
+                    highs.append(y)
+    if not lows:
+        return
+    low, high = min(lows), max(highs)
+    pad = (high - low) * 0.05 or high * 0.05
+    fig.update_yaxes(range=[low - pad, high + pad])
 
 
 def live_vs_backtest_chart(df: pd.DataFrame) -> go.Figure:
