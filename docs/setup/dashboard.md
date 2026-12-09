@@ -39,10 +39,16 @@ Text in `<ANGLE_BRACKETS>` is a placeholder: replace it, without the brackets.
    Accounts**, then **Create service account**. Username: `idx_dashboard`
    (letters, digits and underscores only). Click **Create service account**.
 2. Click the account's username, then **Create token**. Name it
-   `idx-signal-dashboard`. Choose **Read Scaling Token** if offered (it is
-   made for read-only apps; if you only see Read/Write, choose that: step 2
-   and 3 prove the account still cannot write). Leave "expire" off. The token
-   is shown only once, so **leave this dialog open, do not copy it yet.**
+   `idx-signal-dashboard`. Choose **Read/Write**, not "Read Scaling": a Read
+   Scaling token cannot attach a share, which is the first thing the app does
+   (tested 2026-12-09: it fails with `PermissionException`). Read/Write is
+   still safe here: the share is read-only for this account, and step 3
+   proves the account cannot write to `idx_signal`. Leave "expire" off. The
+   token is shown only once, so **leave this dialog open, do not copy it
+   yet.**
+
+   If you ever delete and re-create this service account, run step 2 again:
+   the grant belongs to the old account and disappears with it.
 3. In the **Terminal app**, inside the `idx-signal` folder, run:
 
    ```bash
