@@ -257,6 +257,12 @@ def test_live_enough_trades_has_no_note(fixture_db, tmp_path, monkeypatch):
     assert "ma_cross: too few trades to judge (n < 10)" in page
 
 
+def test_live_caption_says_each_trade_counts_once(full_db, monkeypatch):
+    page = texts(open_page(full_db, monkeypatch, "live"))
+    assert "weighted" not in page
+    assert "each closed live trade counts once" in page
+
+
 def test_live_without_closed_trades(empty_signals_db, monkeypatch):
     at = open_page(empty_signals_db, monkeypatch, "live")
     assert "No closed live trades yet" in texts(at)
@@ -275,6 +281,18 @@ def test_strategies_cards_and_survivorship(full_db, monkeypatch):
     assert not any("different runs" in w.value for w in at.warning)
 
 
+def test_strategies_qualifying_uses_the_pair_rule(full_db, monkeypatch):
+    # Chance counts pairs passing the pair rule (phase 4 baseline.py), so the
+    # number set against it must count the same thing, not may_signal.
+    page = texts(open_page(full_db, monkeypatch, "strategies"))
+    assert "Qualifying: **1** vs 4.0 by chance" in page  # ma_cross
+    assert "May signal: **1**" in page
+    # bollinger: its pair passes the pair rule, but the strategy as a whole is
+    # not profitable, so none of its pairs may signal.
+    assert "Qualifying: **1** vs n/a by chance" in page
+    assert "May signal: **0** (strategy not profitable overall)" in page
+
+
 def test_strategies_chance_wording(full_db, monkeypatch):
     page = texts(open_page(full_db, monkeypatch, "strategies"))
     assert "placed on random dates (20 repeats)" in page
@@ -285,6 +303,16 @@ def test_strategies_without_results(fixture_db, tmp_path, monkeypatch):
     db = _copy(fixture_db, tmp_path, "DELETE FROM marts.fct_strategy_performance")
     at = open_page(db, monkeypatch, "strategies")
     assert "No backtest results yet." in texts(at)
+
+
+@pytest.mark.parametrize("table", ["backtest.runs", "backtest.chance_baseline"])
+def test_strategies_without_backtest_tables(fixture_db, tmp_path, monkeypatch, table):
+    db = _copy(fixture_db, tmp_path, f"DROP TABLE {table}")
+    at = open_page(db, monkeypatch, "strategies")
+    page = texts(at)
+    assert "No backtest results yet." in page
+    assert not any("different runs" in w.value for w in at.warning)
+    assert common.DISCLAIMER in page
 
 
 def test_strategies_warns_on_mixed_runs(fixture_db, tmp_path, monkeypatch):

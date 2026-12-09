@@ -20,7 +20,8 @@ results = data.run(queries.live_vs_backtest)
 st.title("Live vs backtest")
 st.caption(
     "Live = closed live trades, after fees. Quoted = the out-of-sample record"
-    " the digest quoted when it sent those signals, weighted by its trade count."
+    " the digest quoted when it sent those same signals; each closed live trade"
+    " counts once in both."
 )
 
 if results.empty or results["live_closed"].sum() == 0:

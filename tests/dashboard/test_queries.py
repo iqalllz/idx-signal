@@ -61,6 +61,8 @@ def test_latest_digest_day(edited_db):
 
 
 def test_companies_exclude_the_index(cur):
+    # The fixture's dim_company has an IHSG row on purpose: the query filters
+    # it out by ticker, whatever the universe file holds.
     frame = queries.companies(cur)
     assert list(frame.columns) == [
         "ticker",
@@ -166,32 +168,33 @@ def test_pair_stats_reasons(cur):
 def test_live_vs_backtest(cur):
     frame = queries.live_vs_backtest(cur).set_index("strategy")
     assert list(frame.columns) == queries.LIVE_VS_BACKTEST_COLUMNS[1:]
+    assert "quoted_trades" not in frame.columns
     ma = frame.loc["ma_cross"]
     assert ma["live_closed"] == 2
     assert ma["live_win_rate"] == pytest.approx(0.5)
     assert ma["live_mean_net"] == pytest.approx(0.025)
-    # weighted by oos_trades: (20 * 0.02 + 30 * 0.04) / 50, (20 * 0.6 + 30 * 0.5) / 50
-    assert ma["quoted_mean_net"] == pytest.approx(0.032)
-    assert ma["quoted_win_rate"] == pytest.approx(0.54)
-    assert ma["quoted_trades"] == 50
+    # Each closed live trade counts once, like the live mean:
+    # (0.02 + 0.04) / 2 and (0.6 + 0.5) / 2, not weighted by oos_trades.
+    assert ma["quoted_mean_net"] == pytest.approx(0.03)
+    assert ma["quoted_win_rate"] == pytest.approx(0.55)
     assert ma["open_positions"] == 0
     assert not ma["enough"]
     donchian = frame.loc["donchian"]
     assert donchian["live_closed"] == 0
     assert donchian["open_positions"] == 2
     assert pd.isna(donchian["live_mean_net"])
+    # Quoted figures cover the same closed rows as the live ones: none here.
+    assert pd.isna(donchian["quoted_mean_net"])
 
 
 def test_quoted_figures_skip_rows_where_they_are_missing(edited_db):
     path, run = edited_db
-    # One closed ma_cross row has no win_rate: its 30 trades must not dilute
-    # the win rate (only the 20-trade row counts there), but still count for
-    # the mean return.
+    # One closed ma_cross row has no win_rate: the quoted win rate is the
+    # other row's alone, and the quoted mean still uses both rows.
     run("UPDATE marts.fct_signal SET win_rate = NULL WHERE ticker = 'BBBB'")
     ma = queries.live_vs_backtest(attach(path)).set_index("strategy").loc["ma_cross"]
     assert ma["quoted_win_rate"] == pytest.approx(0.6)
-    assert ma["quoted_mean_net"] == pytest.approx(0.032)
-    assert ma["quoted_trades"] == 50
+    assert ma["quoted_mean_net"] == pytest.approx(0.03)
 
 
 def test_enough_closed_live_trades(edited_db):
@@ -225,12 +228,26 @@ def test_strategy_summary(cur):
     ma = frame.loc["ma_cross"]
     # closed trades only: (0.10 - 0.02 + 0.03) / 3; the open_at_end 0.50 is left out
     assert ma["pooled_mean_net"] == pytest.approx(0.11 / 3)
-    assert (ma["pairs_tested"], ma["pairs_qualifying"]) == (2, 1)
+    assert (ma["pairs_tested"], ma["pairs_qualified"], ma["pairs_may_signal"]) == (
+        2,
+        1,
+        1,
+    )
+    assert ma["strategy_qualified"]
     assert ma["chance_pairs"] == pytest.approx(4)  # newest run only
     assert ma["grid_size"] == 12
     assert frame.loc["donchian"]["grid_size"] == 6
     assert pd.isna(frame.loc["bollinger"]["grid_size"])
     assert pd.isna(frame.loc["bollinger"]["pooled_mean_net"])
+    # bollinger's AAAA pair passes the pair rule (the rule chance is measured
+    # with), but the strategy is not profitable overall, so it may not signal.
+    bollinger = frame.loc["bollinger"]
+    assert (bollinger["pairs_qualified"], bollinger["pairs_may_signal"]) == (1, 0)
+    assert not bollinger["strategy_qualified"]
+
+
+def test_strategy_summary_columns(cur):
+    assert list(queries.strategy_summary(cur).columns) == queries.SUMMARY_COLUMNS
 
 
 def test_fold_params_live_last(cur):
@@ -267,6 +284,28 @@ def test_missing_signal_tables_give_empty_frames(edited_db):
     assert live.empty and list(live.columns) == queries.SIGNAL_COLUMNS
     compare = queries.live_vs_backtest(cur)
     assert compare.empty and list(compare.columns) == queries.LIVE_VS_BACKTEST_COLUMNS
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        "backtest.runs",
+        "backtest.chance_baseline",
+        "backtest.fold_params",
+        "marts.fct_strategy_performance",
+        "marts.fct_backtest_trade",
+    ],
+)
+def test_missing_backtest_tables_give_empty_frames(edited_db, table):
+    # A share before the first monthly backtest has no backtest.* tables.
+    path, run = edited_db
+    run(f"DROP TABLE {table}")
+    cur = attach(path)
+    summary = queries.strategy_summary(cur)
+    assert summary.empty and list(summary.columns) == queries.SUMMARY_COLUMNS
+    assert queries.fold_params(cur).empty
+    assert queries.coverage(cur).empty
+    assert not queries.runs_consistent(cur)
 
 
 def test_dates_are_python_dates(cur):

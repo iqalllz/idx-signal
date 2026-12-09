@@ -79,9 +79,29 @@ LIVE_VS_BACKTEST_COLUMNS = [
     "live_mean_net",
     "quoted_mean_net",
     "quoted_win_rate",
-    "quoted_trades",
     "open_positions",
     "enough",
+]
+
+SUMMARY_COLUMNS = [
+    "strategy",
+    "pooled_mean_net",
+    "pairs_tested",
+    "pairs_qualified",
+    "pairs_may_signal",
+    "strategy_qualified",
+    "chance_pairs",
+    "grid_size",
+]
+
+# Every table the Strategies page reads. They are all written by the monthly
+# backtest, so a share from before the first backtest has none of them.
+BACKTEST_TABLES = [
+    ("marts", "fct_strategy_performance"),
+    ("marts", "fct_backtest_trade"),
+    ("backtest", "runs"),
+    ("backtest", "fold_params"),
+    ("backtest", "chance_baseline"),
 ]
 
 # Which date columns each frame carries (converted to datetime.date).
@@ -100,8 +120,8 @@ SIGNAL_DATE_COLUMNS = [
 def _table_exists(cur, schema: str, table: str) -> bool:
     """Whether `idx.<schema>.<table>` exists.
 
-    `marts.fct_signal` and `signals.*` can be missing on a fresh share, and a
-    query on a missing table raises. Asking information_schema first lets those
+    `marts.fct_signal`, `signals.*` and the backtest tables can be missing on
+    a fresh share, and a query on a missing table raises. Asking information_schema first lets those
     queries return an empty table instead.
     """
     row = cur.execute(
@@ -110,6 +130,11 @@ def _table_exists(cur, schema: str, table: str) -> bool:
         [schema, table],
     ).fetchone()
     return row[0] > 0
+
+
+def _backtest_ready(cur) -> bool:
+    """Whether every table of the Strategies page exists (BACKTEST_TABLES)."""
+    return all(_table_exists(cur, schema, table) for schema, table in BACKTEST_TABLES)
 
 
 def _as_dates(frame: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
@@ -155,17 +180,17 @@ def latest_digest_day(cur) -> date | None:
 
 def companies(cur) -> pd.DataFrame:
     """Every listed stock (the IHSG index is not a company), by ticker."""
+    # dim_company is built from the IDX company list, which has no IHSG row,
+    # but nothing enforces that; filtering by ticker costs nothing.
     return _frame(
         cur,
         """
         SELECT ticker, name, board, is_delisted, is_special_monitoring
         FROM idx.marts.dim_company
-        WHERE NOT EXISTS (
-            SELECT 1 FROM idx.marts.fct_daily_price AS p
-            WHERE p.ticker = idx.marts.dim_company.ticker AND p.is_index
-        )
+        WHERE ticker <> ?
         ORDER BY ticker
         """,
+        [INDEX_TICKER],
     )
 
 
@@ -220,14 +245,14 @@ def live_signals(cur, ticker: str) -> pd.DataFrame:
 
 
 def live_vs_backtest(cur) -> pd.DataFrame:
-    """Per strategy: how live trades did against what the backtest quoted.
+    """Per strategy: how live trades did against what the digest quoted.
 
-    "Live" counts only closed positions. "Quoted" is what the backtest said
-    for the stock-strategy pairs behind those same signals, weighted by each
-    pair's out-of-sample trade count (`oos_trades`), so a pair with 40 trades
-    counts more than one with 15. Each quoted figure ignores rows where it is
-    missing; quoted_trades is the trade count behind them. Still-held positions (open, or with an exit
-    signalled) are only counted.
+    "Live" counts only closed positions. "Quoted" is the out-of-sample record
+    stored on those same closed rows (what the digest said when it sent each
+    signal), averaged so that each live trade counts once, exactly like the
+    live mean: like is compared with like. avg() skips rows where a quoted
+    figure is missing. Still-held positions (open, or with an exit signalled)
+    are only counted.
     """
     if not _table_exists(cur, "marts", "fct_signal"):
         return pd.DataFrame(columns=LIVE_VS_BACKTEST_COLUMNS)
@@ -240,18 +265,8 @@ def live_vs_backtest(cur) -> pd.DataFrame:
             avg(CAST(net_return > 0 AS DOUBLE)) FILTER (WHERE status = 'closed')
                 AS live_win_rate,
             avg(net_return) FILTER (WHERE status = 'closed') AS live_mean_net,
-            -- Each quoted figure divides by the trades of the rows that have it.
-            sum(oos_trades * mean_net)
-                FILTER (WHERE status = 'closed' AND mean_net IS NOT NULL)
-                / sum(oos_trades)
-                    FILTER (WHERE status = 'closed' AND mean_net IS NOT NULL)
-                AS quoted_mean_net,
-            sum(oos_trades * win_rate)
-                FILTER (WHERE status = 'closed' AND win_rate IS NOT NULL)
-                / sum(oos_trades)
-                    FILTER (WHERE status = 'closed' AND win_rate IS NOT NULL)
-                AS quoted_win_rate,
-            sum(oos_trades) FILTER (WHERE status = 'closed') AS quoted_trades,
+            avg(mean_net) FILTER (WHERE status = 'closed') AS quoted_mean_net,
+            avg(win_rate) FILTER (WHERE status = 'closed') AS quoted_win_rate,
             count(*) FILTER (WHERE status IN ('open', 'exit_signalled'))
                 AS open_positions,
             count(*) FILTER (WHERE status = 'closed') >= ? AS enough
@@ -342,7 +357,10 @@ def runs_consistent(cur) -> bool:
 
     False means the share holds marts and backtest.* tables of different runs
     (say, mid-update): the Strategies page should warn instead of mixing them.
+    Also False when the tables do not exist yet.
     """
+    if not _backtest_ready(cur):
+        return False
     row = cur.execute(
         f"SELECT count(*) FROM idx.backtest.runs WHERE run_id = {MARTS_RUN}"
     ).fetchone()
@@ -352,13 +370,21 @@ def runs_consistent(cur) -> bool:
 def strategy_summary(cur) -> pd.DataFrame:
     """Per strategy: pooled out-of-sample result next to what chance gives.
 
-    pooled_mean_net - mean net return of all closed trades (open_at_end trades
-                      have no real exit yet, so they are left out)
-    pairs_tested / pairs_qualifying - stocks tried, and those with may_signal
-    chance_pairs    - how many pairs qualified on average when the same
-                      strategy was run on shuffled data (backtest.chance_baseline)
-    grid_size       - parameter sets tried per tuning (backtest.runs.grid_sizes)
+    pooled_mean_net    - mean net return of all closed trades (open_at_end
+                         trades have no real exit yet, so they are left out)
+    pairs_tested       - stocks tried
+    pairs_qualified    - pairs passing the pair rule (enough trades, mean
+                         above 0): the same rule chance_pairs counts
+    pairs_may_signal   - pairs that also belong to a strategy that is
+                         profitable overall: the ones live signals come from
+    strategy_qualified - whether the strategy as a whole is profitable
+    chance_pairs       - pairs passing the pair rule on average when the same
+                         trades, with the same holding lengths, are placed on
+                         random entry dates (20 repeats; backtest.chance_baseline)
+    grid_size          - parameter sets tried per tuning (backtest.runs.grid_sizes)
     """
+    if not _backtest_ready(cur):
+        return pd.DataFrame(columns=SUMMARY_COLUMNS)
     return _frame(
         cur,
         """
@@ -379,7 +405,10 @@ def strategy_summary(cur) -> pd.DataFrame:
             SELECT
                 strategy,
                 count(*) AS pairs_tested,
-                count(*) FILTER (WHERE may_signal) AS pairs_qualifying
+                count(*) FILTER (WHERE pair_qualified) AS pairs_qualified,
+                count(*) FILTER (WHERE may_signal) AS pairs_may_signal,
+                -- The same value on every row of a strategy.
+                bool_or(strategy_qualified) AS strategy_qualified
             FROM idx.marts.fct_strategy_performance
             GROUP BY strategy
         ),
@@ -395,7 +424,9 @@ def strategy_summary(cur) -> pd.DataFrame:
             pairs.strategy,
             pooled.pooled_mean_net,
             pairs.pairs_tested,
-            pairs.pairs_qualifying,
+            pairs.pairs_qualified,
+            pairs.pairs_may_signal,
+            pairs.strategy_qualified,
             chance.chance_pairs,
             CAST(
                 json_extract_string(
@@ -413,6 +444,8 @@ def strategy_summary(cur) -> pd.DataFrame:
 
 def fold_params(cur) -> pd.DataFrame:
     """The parameter set chosen per strategy and fold; the live fold comes last."""
+    if not _backtest_ready(cur):
+        return pd.DataFrame(columns=["strategy", "fold", "params_key"])
     return _frame(
         cur,
         """
@@ -428,6 +461,16 @@ def fold_params(cur) -> pd.DataFrame:
 
 def coverage(cur) -> pd.DataFrame:
     """One row about the run behind the marts (none if backtest.runs lacks it)."""
+    if not _backtest_ready(cur):
+        return pd.DataFrame(
+            columns=[
+                "data_end",
+                "stocks_tested",
+                "delisted_included",
+                "delisted_without_prices",
+                "board_history_unknown",
+            ]
+        )
     return _frame(
         cur,
         """
