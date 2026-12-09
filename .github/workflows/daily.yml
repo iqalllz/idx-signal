@@ -78,13 +78,17 @@ jobs:
       # is chosen from the step outcomes, passed in through env (not pasted
       # into the script) and compared as fixed strings. `idx alert` always
       # exits 0, so a Telegram outage cannot hide the original failure.
+      # `cancelled()` too: a job that hits timeout-minutes is cancelled, not
+      # failed, and a silent timeout would look like a quiet evening.
       - name: Telegram alert
-        if: failure()
+        if: failure() || cancelled()
         run: |
           if [ "$PIPELINE_OUTCOME" = "failure" ]; then
             reason="price update or data checks"
           elif [ "$SIGNALS_OUTCOME" = "failure" ]; then
             reason="signal step"
+          elif [ "$PIPELINE_OUTCOME" = "cancelled" ] || [ "$SIGNALS_OUTCOME" = "cancelled" ]; then
+            reason="job timed out or was cancelled"
           else
             reason="setup"
           fi

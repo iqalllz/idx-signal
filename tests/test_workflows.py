@@ -6,8 +6,10 @@ comes from a repository secret.
 """
 
 import re
+import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -187,7 +189,8 @@ def test_telegram_secrets_only_on_signal_and_alert_steps():
 
 def test_alert_step_runs_on_failure_without_motherduck_token():
     alert = _step("Telegram alert")
-    assert alert["if"] == "failure()"
+    # cancelled() too: a run that hits timeout-minutes is cancelled, not failed.
+    assert alert["if"] == "failure() || cancelled()"
     assert "uv run idx alert --reason" in alert["run"]
     assert "steps.pipeline.outcome" in str(alert)
     assert "steps.signals.outcome" in str(alert)
@@ -207,3 +210,32 @@ def test_daily_keeps_failure_summary_last_and_headers_list_secrets():
     assert "docs/setup/telegram.md" in text
     assert "secrets." in text
     assert text.count("secrets.") == 6  # 1 pipeline + 3 signals + 2 alert
+
+
+@pytest.mark.parametrize(
+    ("pipeline", "signals", "reason"),
+    [
+        ("failure", "skipped", "price update or data checks"),
+        ("success", "failure", "signal step"),
+        ("cancelled", "skipped", "job timed out or was cancelled"),
+        ("success", "cancelled", "job timed out or was cancelled"),
+        ("skipped", "skipped", "setup"),
+    ],
+)
+def test_alert_reason_follows_step_outcomes(tmp_path, pipeline, signals, reason):
+    # Run the step's script with a fake `uv` that prints its arguments.
+    fake_uv = tmp_path / "uv"
+    fake_uv.write_text('#!/bin/sh\nprintf "%s|" "$@"\n')
+    fake_uv.chmod(0o755)
+    out = subprocess.run(
+        ["bash", "-e", "-c", _step("Telegram alert")["run"]],
+        env={
+            "PATH": f"{tmp_path}:/usr/bin:/bin",
+            "PIPELINE_OUTCOME": pipeline,
+            "SIGNALS_OUTCOME": signals,
+        },
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert out == f"run|idx|alert|--reason|{reason}|"
