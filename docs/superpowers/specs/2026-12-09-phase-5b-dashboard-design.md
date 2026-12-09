@@ -166,17 +166,21 @@ the bottom.
 3. **Live vs backtest** (the honesty check)
    - Per strategy: live closed trades, win rate and mean net return, next
      to the out-of-sample record **the digest quoted when each signal was
-     sent** (the snapshot copy stored on each `fct_signal` row, weighted by
-     trade), not the latest monthly backtest, which is rewritten each month
-     *(Claude's call: the honesty check compares live results with what
-     friends were told)*.
+     sent** (the snapshot copy stored on each `fct_signal` row, averaged
+     over the same closed live trades so each trade counts once, like the
+     live figure next to it), not the latest monthly backtest, which is
+     rewritten each month *(Claude's call: the honesty check compares live
+     results with what friends were told; the plain average replaced an
+     earlier out-of-sample-trade weighting after the final review)*.
    - Open positions count. "Too few trades to judge" below 10 live closed
      trades *(Claude's call: a threshold, stated on the page)*.
    - Source: `fct_signal`, `fct_strategy_performance`.
 4. **Strategies** (the phase 4 report on a phone)
-   - Per strategy: pooled out-of-sample mean, pairs tested, pairs
-     qualifying versus pairs qualifying by chance (chance baseline), the
-     parameter set chosen each year and the live one, grid sizes.
+   - Per strategy: pooled out-of-sample mean, pairs tested, pairs passing
+     the pair test versus pairs passing it by chance (chance baseline, as in
+     the phase 4 report), pairs that may signal (pair test and strategy
+     profitable overall), the parameter set chosen each year and the live
+     one, grid sizes.
    - The survivorship warning (delisted stocks included / without prices).
    - Source: `backtest.*` tables and `fct_strategy_performance`.
 
