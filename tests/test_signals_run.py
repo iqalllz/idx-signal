@@ -550,7 +550,8 @@ def test_alert_sends_escaped_reason(monkeypatch):
     assert result.exit_code == 0, result.output
     body = json.loads(responses.calls[0].request.body)
     assert body["text"] == (
-        "⚠️ No digest today: dbt &lt;test&gt; failed. See the GitHub run."
+        "⚠️ Daily job failed: dbt &lt;test&gt; failed. Today's digest may be "
+        "missing or incomplete. See the GitHub run."
     )
 
 
@@ -562,3 +563,46 @@ def test_run_module_default_dbt_builds_the_signals_tag(monkeypatch):
     )
     assert run_module.build_with_packages(["build"], "prod")
     assert calls == ["deps", (["build"], "prod")]
+
+
+def test_first_evening_before_any_pending_day_says_so(wh):
+    # Today is the snapshot's own day: no trading day after it yet.
+    r = run(wh, today=SNAPSHOT_END, sender=FakeSender())
+    assert r.status == "already_sent"
+    assert r.note == "first digest comes after the next trading day"
+    assert "None" not in summary_line(r)
+
+
+def test_rerun_note_names_the_last_sent_day(wh):
+    run(wh, sender=FakeSender())
+    r = run(wh, sender=FakeSender())
+    assert r.note == f"the digest for {DAYS[-1]} was already sent"
+
+
+def test_catch_up_logs_no_pandas_warnings(wh, recwarn):
+    run(wh, sender=FakeSender())
+    assert [str(w.message) for w in recwarn] == []
+
+
+def test_cli_resend_without_send_prints_and_says_printed(dev_wh, monkeypatch):
+    _fake_telegram(monkeypatch)
+    assert runner.invoke(cli.app, ["signals", "--send"]).exit_code == 0
+    result = runner.invoke(
+        cli.app, ["signals", "--resend", "--date", DAYS[24].isoformat()]
+    )
+    assert result.exit_code == 0, result.output
+    assert f"Printed the stored digest for {DAYS[24]} (1 messages)" in result.output
+    assert "Resent" not in result.output
+
+
+def test_cli_unexpected_error_hides_its_text(dev_wh, monkeypatch):
+    def boom(*args, **kwargs):
+        raise ValueError("bad value for AAAA on 2026-11-27")
+
+    monkeypatch.setattr(cli, "run_signals", boom)
+    result = runner.invoke(cli.app, ["signals"])
+    assert result.exit_code == 1
+    assert result.output.strip() == (
+        "idx signals failed (ValueError); see the traceback-free log above."
+    )
+    assert "AAAA" not in result.output

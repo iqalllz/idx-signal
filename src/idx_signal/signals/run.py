@@ -8,6 +8,8 @@ One run does, in order:
   3. Work out the pending days: trading days after the first snapshot and
      after the last sent digest. Normally that is just today; after a missed
      evening it is every day since, oldest first.
+     A missed weekday run is caught up on the next trading day (weekend
+     runs are quiet), with that digest marked LATE.
   4. For each pending day d, replay "as of d" (prices cut at d), build the
      digest, send it, and only then log it. Send first, log second: a crash
      in between can at worst send a day twice; the other order could log a
@@ -160,10 +162,11 @@ def run_signals(
                 con.close()
             # The next day's replay must treat this day as sent: its flags
             # now come from the log, like any other digested day.
-            decisions = pd.concat(
-                [decisions, announced.assign(logged_at=pd.Timestamp.now())],
-                ignore_index=True,
-            )
+            if not announced.empty:  # concat with an empty frame warns in pandas
+                decisions = pd.concat(
+                    [decisions, announced.assign(logged_at=pd.Timestamp.now())],
+                    ignore_index=True,
+                )
             digested.add(day)
             summary.digests_sent += 1
         else:
@@ -178,7 +181,11 @@ def run_signals(
 
     if not pending:
         summary.status = "already_sent"
-        summary.note = f"the digest for {last_sent} was already sent"
+        if last_sent is None:
+            # The first evening after a snapshot: its first day is still ahead.
+            summary.note = "first digest comes after the next trading day"
+        else:
+            summary.note = f"the digest for {last_sent} was already sent"
 
     # Rebuilt even when nothing was pending: a previous run may have sent its
     # digests and then failed before this point.

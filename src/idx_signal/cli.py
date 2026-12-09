@@ -29,7 +29,12 @@ from idx_signal.backtest.walkforward import (
 )
 from idx_signal.coverage import coverage_report, summary
 from idx_signal.prices import backfill_prices
-from idx_signal.signals.run import resend_digest, run_signals, summary_line
+from idx_signal.signals.run import (
+    SignalsFailed,
+    resend_digest,
+    run_signals,
+    summary_line,
+)
 from idx_signal.signals.snapshot import build_snapshot
 from idx_signal.signals.store import write_snapshot
 from idx_signal.signals.telegram import (
@@ -601,19 +606,27 @@ def signals(
 
         if resend:
             count = resend_digest(connect, today, sender or _print_messages)
-            typer.echo(f"Resent the digest for {today}: {count} messages.")
+            if send:
+                typer.echo(f"Resent the digest for {today}: {count} messages.")
+            else:
+                typer.echo(f"Printed the stored digest for {today} ({count} messages)")
             return
         result = run_signals(
             connect, today=today, send=send, sender=sender, target=target
         )
-    except duckdb.Error as error:
-        # Class name only: a cloud driver's text is not echoed (see cloud.connect).
-        typer.echo(f"Signals failed ({type(error).__name__}); details hidden.")
-        raise typer.Exit(code=1) from None
-    except (RuntimeError, ValueError) as error:
-        # SignalsFailed and TelegramError are written to be printed (no token,
-        # no tickers); so are dbt setup errors and the split_messages bug check.
+    except (SignalsFailed, TelegramError) as error:
+        # These two are written to be printed: no token, no tickers.
         typer.echo(str(error))
+        raise typer.Exit(code=1) from None
+    except typer.Exit:
+        raise  # _connect_target already printed its one line
+    except Exception as error:  # noqa: BLE001 - deliberate: hide any text
+        # Anything else may carry data values (tickers, prices) or a cloud
+        # driver's text in its message: the class name only, on a public log.
+        typer.echo(
+            f"idx signals failed ({type(error).__name__}); "
+            "see the traceback-free log above."
+        )
         raise typer.Exit(code=1) from None
     _public_line(summary_line(result))
 
@@ -624,16 +637,20 @@ MAX_ALERT_REASON = 500
 
 @app.command("alert")
 def alert(
-    reason: Annotated[str, typer.Option(help="Why there is no digest today.")],
+    reason: Annotated[str, typer.Option(help="Which step failed, in a few words.")],
 ) -> None:
-    """Tell the Telegram group there is no digest today.
+    """Tell the Telegram group the daily job failed.
+
+    Not "no digest today": the failing step may come after the digest was
+    sent (e.g. the dbt build of fct_signal), so the message says only that
+    the digest may be missing or incomplete.
 
     Always exits 0: this runs after another step failed, and that step's
     failure (not a Telegram problem here) is what the run must report.
     """
     text = (
-        f"⚠️ No digest today: {html.escape(reason[:MAX_ALERT_REASON])}. "
-        "See the GitHub run."
+        f"⚠️ Daily job failed: {html.escape(reason[:MAX_ALERT_REASON])}. "
+        "Today's digest may be missing or incomplete. See the GitHub run."
     )
     try:
         token, chat_id = credentials_from_env()
