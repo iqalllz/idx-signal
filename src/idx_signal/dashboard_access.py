@@ -119,19 +119,40 @@ def _latest(con, sql: str) -> date | None:
         return None
 
 
+def attached_target(con) -> str | None:
+    """What `idx` is attached to on this connection, or None if it is not.
+
+    MotherDuck remembers an account's attached shares between connections
+    (found 2026-12-09: a second ATTACH fails with "already attached"), and
+    `duckdb_databases().path` names the share, e.g.
+    `_share/idx_signal_dashboard/<id>`.
+    """
+    row = con.execute(
+        "SELECT path FROM duckdb_databases() WHERE database_name = ?", [ALIAS]
+    ).fetchone()
+    return None if row is None else row[0]
+
+
 def check_access(con, share_url: str, *, attach: bool = True) -> AccessReport:
     """Can this connection read the share, and is writing really refused?
 
-    The share is attached as `idx` (a failure, including "idx already
-    exists", is an error). Tests pass attach=False after attaching a local file
-    themselves. The write probe lives here, not in dashboard/, because the
-    dashboard must never write.
+    The share is attached as `idx`, or reused if MotherDuck already has
+    exactly this share attached as `idx` for the account; an `idx` that points
+    anywhere else is an error. Tests pass attach=False after attaching a local
+    file themselves. The write probe lives here, not in dashboard/, because
+    the dashboard must never write.
     """
     if attach:
         if not is_share_url(share_url):
             raise ValueError(NOT_A_SHARE_MESSAGE)
         try:
-            con.execute(f"ATTACH '{_quote(share_url)}' AS {ALIAS}")
+            target = attached_target(con)
+            if target is None:
+                con.execute(f"ATTACH '{_quote(share_url)}' AS {ALIAS}")
+            elif target != share_url.removeprefix("md:"):
+                return AccessReport(
+                    False, None, None, False, "idx is attached to another database"
+                )
         except duckdb.Error as error:
             return AccessReport(False, None, None, False, type(error).__name__)
 

@@ -59,10 +59,29 @@ def _connect_cloud() -> duckdb.DuckDBPyConnection:
     except duckdb.Error as error:
         raise CloudConnectError("signing in to MotherDuck", error) from None
     try:
-        con.execute(f"ATTACH '{share_url}' AS idx")
+        target = attached_target(con)
+        if target is None:
+            con.execute(f"ATTACH '{share_url}' AS idx")
+        elif target != share_url.removeprefix("md:"):
+            raise CloudConnectError("checking the attached share", ValueError())
     except duckdb.Error as error:
         raise CloudConnectError("attaching the share", error) from None
     return con
+
+
+def attached_target(con) -> str | None:
+    """What `idx` is attached to on this connection, or None if it is not.
+
+    MotherDuck remembers an account's attached shares between connections, so
+    after the first ATTACH the share is already there as `idx` on every new
+    connection (a second ATTACH fails with "already attached"). Reuse it only
+    if it is exactly our share: `duckdb_databases().path` names it, e.g.
+    `_share/<share name>/<id>`.
+    """
+    row = con.execute(
+        "SELECT path FROM duckdb_databases() WHERE database_name = 'idx'"
+    ).fetchone()
+    return None if row is None else row[0]
 
 
 @st.cache_resource

@@ -2,10 +2,12 @@ import ast
 import re
 from pathlib import Path
 
+import duckdb
 import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 import common
+import data
 from idx_signal.signals.digest import DISCLAIMER
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -130,3 +132,10 @@ def test_bad_share_url_names_the_step(monkeypatch):
     [message] = [e.value for e in at.error]
     assert "checking share_url failed" in message
     assert "not-a-real-token" not in message
+
+
+def test_attached_target_names_what_idx_points_to(fixture_db):
+    con = duckdb.connect()
+    assert data.attached_target(con) is None
+    con.execute(f"ATTACH '{fixture_db}' AS idx (READ_ONLY)")
+    assert data.attached_target(con) == str(fixture_db)

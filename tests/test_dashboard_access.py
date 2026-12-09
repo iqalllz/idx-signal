@@ -277,3 +277,21 @@ def test_non_share_url_attaches_nothing(tmp_path, monkeypatch, bad):
     with pytest.raises(ValueError):  # and check_access itself refuses too
         check_access(duckdb.connect(), bad)
     assert list(tmp_path.iterdir()) == []
+
+
+def test_attached_target_reports_existing_idx(tmp_path):
+    db = tmp_path / "w.duckdb"
+    duckdb.connect(str(db)).close()
+    con = duckdb.connect()
+    assert dashboard_access.attached_target(con) is None
+    con.execute(f"ATTACH '{db}' AS idx (READ_ONLY)")
+    assert dashboard_access.attached_target(con) == str(db)
+
+
+def test_check_access_refuses_idx_pointing_elsewhere(tmp_path):
+    db = tmp_path / "other.duckdb"
+    duckdb.connect(str(db)).close()
+    con = duckdb.connect()
+    con.execute(f"ATTACH '{db}' AS idx (READ_ONLY)")
+    report = check_access(con, "md:_share/idx_signal_dashboard/abc")
+    assert not report.can_read and report.error == "idx is attached to another database"
