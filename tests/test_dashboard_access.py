@@ -11,7 +11,7 @@ from idx_signal import cli, dashboard_access
 from idx_signal.dashboard_access import check_access, create_share
 
 runner = CliRunner()
-URL = "md:_share/idx_signal/0123-abcd"
+URL = "md:_share/idx_signal_dashboard/0123-abcd"
 
 
 class FakeCon:
@@ -136,6 +136,20 @@ def test_check_access_unreadable(tmp_path):
     duckdb.connect(str(db)).close()
     report = check_access(_attach(db, "(READ_ONLY)"), str(db), attach=False)
     assert not report.can_read and report.latest_price_date is None
+    assert report.error == "reading failed (CatalogException)"
+
+
+def test_owner_token_is_refused(tmp_path):
+    # The owner's account sees its own database idx_signal next to the share;
+    # the dashboard's service account must not.
+    db = tmp_path / "share.duckdb"
+    _make_db(db)
+    con = _attach(db, "(READ_ONLY)")
+    con.execute("ATTACH ':memory:' AS idx_signal")
+    report = check_access(con, str(db), attach=False)
+    assert report.can_read  # reading is measured as usual
+    assert not report.write_blocked
+    assert report.error == "this token can reach idx_signal directly"
 
 
 class _AttachFails:
@@ -147,7 +161,7 @@ def test_attach_failure_is_reported_as_class_name_only():
     # Also covers "alias idx already attached": an error, never a silent skip.
     report = check_access(_AttachFails(), "md:_share/a/b")
     assert not report.can_read
-    assert report.error == "Error"
+    assert report.error == "attaching failed (Error)"
 
 
 class _ProbeCon:
@@ -157,6 +171,7 @@ class _ProbeCon:
         self.message, self.drop_fails = message, drop_fails
 
     def execute(self, sql, params=None):
+        self.last_sql = sql
         if sql.startswith("CREATE TABLE"):
             if self.message is None:
                 return self
@@ -166,7 +181,12 @@ class _ProbeCon:
         return self
 
     def fetchone(self):
+        if "duckdb_databases" in self.last_sql:
+            return (0,)  # no idx_signal: a service account
         return (date(2026, 12, 4),)
+
+    def close(self):
+        pass
 
 
 def test_probe_failure_other_than_read_only_is_inconclusive():
@@ -217,6 +237,40 @@ def test_cli_check_prints_no_token(tmp_path, monkeypatch):
     assert "SECRET-TOKEN-VALUE" not in result.output
     assert "2026-12-04" in result.output
     assert "AAAA" not in result.output  # no tickers
+
+
+def test_cli_check_refuses_the_owner_token(tmp_path, monkeypatch):
+    db = tmp_path / "share.duckdb"
+    _make_db(db)
+
+    def owner_con():
+        con = _attach(db, "(READ_ONLY)")
+        con.execute("ATTACH ':memory:' AS idx_signal")
+        return con
+
+    real = dashboard_access.check_access
+    monkeypatch.setattr(dashboard_access, "connect_with_token", owner_con)
+    monkeypatch.setattr(
+        dashboard_access, "check_access", lambda c, u: real(c, u, attach=False)
+    )
+    result = runner.invoke(cli.app, ["dashboard-check", "--share-url", URL])
+    assert result.exit_code == 1
+    assert "Problem: this token can reach idx_signal directly" in result.output
+    assert "Write blocked: no" in result.output
+
+
+def test_cli_check_names_a_probe_problem_as_such(monkeypatch):
+    monkeypatch.setattr(
+        dashboard_access, "connect_with_token", lambda: _ProbeCon("reset")
+    )
+    real = dashboard_access.check_access
+    monkeypatch.setattr(
+        dashboard_access, "check_access", lambda c, u: real(c, u, attach=False)
+    )
+    result = runner.invoke(cli.app, ["dashboard-check", "--share-url", URL])
+    assert result.exit_code == 1
+    assert "Problem: probe inconclusive (Error)" in result.output
+    assert "Attach or read failed" not in result.output
 
 
 def test_cli_check_exit_1_when_writable(tmp_path, monkeypatch):

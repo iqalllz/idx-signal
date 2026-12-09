@@ -755,7 +755,8 @@ def dashboard_check(
     """Check the app's token: it can read the share and cannot write.
 
     Run with the APP's (service account) token in MOTHERDUCK_TOKEN. Prints
-    dates and yes/no only. Exit 1 unless it can read and writing is refused.
+    dates, yes/no and a problem line only. Exit 1 unless it can read and
+    writing is refused; the owner's token (it can reach idx_signal) fails too.
     """
     if not dashboard_access.is_share_url(share_url):
         # Before connecting: nothing may be attached (ATTACH would create a
@@ -776,7 +777,9 @@ def dashboard_check(
         con.close()
     typer.echo(f"Can read: {_yes(report.can_read)}")
     if report.error:
-        typer.echo(f"Attach or read failed ({report.error}).")
+        # The error names its own stage: attaching, reading, the account
+        # check or the write probe.
+        typer.echo(f"Problem: {report.error}")
     typer.echo(f"Latest price date: {report.latest_price_date or 'none'}")
     typer.echo(f"Latest digest date: {report.latest_digest_date or 'none'}")
     typer.echo(f"Write blocked: {_yes(report.write_blocked)}")

@@ -11,8 +11,10 @@ MotherDuck documentation this follows (read 2026-12-09):
     - `VISIBILITY HIDDEN`: reachable only by its URL, not listed.
     - `UPDATE AUTOMATIC`: changes publish by themselves (typically within
       5 minutes of a write), so nobody re-shares after the daily job.
-    - The statement returns the share URL `md:_share/<db>/<token>`; the page
-      does not name the result column, so it is read by position.
+    - The statement returns the share URL; the page does not name the result
+      column, so it is read by position. The owner checkpoint (2026-12-09)
+      printed `md:_share/idx_signal_dashboard/<id>`: the share's name, then
+      an id.
     - IF NOT EXISTS: whether an existing share's URL is then returned is not
       documented, so the URL is looked up in OWNED_SHARES when no row comes back:
       https://motherduck.com/docs/sql-reference/motherduck-sql-reference/md_information_schema/owned_shares/
@@ -102,7 +104,9 @@ class AccessReport:
     latest_price_date: date | None
     latest_digest_date: date | None
     write_blocked: bool
-    error: str | None = None  # driver class name when attaching failed
+    # What went wrong, with the driver's class name only (its text could
+    # contain the share URL), e.g. "attaching failed (CatalogException)".
+    error: str | None = None
 
 
 def _quote(text: str) -> str:
@@ -117,6 +121,21 @@ def _latest(con, sql: str) -> date | None:
         return con.execute(sql).fetchone()[0]
     except duckdb.Error:
         return None
+
+
+def reaches_source_database(con) -> bool:
+    """Whether this connection can see the owner's database `idx_signal`.
+
+    A MotherDuck connection lists every database of its account in
+    duckdb_databases(). The service account has none of its own, only the
+    share; the owner's account has idx_signal, so its token is the wrong one
+    for the app (it could write to the real database).
+    """
+    row = con.execute(
+        "SELECT count(*) FROM duckdb_databases() WHERE database_name = ?",
+        [SOURCE_DATABASE],
+    ).fetchone()
+    return row[0] > 0
 
 
 def attached_target(con) -> str | None:
@@ -136,6 +155,8 @@ def attached_target(con) -> str | None:
 def check_access(con, share_url: str, *, attach: bool = True) -> AccessReport:
     """Can this connection read the share, and is writing really refused?
 
+    A token that can also reach `idx_signal` itself (the owner's) fails the
+    check whatever it can read: the app must run as the service account.
     The share is attached as `idx`, or reused if MotherDuck already has
     exactly this share attached as `idx` for the account; an `idx` that points
     anywhere else is an error. Tests pass attach=False after attaching a local
@@ -154,15 +175,30 @@ def check_access(con, share_url: str, *, attach: bool = True) -> AccessReport:
                     False, None, None, False, "idx is attached to another database"
                 )
         except duckdb.Error as error:
-            return AccessReport(False, None, None, False, type(error).__name__)
+            return AccessReport(
+                False, None, None, False, f"attaching failed ({type(error).__name__})"
+            )
 
     try:
         price = con.execute(
             f"SELECT max(date) FROM {ALIAS}.marts.fct_daily_price"
         ).fetchone()[0]
     except duckdb.Error as error:
-        return AccessReport(False, None, None, False, type(error).__name__)
+        return AccessReport(
+            False, None, None, False, f"reading failed ({type(error).__name__})"
+        )
     digest = _latest(con, f"SELECT max(trading_date) FROM {ALIAS}.signals.digests")
+
+    # Before the write probe: on the owner's account the share is read-only
+    # too, so the probe would pass and hide that the token is too powerful.
+    if reaches_source_database(con):
+        return AccessReport(
+            True,
+            price,
+            digest,
+            False,
+            f"this token can reach {SOURCE_DATABASE} directly",
+        )
 
     try:
         con.execute(f"CREATE TABLE {ALIAS}.main.__probe(x INT)")
