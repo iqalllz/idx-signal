@@ -13,6 +13,7 @@ from collections.abc import Callable
 
 import duckdb
 import streamlit as st
+from streamlit.errors import StreamlitSecretNotFoundError
 
 CACHE_SECONDS = 6 * 3600
 
@@ -51,7 +52,8 @@ def connect() -> duckdb.DuckDBPyConnection:
         if local_path:
             return _connect_local(local_path)
         return _connect_cloud()
-    except duckdb.Error:
+    except (duckdb.Error, KeyError, StreamlitSecretNotFoundError):
+        # KeyError / StreamlitSecretNotFoundError: a secret is missing (cloud).
         if local_path:
             # Local only: the path is the owner's own, so it is safe to show.
             st.error(f"Cannot open the local database: {local_path}")
@@ -66,9 +68,15 @@ def _cached(query_name: str, _query_fn: Callable, args: tuple):
     # A leading underscore tells Streamlit not to hash that parameter, so the
     # cache key is the query's name plus its arguments. The connection is not
     # passed in (it cannot be hashed); connect() hands back the shared one.
-    return _query_fn(connect(), *args)
+    # One cursor per call: a DuckDB connection is not safe to share between
+    # threads, but cursors made from it are, and Streamlit sessions run in
+    # separate threads.
+    return _query_fn(connect().cursor(), *args)
 
 
 def run(query_fn: Callable, *args):
-    """Run `query_fn(connection, *args)` and cache the result for 6 hours."""
+    """Run `query_fn(cursor, *args)` and cache the result for 6 hours.
+
+    Query functions must have unique names: the name is part of the cache key.
+    """
     return _cached(query_fn.__name__, query_fn, args)

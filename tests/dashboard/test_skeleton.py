@@ -1,6 +1,8 @@
+import ast
 import re
 from pathlib import Path
 
+import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 import common
@@ -19,12 +21,42 @@ def test_dashboard_does_not_import_idx_signal():
         assert "idx_signal" not in path.read_text(), path
 
 
+WRITE_WORDS = re.compile(
+    r"\b(CREATE|INSERT|UPDATE|DELETE|DROP|ALTER|COPY)\b", re.IGNORECASE
+)
+
+
+def write_sql_strings(source: str) -> list[str]:
+    """String constants in `source` that contain a write keyword.
+
+    Only string literals are checked (SQL lives in strings), so ordinary words
+    in comments are fine. Docstrings are skipped: they are prose.
+    """
+    tree = ast.parse(source)
+    docstrings = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Module | ast.FunctionDef | ast.AsyncFunctionDef):
+            first = node.body[0] if node.body else None
+            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
+                docstrings.add(id(first.value))
+    return [
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and id(node) not in docstrings
+        and WRITE_WORDS.search(node.value)
+    ]
+
+
 def test_dashboard_has_no_write_sql():
-    words = re.compile(
-        r"\b(CREATE|INSERT|UPDATE|DELETE|DROP|ALTER|COPY)\b", re.IGNORECASE
-    )
     for path in DASHBOARD.rglob("*.py"):
-        assert not words.search(path.read_text()), path
+        assert not write_sql_strings(path.read_text()), path
+
+
+def test_write_scan_catches_a_delete_in_a_string():
+    assert write_sql_strings('con.execute("DELETE FROM x")')
+    assert not write_sql_strings('"""Doc: copy it."""\n# drop this\nx = 1')
 
 
 def test_requirements_are_pinned():
@@ -52,3 +84,35 @@ def test_footer_formats_the_data_date():
     from datetime import date
 
     assert common.format_data_date(date(2026, 12, 7)) == "Mon 7 Dec 2026"
+
+
+def test_each_run_sees_its_own_database(tmp_path, fixture_db, monkeypatch):
+    import duckdb
+
+    other = tmp_path / "other.duckdb"
+    con = duckdb.connect(str(other))
+    con.execute("CREATE SCHEMA marts")
+    con.close()
+
+    def tables_seen(db):
+        monkeypatch.setenv("IDX_DASHBOARD_DB", str(db))
+        st.cache_resource.clear()
+        script = (
+            "import data, streamlit as st\n"
+            "rows = data.connect().cursor().execute("
+            '"SELECT table_name FROM information_schema.tables'
+            " WHERE table_catalog = 'idx' AND table_schema = 'marts'\").fetchall()\n"
+            "st.markdown(str(sorted(r[0] for r in rows)))"
+        )
+        at = AppTest.from_string(script).run()
+        assert not at.exception
+        return at.markdown[0].value
+
+    assert "dim_company" in tables_seen(fixture_db)
+    assert "dim_company" not in tables_seen(other)
+
+
+def test_missing_secrets_show_generic_error(monkeypatch):
+    monkeypatch.delenv("IDX_DASHBOARD_DB", raising=False)
+    at = AppTest.from_file(str(DASHBOARD / "pages" / "today.py")).run()
+    assert [e.value for e in at.error] == ["Cannot reach the data right now."]

@@ -10,6 +10,7 @@ from pathlib import Path
 
 import duckdb
 import pytest
+import streamlit as st
 
 DASHBOARD_DIR = Path(__file__).resolve().parents[2] / "dashboard"
 sys.path.insert(0, str(DASHBOARD_DIR))
@@ -75,3 +76,10 @@ def fixture_db(tmp_path_factory) -> Path:
     )
     con.close()
     return path
+
+
+@pytest.fixture(autouse=True)
+def clear_streamlit_caches():
+    """The connection and query caches are per process; tests must not share them."""
+    st.cache_resource.clear()
+    st.cache_data.clear()
