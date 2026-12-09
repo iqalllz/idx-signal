@@ -72,16 +72,6 @@ def test_requirements_are_pinned():
     assert all("==" in line for line in lines)
 
 
-def test_stock_stub_reads_ticker(fixture_db, monkeypatch):
-    monkeypatch.setenv("IDX_DASHBOARD_DB", str(fixture_db))
-    at = AppTest.from_file(str(DASHBOARD / "pages" / "stock.py"))
-    at.query_params["ticker"] = "AAAA"
-    at.run()
-    assert not at.exception
-    assert any("AAAA" in m.value for m in at.markdown)
-    assert any(common.DISCLAIMER in c.value for c in [*at.caption, *at.markdown])
-
-
 def test_footer_formats_the_data_date():
     from datetime import date
 

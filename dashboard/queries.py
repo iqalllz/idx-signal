@@ -315,6 +315,7 @@ def pair_stats(cur, ticker: str) -> pd.DataFrame:
             run_id, strategy, ticker, trades, win_rate, mean_net, median_net,
             total_compounded, max_drawdown, exposure_pct, buy_and_hold_return,
             ihsg_return, pair_qualified, strategy_qualified, may_signal,
+            board_history_unknown,
             CASE
                 WHEN pair_qualified AND strategy_qualified THEN 'qualified'
                 WHEN trades < ? THEN 'too few trades (<' || ? || ')'
