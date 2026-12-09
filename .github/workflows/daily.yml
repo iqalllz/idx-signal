@@ -72,6 +72,9 @@ jobs:
           MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          # A repository variable, not a secret: the dashboard's address, for
+          # the digest's chart links. Unset means a digest without links.
+          DASHBOARD_URL: ${{ vars.DASHBOARD_URL }}
 
       # If anything above failed, tell the owner on Telegram. This step needs
       # only the two Telegram secrets, never the MotherDuck token. The reason

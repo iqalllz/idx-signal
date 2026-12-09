@@ -19,9 +19,11 @@ dependencies = [
 [dependency-groups]
 dev = [
     "dagster-webserver>=1.13.32",
+    "plotly>=7.2.0",
     "pytest",
     "responses",
     "ruff",
+    "streamlit>=1.68.0",
 ]
 
 [project.scripts]
@@ -36,3 +38,11 @@ packages = ["src/idx_signal"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+# The dashboard is linted like the rest of the repo.
+extend-include = ["dashboard/**/*.py"]
+
+[tool.ruff.lint.isort]
+# Dashboard modules import each other as top-level names (see dashboard/README).
+known-first-party = ["common", "data", "queries", "charts"]

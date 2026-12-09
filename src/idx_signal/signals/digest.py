@@ -13,6 +13,7 @@ Telegram HTML: every dynamic value goes through `html.escape`.
 
 import html
 import json
+import urllib.parse
 from datetime import date, datetime
 
 import pandas as pd
@@ -44,11 +45,14 @@ def build_digest(
     snapshot_date: date,
     late: bool,
     entry_open_passed: bool,
+    dashboard_url: str | None = None,
 ) -> list[str]:
     """The digest for trading day `day`, split into Telegram-sized messages.
 
     `since` is the previous digest's day (None for the very first digest).
     `prices` must be the same frames passed to replay (python dates).
+    With `dashboard_url`, the first line of each entry and exit ends with a
+    `chart` link to that stock's dashboard page; without it the text has no links.
     """
     rows = [_clean(r) for r in positions.to_dict("records")]
 
@@ -60,8 +64,8 @@ def build_digest(
     # every exit line counts its days held on it.
     market = {d for frame in prices.values() for d in frame["date"]}
     sections = [
-        _entries_section(rows, prices, day, entry_open_passed),
-        _exits_section(rows, prices, market, day),
+        _entries_section(rows, prices, day, entry_open_passed, dashboard_url),
+        _exits_section(rows, prices, market, day, dashboard_url),
         _results_section(rows, day, since),
     ]
     sections = [s for s in sections if s]
@@ -143,7 +147,7 @@ def _exit_signalled_on(r: dict, day: date) -> bool:
 # --- sections -------------------------------------------------------------
 
 
-def _entries_section(rows, prices, day, entry_open_passed) -> str:
+def _entries_section(rows, prices, day, entry_open_passed, dashboard_url) -> str:
     entries = [
         r for r in rows if r["status"] == "signalled" and r["signal_date"] == day
     ]
@@ -153,7 +157,7 @@ def _entries_section(rows, prices, day, entry_open_passed) -> str:
     for r in _sorted(entries):
         close = _price_on(prices, r["ticker"], r["signal_date"], "close_traded")
         lines.append(
-            f"{_who(r)} - last close {_money(close)}\n"
+            f"{_who(r)} - last close {_money(close)}{_chart_link(dashboard_url, r)}\n"
             f"  {html.escape(_describe_exit(r))}\n"
             f"  Record: {_record(r)}"
         )
@@ -162,7 +166,7 @@ def _entries_section(rows, prices, day, entry_open_passed) -> str:
     return "\n".join(lines)
 
 
-def _exits_section(rows, prices, market, day) -> str:
+def _exits_section(rows, prices, market, day, dashboard_url) -> str:
     waiting = [
         r
         for r in rows
@@ -181,7 +185,7 @@ def _exits_section(rows, prices, market, day) -> str:
             else f"still waiting to sell ({why}): lower limit/no trade"
         )
         lines.append(
-            f"{_who(r)} - {note}\n"
+            f"{_who(r)} - {note}{_chart_link(dashboard_url, r)}\n"
             f"  {_held_text(_days_held(market, r, day))}, "
             f"{_return_so_far(prices, r, day)} before fees"
         )
@@ -238,6 +242,20 @@ def _sorted(rows):
 def _fmt_date(d: date) -> str:
     # Built by hand so it does not depend on the machine's locale.
     return f"{d:%a} {d.day} {d:%b} {d.year}"
+
+
+def _chart_link(dashboard_url: str | None, r) -> str:
+    """` <a href="...">chart</a>` to the stock's dashboard page, or "" without a URL.
+
+    Ticker and strategy are percent-encoded for the query string, then the
+    whole href is HTML-escaped (so the `&` between the two becomes `&amp;`).
+    """
+    if not dashboard_url:
+        return ""
+    ticker = urllib.parse.quote(r["ticker"])
+    strategy = urllib.parse.quote(r["strategy"])
+    href = f"{dashboard_url.rstrip('/')}/stock?ticker={ticker}&strategy={strategy}"
+    return f' <a href="{html.escape(href)}">chart</a>'
 
 
 def _who(r) -> str:

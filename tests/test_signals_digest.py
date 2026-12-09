@@ -329,3 +329,114 @@ def test_market_calendar_is_built_once_per_digest():
     text = digest(frame(*rows), prices, since=DAY)
     assert text.count("1 day held") == 3
     assert CountingPrices.walks == 1
+
+
+# --- dashboard deep links ---------------------------------------------------
+
+# The digest of this fixture as built before deep links existed: without a
+# dashboard URL the text must stay exactly this.
+PRE_LINK_FIXTURE_DIGEST = (
+    "<b>IDX signals for Tue 8 Dec 2026</b>\n\n"
+    "<b>New entries</b> (buy at the next open)\n"
+    "BBCA · ma_cross fast=10,slow=50 - last close 120\n"
+    "  Sell when the 10-day MA crosses below the 50-day MA, "
+    "or after 20 trading days.\n"
+    "  Record: 15 trades · win 60% · mean +1.2% · deep\n\n"
+    "<b>Exits</b>\n"
+    "BMRI · ma_cross fast=10,slow=50 - sell at next open (exit rule)\n"
+    "  1 day held, +9.1% before fees\n\n"
+    "Open positions: 1\n"
+    "Snapshot: Sat 5 Dec 2026\n"
+    "Strategy output based on past data. Not investment advice."
+)
+
+
+def _entry_and_exit():
+    rows = frame(
+        position(),
+        position(
+            ticker="BMRI",
+            status="exit_signalled",
+            signal_date=PREV,
+            entry_date=PREV,
+            entry_price=100.0,
+            exit_signal_date=DAY,
+            exit_reason="signal",
+        ),
+    )
+    return rows, {**prices_for("BBCA"), **prices_for("BMRI")}
+
+
+def test_without_dashboard_url_output_is_unchanged():
+    rows, prices = _entry_and_exit()
+    assert digest(rows, prices) == PRE_LINK_FIXTURE_DIGEST
+    assert digest(rows, prices, dashboard_url=None) == PRE_LINK_FIXTURE_DIGEST
+
+
+def test_dashboard_links_end_the_entry_and_exit_first_lines():
+    rows, prices = _entry_and_exit()
+    text = digest(rows, prices, dashboard_url="https://dash.example.app")
+    link = '<a href="https://dash.example.app/stock?ticker={}&amp;strategy=ma_cross">chart</a>'
+    lines = text.split("\n")
+    entry = next(x for x in lines if x.startswith("BBCA"))
+    exit_ = next(x for x in lines if x.startswith("BMRI"))
+    assert entry.endswith(" - last close 120 " + link.format("BBCA"))
+    assert exit_.endswith("(exit rule) " + link.format("BMRI"))
+    assert text.count(">chart</a>") == 2  # no link on detail lines or results
+    # Removing the links gives back today's text.
+    stripped = text.replace(" " + link.format("BBCA"), "").replace(
+        " " + link.format("BMRI"), ""
+    )
+    assert stripped == PRE_LINK_FIXTURE_DIGEST
+
+
+def test_dashboard_url_trailing_slash_is_handled():
+    rows, prices = _entry_and_exit()
+    text = digest(rows, prices, dashboard_url="https://dash.example.app//")
+    assert 'href="https://dash.example.app/stock?ticker=BBCA' in text
+    assert "app//stock" not in text
+
+
+def test_dashboard_link_encodes_ticker_and_strategy():  # [RF 5]
+    text = digest(
+        frame(position(ticker="A&B", strategy="ma_cross")),
+        prices_for("A&B"),
+        dashboard_url="https://d.app",
+    )
+    # quote() gives A%26B; html.escape then turns the link's own & into &amp;.
+    assert 'href="https://d.app/stock?ticker=A%26B&amp;strategy=ma_cross"' in text
+    assert "A&B" not in text
+
+
+def test_dashboard_link_quotes_odd_characters_and_escapes_href():
+    text = digest(
+        frame(position(ticker='X"<Y Z')),
+        prices_for('X"<Y Z'),
+        dashboard_url="https://d.app",
+    )
+    assert 'ticker=X%22%3CY%20Z&amp;strategy=ma_cross"' in text
+    href = text.split('<a href="')[1].split('"')[0]
+    assert "<" not in href and '"' not in href and " " not in href
+
+
+def test_dashboard_links_still_split_within_limit():
+    rows = frame(
+        *[position(ticker=f"T{i:03d}") for i in range(60)],
+    )
+    prices = {}
+    for i in range(60):
+        prices.update(prices_for(f"T{i:03d}"))
+    parts = build_digest(
+        day=DAY,
+        positions=rows,
+        prices=prices,
+        since=PREV,
+        snapshot_date=SNAPSHOT,
+        late=False,
+        entry_open_passed=False,
+        dashboard_url="https://dash.example.app",
+    )
+    assert len(parts) > 1
+    assert all(len(p) <= 4096 for p in parts)
+    assert parts[-1].endswith(DISCLAIMER)
+    assert sum(p.count(">chart</a>") for p in parts) == 60

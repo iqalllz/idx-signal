@@ -16,7 +16,7 @@ from typing import Annotated
 import duckdb
 import typer
 
-from idx_signal import cloud, config, warehouse
+from idx_signal import cloud, config, dashboard_access, warehouse
 from idx_signal.backtest import report
 from idx_signal.backtest.baseline import chance_baseline
 from idx_signal.backtest.data import load_companies, load_ihsg, load_prices
@@ -51,7 +51,11 @@ from idx_signal.universe import (
 )
 from idx_signal.warehouse import create_raw_views, ensure_actions_view
 
-app = typer.Typer(help="Collect Indonesian stock data into raw Parquet files.")
+# No local variables in tracebacks: a token must never be printable.
+app = typer.Typer(
+    help="Collect Indonesian stock data into raw Parquet files.",
+    pretty_exceptions_show_locals=False,
+)
 
 SEED_COMPANIES_PATH = SEEDS_DIR / "companies.csv"
 NO_UNIVERSE_MESSAGE = "No universe found: run `idx universe` first."
@@ -586,6 +590,21 @@ def _print_messages(messages: list[str]) -> int:
     return len(messages)
 
 
+def _dashboard_url_from_env() -> str | None:
+    """$DASHBOARD_URL for the digest links: None when unset, blank or not https.
+
+    The URL is not a secret (it is a link in a private chat), so the warning
+    for a bad value may name it; it never carries credentials.
+    """
+    value = os.environ.get("DASHBOARD_URL", "").strip()
+    if not value:
+        return None
+    if not value.lower().startswith("https://"):
+        typer.echo("DASHBOARD_URL ignored: must start with https://")
+        return None
+    return value
+
+
 @app.command("signals")
 def signals(
     target: Annotated[
@@ -640,7 +659,12 @@ def signals(
                 typer.echo(f"Printed the stored digest for {today} ({count} messages)")
             return
         result = run_signals(
-            connect, today=today, send=send, sender=sender, target=target
+            connect,
+            today=today,
+            send=send,
+            sender=sender,
+            target=target,
+            dashboard_url=_dashboard_url_from_env(),
         )
     except (SignalsFailed, TelegramError) as error:
         # These two are written to be printed: no token, no tickers.
@@ -687,3 +711,77 @@ def alert(
         typer.echo(f"Alert not sent: {error}")
         return
     typer.echo("Alert sent.")
+
+
+def _yes(flag: bool) -> str:
+    return "yes" if flag else "no"
+
+
+@app.command("dashboard-share")
+def dashboard_share(
+    grantee: Annotated[
+        str,
+        typer.Option(help="Username of the dashboard's MotherDuck service account."),
+    ],
+) -> None:
+    """Create the read-only dashboard share and print its URL.
+
+    Run with the OWNER's token in MOTHERDUCK_TOKEN. Prints only the URL (it
+    is not a password, but keep it out of the repo); see docs/setup/dashboard.md.
+    """
+    try:
+        con = dashboard_access.connect_with_token()
+    except RuntimeError as error:
+        typer.echo(str(error))
+        raise typer.Exit(code=1) from None
+    try:
+        url = dashboard_access.create_share(con, grantee)
+    except ValueError as error:
+        typer.echo(str(error))
+        raise typer.Exit(code=1) from None
+    except (RuntimeError, duckdb.Error) as error:
+        # Class name only: a cloud driver's text is not echoed (see cloud.connect).
+        typer.echo(f"Creating the share failed ({type(error).__name__}).")
+        raise typer.Exit(code=1) from None
+    finally:
+        con.close()
+    typer.echo(url)
+
+
+@app.command("dashboard-check")
+def dashboard_check(
+    share_url: Annotated[str, typer.Option(help="The URL printed by dashboard-share.")],
+) -> None:
+    """Check the app's token: it can read the share and cannot write.
+
+    Run with the APP's (service account) token in MOTHERDUCK_TOKEN. Prints
+    dates, yes/no and a problem line only. Exit 1 unless it can read and
+    writing is refused; the owner's token (it can reach idx_signal) fails too.
+    """
+    if not dashboard_access.is_share_url(share_url):
+        # Before connecting: nothing may be attached (ATTACH would create a
+        # local file named after a mistyped URL).
+        typer.echo(dashboard_access.NOT_A_SHARE_MESSAGE)
+        raise typer.Exit(code=1)
+    try:
+        con = dashboard_access.connect_with_token()
+    except RuntimeError as error:
+        typer.echo(str(error))
+        raise typer.Exit(code=1) from None
+    try:
+        report = dashboard_access.check_access(con, share_url)
+    except Exception as error:  # noqa: BLE001 - class name only, never the text
+        typer.echo(f"The check failed ({type(error).__name__}).")
+        raise typer.Exit(code=1) from None
+    finally:
+        con.close()
+    typer.echo(f"Can read: {_yes(report.can_read)}")
+    if report.error:
+        # The error names its own stage: attaching, reading, the account
+        # check or the write probe.
+        typer.echo(f"Problem: {report.error}")
+    typer.echo(f"Latest price date: {report.latest_price_date or 'none'}")
+    typer.echo(f"Latest digest date: {report.latest_digest_date or 'none'}")
+    typer.echo(f"Write blocked: {_yes(report.write_blocked)}")
+    if not (report.can_read and report.write_blocked):
+        raise typer.Exit(code=1)

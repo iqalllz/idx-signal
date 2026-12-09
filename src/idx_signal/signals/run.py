@@ -101,12 +101,13 @@ def run_signals(
     sender: Callable[[list[str]], int] | None,
     target: str,
     dbt: Callable[[list[str], str], bool] = build_with_packages,
+    dashboard_url: str | None = None,
 ) -> RunSummary:
     """Send (or, with send=False, print) every pending digest; see the module doc.
 
     `today` caps the data: rows after it are ignored, so `--date D` behaves
     as if the run happened on the evening of D. `dbt` is injectable so tests
-    can skip the real build.
+    can skip the real build. `dashboard_url` adds `chart` links to the digests.
     """
     if send and sender is None:
         raise ValueError("send=True needs a sender")
@@ -161,6 +162,7 @@ def run_signals(
             snapshot_date=ends_d[-1],
             late=late,
             entry_open_passed=late,
+            dashboard_url=dashboard_url,
         )
         announced = decisions_for_day(positions, day)
 
