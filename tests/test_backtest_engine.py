@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from idx_signal.backtest.engine import SkipCounts, simulate
+from idx_signal.backtest.engine import SkipCounts, SkipEvent, simulate, size_position
 from idx_signal.backtest.rules import Rules
 
 # Rules in force in May 2024: buy fee 0.15%, sell fee 0.25%, ARA/ARB +/-25%
@@ -310,3 +310,120 @@ def test_fold_end_inside_frame_for_delisted_stock_is_forced_exit(rules):
         data_end=later,
     )
     assert u.exit_reason == "forced_exit" and u.exit_idx == 8
+
+
+# --- Live tracking additions (phase 5a) ---------------------------------------
+
+
+def test_size_position_matches_engine_rules():
+    assert size_position(1000.0, 1e12) == (10_000, None)
+    assert size_position(200_000.0, 1e12) == (0, "zero_lots")
+    assert size_position(1000.0, 1e8) == (0, "liquidity")  # 10M > 5% of 100M
+    assert size_position(1000.0, float("nan")) == (0, "liquidity")
+
+
+def test_skip_events_agree_with_skip_counts(rules):
+    # Signal rows: 2 (fill row 3 opens at ARA 1,250), 6 (fill row 7 has no
+    # trade), 10 (adv20 at the signal row too small), 14 (clean fill).
+    f = make_frame(
+        open_traded={3: 1250.0, 7: np.nan},
+        has_trade={7: False},
+        adv20={10: 100e6},
+    )
+    events = []
+    trades, skips = simulate(
+        f, signals(30, 2, 6, 10, 14), signals(30), rules, events=events
+    )
+    assert events == [
+        SkipEvent(f.date[2], "ara_no_fill"),
+        SkipEvent(f.date[6], "no_trade_day"),
+        SkipEvent(f.date[10], "liquidity"),
+    ]
+    assert skips == SkipCounts(ara_no_fill=1, liquidity=1, zero_lots=0, no_trade_day=1)
+    assert len(trades) == 1 and trades[0].entry_idx == 15
+
+
+def test_zero_lots_event(rules):
+    g = make_frame(open_traded=120_000.0, close_traded=120_000.0, adv20=1e12)
+    events = []
+    simulate(g, signals(30, 2), signals(30), rules, events=events)
+    assert events == [SkipEvent(g.date[2], "zero_lots")]
+
+
+def test_entry_on_last_row_is_pending_event(rules):
+    f = make_frame(n=12)
+    events = []
+    trades, skips = simulate(
+        f, signals(12, 11), signals(12), rules, live=True, events=events
+    )
+    assert events == [SkipEvent(f.date[11], "pending")]
+    assert trades == [] and skips == SkipCounts()  # pending is not a skip count
+
+
+def test_live_mode_leaves_position_open(rules):
+    # Entry fills row 3; 12 rows, no exit signal, time stop (row 23) not reached.
+    f = make_frame(n=12)
+    (t,), _ = simulate(f, signals(12, 2), signals(12), rules, live=True)
+    assert t.exit_reason == "open" and t.exit_signal_date is None
+    assert t.exit_date is None and t.exit_price is None and t.exit_idx is None
+    assert t.net_return is None and t.gross_return is None
+    assert t.entry_idx == 3 and t.entry_price == 1000.0 and t.shares == 10_000
+
+
+def test_live_mode_exit_decided_on_last_row_is_pending(rules):
+    f = make_frame(n=12)
+    (t,), _ = simulate(f, signals(12, 2), signals(12, 11), rules, live=True)
+    assert t.exit_reason == "exit_pending" and t.exit_signal_date == f.date[11]
+    assert t.exit_date is None and t.net_return is None
+
+
+def test_live_mode_time_stop_decided_on_last_row_is_pending(rules):
+    # Entry row 3, time stop 20: the sell fills at row 23, decided on row 22.
+    f = make_frame(n=23)
+    (t,), _ = simulate(f, signals(23, 2), signals(23), rules, live=True)
+    assert t.exit_reason == "exit_pending" and t.exit_signal_date == f.date[22]
+
+
+def test_live_mode_suspended_stock_stays_open(rules):
+    # Exit decided on row 5; rows 6-11 do not trade, so the sell cannot fill.
+    gap = {r: False for r in range(6, 12)}
+    nan = {r: np.nan for r in range(6, 12)}
+    f = make_frame(n=12, has_trade=gap, open_traded=nan, close_traded=nan)
+    (t,), _ = simulate(
+        f, signals(12, 2), signals(12, 5), rules, live=True, data_end=f.date[11]
+    )
+    assert t.exit_reason == "exit_pending" and t.exit_signal_date == f.date[5]
+    assert t.exit_date is None
+    # Without an exit signal the position is simply still open.
+    (u,), _ = simulate(
+        f, signals(12, 2), signals(12), rules, live=True, data_end=f.date[11]
+    )
+    assert u.exit_reason == "open" and u.net_return is None
+
+
+def test_live_mode_delisted_stock_is_forced_exit(rules):
+    f = delisted_frame()
+    later = f.date[10] + timedelta(days=30)
+    (t,), _ = simulate(
+        f, signals(11, 2), signals(11), rules, live=True, delisted=True, data_end=later
+    )
+    assert t.exit_reason == "forced_exit" and t.exit_idx == 10
+    assert t.net_return == pytest.approx(BUY * SELL * 1.05 - 1)
+    # delisted=True forces the exit even if data_end is not given.
+    (u,), _ = simulate(f, signals(11, 2), signals(11), rules, live=True, delisted=True)
+    assert u.exit_reason == "forced_exit"
+
+
+def test_live_mode_pending_exit_says_why(rules):
+    # An exit_pending trade carries the reason it will be sold for, so the
+    # signal replay can tell a rule exit (frozen in the log) from a time stop.
+    f = make_frame(n=23)
+    (t,), _ = simulate(f, signals(23, 2), signals(23), rules, live=True)
+    assert t.exit_reason == "exit_pending" and t.pending_reason == "time_stop"
+    (u,), _ = simulate(f.iloc[:12], signals(12, 2), signals(12, 11), rules, live=True)
+    assert u.exit_reason == "exit_pending" and u.pending_reason == "signal"
+    # Open and finished trades have none.
+    (v,), _ = simulate(f.iloc[:12], signals(12, 2), signals(12), rules, live=True)
+    assert v.exit_reason == "open" and v.pending_reason is None
+    (w,), _ = simulate(f, signals(23, 2), signals(23, 5), rules)
+    assert w.exit_reason == "signal" and w.pending_reason is None

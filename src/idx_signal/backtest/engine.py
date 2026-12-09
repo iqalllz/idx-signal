@@ -19,6 +19,16 @@ IDX realities handled here:
   traded, measured at the signal row (the last information we have).
 - No-trade days: a buy is dropped, a sell waits.
 
+Live mode (`live=True`, used by the daily signals job): the data does not end
+at a clean exit, it just stops at today. A position with no exit fill by the
+last row is then returned unfinished instead of being closed at the last close:
+`exit_reason="exit_pending"` if the sell was already decided (it fills at the
+next open; `pending_reason` says whether a "signal" or a "time_stop" decided
+it), else `"open"`. All the exit fields that need a fill are None. A
+stock that really was delisted (`delisted=True`) is still force-closed.
+Pass a list as `events` to also learn about every entry signal that did not
+become a trade (see SkipEvent), including one too fresh to fill yet.
+
 Prices: lots, ticks and limits use the traded prices (what the exchange saw).
 Returns use the adjusted prices, so a stock split during a hold is not a loss.
 Fees use the rules in force on the day of each fill.
@@ -48,14 +58,21 @@ class Trade:
     shares: int
     # Decision day for a signal/time-stop exit; None when the exit was forced.
     exit_signal_date: date | None
-    exit_date: date
-    exit_price: float  # traded price
-    exit_reason: str  # signal | time_stop | forced_exit | open_at_end | fold_end
-    holding_days: int  # trading rows between entry and exit
-    gross_return: float  # adjusted price ratio - 1, before fees
-    net_return: float  # after buy and sell fees
+    exit_date: date | None  # None while the position is still open (live mode)
+    exit_price: float | None  # traded price
+    # signal | time_stop | forced_exit | open_at_end | fold_end
+    # and, live mode only: exit_pending | open
+    exit_reason: str
+    holding_days: int  # trading rows between entry and exit (or the last row)
+    gross_return: float | None  # adjusted price ratio - 1, before fees
+    net_return: float | None  # after buy and sell fees
     entry_idx: int
-    exit_idx: int
+    exit_idx: int | None
+    # Live mode, exit_pending only: why the sell was decided ("signal" or
+    # "time_stop"). The signal replay needs it: a rule exit is frozen in the
+    # decisions log, a time stop is not (the engine re-derives it). None
+    # everywhere else; backtest.trades lists its own columns and leaves it out.
+    pending_reason: str | None = None
 
 
 @dataclass
@@ -73,6 +90,34 @@ class SkipCounts:
         )
 
 
+@dataclass
+class SkipEvent:
+    """One entry signal that did not become a trade, and why.
+
+    reason is a SkipCounts field name, or "pending" when the signal sits on the
+    last usable row: the buy fills on the next row, which does not exist yet.
+    """
+
+    signal_date: date
+    reason: str
+
+
+def size_position(price: float, adv20_at_signal: float) -> tuple[int, str | None]:
+    """Shares to buy at `price`, or (0, reason) if the trade is not allowed.
+
+    Whole lots only; the position may not exceed a share of the 20-day average
+    value traded. NaN adv20 (under 20 days of history) counts as illiquid.
+    """
+    shares = int(BACKTEST_POSITION_IDR // (price * LOT_SIZE)) * LOT_SIZE
+    if shares == 0:
+        return 0, "zero_lots"  # one lot costs more than the position
+    if np.isnan(adv20_at_signal) or shares * price > (
+        BACKTEST_MAX_ADV_SHARE * adv20_at_signal
+    ):
+        return 0, "liquidity"
+    return shares, None
+
+
 def simulate(
     prices: pd.DataFrame,
     entries: np.ndarray,
@@ -84,6 +129,9 @@ def simulate(
     end_reason: str = "open_at_end",
     ticker: str = "",
     data_end: date | None = None,
+    live: bool = False,
+    delisted: bool = False,
+    events: list[SkipEvent] | None = None,
 ) -> tuple[list[Trade], SkipCounts]:
     """Run one stock through one set of signals.
 
@@ -97,6 +145,9 @@ def simulate(
     trades again and its last traded date is before `data_end`, an open
     position is closed as `forced_exit` (a real loss that must be counted),
     whatever `end_reason` says.
+
+    `live`, `delisted` and `events` are described in the module docstring.
+    `delisted=True` forces the exit without needing `data_end`.
     """
     n = len(prices)
     last = n - 1 if end_idx is None else min(end_idx, n - 1)
@@ -121,6 +172,11 @@ def simulate(
     skips = SkipCounts()
     search_from = 0  # entry signals before this row are ignored
 
+    def skip(counter: str, signal_row: int) -> None:
+        setattr(skips, counter, getattr(skips, counter) + 1)
+        if events is not None:
+            events.append(SkipEvent(dates[signal_row], counter))
+
     while True:
         # --- Next entry signal ------------------------------------------
         k = np.searchsorted(signal_rows, search_from)
@@ -130,29 +186,24 @@ def simulate(
         f = s + 1  # fill row
         search_from = f  # if this signal is skipped, look at later ones
         if f > last:
+            if events is not None:
+                events.append(SkipEvent(dates[s], "pending"))
             break  # no row left to buy on
 
         # --- Buy rules, cheapest check first -----------------------------
         if not traded[f]:
-            skips.no_trade_day += 1  # nothing traded: no price, no fill
+            skip("no_trade_day", s)  # nothing traded: no price, no fill
             continue
         if np.isnan(ref_close[f]):
-            skips.no_trade_day += 1  # no earlier close: ARA cannot be computed
+            skip("no_trade_day", s)  # no earlier close: ARA cannot be computed
             continue
         entry_price = open_t[f]
         if entry_price >= rules.ara_price(ref_close[f], dates[f]):
-            skips.ara_no_fill += 1  # opens at the upper limit: no sellers
+            skip("ara_no_fill", s)  # opens at the upper limit: no sellers
             continue
-        shares = int(BACKTEST_POSITION_IDR // (entry_price * LOT_SIZE)) * LOT_SIZE
-        if shares == 0:
-            skips.zero_lots += 1  # one lot costs more than the position
-            continue
-        # NaN adv20 (under 20 days of history) is treated as illiquid.
-        if (
-            np.isnan(adv20[s])
-            or shares * entry_price > BACKTEST_MAX_ADV_SHARE * adv20[s]
-        ):
-            skips.liquidity += 1
+        shares, no_size_reason = size_position(entry_price, adv20[s])
+        if no_size_reason is not None:
+            skip(no_size_reason, s)  # zero_lots or liquidity
             continue
 
         # --- Search forward for the exit ---------------------------------
@@ -177,6 +228,36 @@ def simulate(
             exit_idx, exit_price, exit_adj = j, open_t[j], adj_open[j]
             break
 
+        if exit_idx is None and live and not delisted:
+            # Live: the data just stops today. Report the position as it
+            # stands instead of closing it at a price nobody has traded.
+            if not wanting:
+                # The last row's close may itself decide the sell (signal or
+                # time stop); it fills at the next open, which is not here yet.
+                if exits[last]:
+                    wanting, reason, decided_row = True, "signal", last
+                elif last + 1 >= f + time_stop:
+                    wanting, reason, decided_row = True, "time_stop", last
+            trades.append(
+                Trade(
+                    ticker=ticker,
+                    entry_signal_date=dates[s],
+                    entry_date=dates[f],
+                    entry_price=entry_price,
+                    shares=shares,
+                    exit_signal_date=dates[decided_row] if wanting else None,
+                    exit_date=None,
+                    exit_price=None,
+                    exit_reason="exit_pending" if wanting else "open",
+                    holding_days=last - f,
+                    gross_return=None,
+                    net_return=None,
+                    entry_idx=f,
+                    exit_idx=None,
+                    pending_reason=reason if wanting else None,
+                )
+            )
+            break  # nothing after an open position can be entered
         if exit_idx is None:
             # Still holding at the last usable row: close at the last traded
             # close at or before it.
@@ -186,7 +267,7 @@ def simulate(
             exit_price, exit_adj = close_t[exit_idx], adj_close[exit_idx]
             decided_row = None
             never_trades_again = frame_last_traded <= last
-            if (
+            if delisted or (
                 data_end is not None
                 and never_trades_again
                 and dates[frame_last_traded] < data_end

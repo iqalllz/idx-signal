@@ -31,6 +31,7 @@ Design choices worth knowing:
 import contextlib
 import json
 import uuid
+from collections.abc import Callable
 from datetime import UTC, date, datetime
 
 import duckdb
@@ -144,10 +145,15 @@ def write_results(
     *,
     git_commit: str,
     data_end: date,
+    before_commit: Callable[[duckdb.DuckDBPyConnection, str], None] | None = None,
 ) -> str:
     """Replace the stored backtest with this run; return the new run id.
 
     Qualification is not stored: the dbt model recomputes it from the trades.
+
+    `before_commit(con, run_id)` runs inside the transaction, just before
+    COMMIT: whatever it writes (the signals snapshot) lands together with the
+    backtest tables, and if it raises, everything is rolled back.
     """
     run_id = str(uuid.uuid4())
     run_row = {
@@ -188,6 +194,8 @@ def write_results(
                 )
             finally:
                 con.unregister("_frame")
+        if before_commit is not None:
+            before_commit(con, run_id)
         con.execute("COMMIT")
     except BaseException:
         # A dead connection may not roll back; the caller must still see the

@@ -10,8 +10,10 @@
 # are on at GitHub -> Settings -> Notifications -> "Actions".
 #
 # Required repository configuration (Settings -> Secrets and variables -> Actions):
-#   secret   MOTHERDUCK_TOKEN   MotherDuck access token (Read/Write)
-# See docs/setup/motherduck.md. No variables are needed.
+#   secret   MOTHERDUCK_TOKEN      MotherDuck access token (Read/Write)
+#   secret   TELEGRAM_BOT_TOKEN    Telegram bot token (sends the signal digest and alerts)
+#   secret   TELEGRAM_CHAT_ID      Telegram chat that receives them
+# See docs/setup/motherduck.md and docs/setup/telegram.md. No variables are needed.
 name: Daily pipeline
 
 on:
@@ -52,10 +54,50 @@ jobs:
 
       # The token comes only from the repository secret, never from this file,
       # and is set on this one step so no other step can read it.
+      # `id: pipeline` lets later steps read this step's outcome (see the alert).
       - name: Run daily pipeline
+        id: pipeline
         run: uv run idx daily --target prod
         env:
           MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
+
+      # Builds and sends the day's signal digest to Telegram. It runs only when
+      # the pipeline step succeeded (the default `if: success()`), so a digest is
+      # never built from half-updated data. This step is the only one that gets
+      # the MotherDuck token and the Telegram secrets together.
+      - name: Send signals
+        id: signals
+        run: uv run idx signals --target prod
+        env:
+          MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+      # If anything above failed, tell the owner on Telegram. This step needs
+      # only the two Telegram secrets, never the MotherDuck token. The reason
+      # is chosen from the step outcomes, passed in through env (not pasted
+      # into the script) and compared as fixed strings. `idx alert` always
+      # exits 0, so a Telegram outage cannot hide the original failure.
+      # `cancelled()` too: a job that hits timeout-minutes is cancelled, not
+      # failed, and a silent timeout would look like a quiet evening.
+      - name: Telegram alert
+        if: failure() || cancelled()
+        run: |
+          if [ "$PIPELINE_OUTCOME" = "failure" ]; then
+            reason="price update or data checks"
+          elif [ "$SIGNALS_OUTCOME" = "failure" ]; then
+            reason="signal step"
+          elif [ "$PIPELINE_OUTCOME" = "cancelled" ] || [ "$SIGNALS_OUTCOME" = "cancelled" ]; then
+            reason="job timed out or was cancelled"
+          else
+            reason="setup"
+          fi
+          uv run idx alert --reason "$reason"
+        env:
+          PIPELINE_OUTCOME: ${{ steps.pipeline.outcome }}
+          SIGNALS_OUTCOME: ${{ steps.signals.outcome }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
 
       # Shows a hint on the run page when anything above failed.
       - name: Summarise failure

@@ -37,3 +37,9 @@ class Bollinger(Strategy):
         entries = close < lower
         exits = close > middle
         return finish(entries, exits, prices)
+
+    def describe_exit(self) -> str:
+        return (
+            f"Sell when the close rises back above the {self.params['n']}-day average, "
+            f"or after {self.time_stop()} trading days."
+        )

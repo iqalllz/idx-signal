@@ -191,3 +191,18 @@ def test_params_key_uses_grid_order_and_validates_names():
         STRATEGIES["ma_cross"](fast=10)
     with pytest.raises(ValueError):
         STRATEGIES["ma_cross"](fast=10, slow=50, extra=1)
+
+
+def test_every_strategy_describes_its_exit():
+    for cls in STRATEGIES.values():
+        text = cls(**cls.grid[0]).describe_exit()
+        assert text.endswith("trading days.")
+
+
+def test_describe_exit_uses_the_real_parameters():
+    ma = STRATEGIES["ma_cross"](fast=10, slow=50).describe_exit()
+    assert ma == (
+        "Sell when the 10-day MA crosses below the 50-day MA, or after 20 trading days."
+    )
+    spike = STRATEGIES["volume_spike"](x=3, h=5).describe_exit()
+    assert spike == "Sell after 5 trading days."

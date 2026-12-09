@@ -4,6 +4,8 @@ Each command is a thin wrapper that wires config and dates to a module
 function, so the logic stays testable without going through the CLI.
 """
 
+import contextlib
+import html
 import os
 import subprocess
 import time
@@ -27,6 +29,19 @@ from idx_signal.backtest.walkforward import (
 )
 from idx_signal.coverage import coverage_report, summary
 from idx_signal.prices import backfill_prices
+from idx_signal.signals.run import (
+    SignalsFailed,
+    resend_digest,
+    run_signals,
+    summary_line,
+)
+from idx_signal.signals.snapshot import build_snapshot
+from idx_signal.signals.store import clear_snapshots, write_snapshot
+from idx_signal.signals.telegram import (
+    TelegramError,
+    credentials_from_env,
+    send_messages,
+)
 from idx_signal.transform import ensure_packages, run_dbt
 from idx_signal.universe import (
     SEEDS_DIR,
@@ -206,12 +221,12 @@ def transform(
         typer.echo(f"Cannot install dbt packages (are you offline?): {error}")
         raise typer.Exit(code=1) from None
     try:
-        # tag:backtest models need the backtest.* tables, which only a backtest
-        # run creates, so a plain transform must not build them.
+        # tag:backtest / tag:signals models need tables that only a backtest run
+        # / the evening signal step creates, so a plain transform must not build them.
         ok = run_dbt(
             ["build"]
             + (["--select", select] if select else [])
-            + ["--exclude", "tag:backtest"],
+            + ["--exclude", "tag:backtest", "--exclude", "tag:signals"],
             target,
         )
     except (RuntimeError, ValueError) as error:  # e.g. token missing, bad name
@@ -310,7 +325,9 @@ def cloud_bootstrap() -> None:
         typer.echo(f"Cannot install dbt packages (are you offline?): {error}")
         raise typer.Exit(code=1) from None
     try:
-        ok = run_dbt(["build", "--exclude", "tag:backtest"], "prod")
+        ok = run_dbt(
+            ["build", "--exclude", "tag:backtest", "--exclude", "tag:signals"], "prod"
+        )
     except (RuntimeError, ValueError) as error:
         typer.echo(str(error))
         raise typer.Exit(code=1) from None
@@ -353,6 +370,14 @@ def _connect_target(target: str):
         # already replaced the driver's text with a fixed message).
         typer.echo(str(error))
         raise typer.Exit(code=1) from None
+
+
+def _snapshot_refused(data_end) -> str:
+    """Why write_snapshot wrote nothing (see its docstring)."""
+    return (
+        f"Snapshot for {data_end} not written: a digest after that day was "
+        "already sent."
+    )
 
 
 @app.command("backtest")
@@ -400,16 +425,33 @@ def backtest(
         first_test_year=first_test_year(result.fold_params, data_end.year),
     )
 
+    # Built before connecting: the snapshot is written in the same
+    # transaction as the backtest tables, so both change or neither does.
+    snapshot = build_snapshot(result.trades, result.fold_params, companies, data_end)
+    kept = []  # one entry if write_snapshot refused (a later digest was sent)
+
+    def write_the_snapshot(connection, run_id):
+        if not write_snapshot(connection, snapshot, run_id, data_end=data_end):
+            kept.append(True)
+
     con = _connect_target(target)
     try:
         write_results(
-            con, result, baseline, git_commit=_git_commit(), data_end=data_end
+            con,
+            result,
+            baseline,
+            git_commit=_git_commit(),
+            data_end=data_end,
+            before_commit=write_the_snapshot,
         )
     except duckdb.Error as error:
         typer.echo(f"Writing results failed ({type(error).__name__}); details hidden.")
         raise typer.Exit(code=1) from None
     finally:
         con.close()  # dbt opens the same database next
+
+    if kept:
+        typer.echo(_snapshot_refused(data_end))
 
     try:
         ensure_packages()
@@ -465,3 +507,183 @@ def backtest_report(
     finally:
         con.close()
     typer.echo(f"Wrote {path}")
+
+
+@app.command("signals-snapshot")
+def signals_snapshot(
+    target: Annotated[
+        str, typer.Option(help="dev (local DuckDB) or prod (MotherDuck).")
+    ] = "dev",
+    replace_unused: Annotated[
+        bool,
+        typer.Option(
+            help="First delete every older snapshot; refused once a digest was sent.",
+        ),
+    ] = False,
+) -> None:
+    """Rebuild the signals snapshot from the stored backtest (no new backtest)."""
+    if target not in ("dev", "prod"):
+        raise typer.BadParameter("--target must be dev or prod")
+    refused = False  # --replace-unused, but a digest was already sent
+    con = _connect_target(target)
+    try:
+        trades = con.execute("SELECT * FROM backtest.trades").df()
+        fold_params = con.execute("SELECT * FROM backtest.fold_params").df()
+        run_id, data_end = con.execute(
+            "SELECT run_id, data_end FROM backtest.runs"
+        ).fetchone()
+        companies = load_companies(con)
+        snapshot = build_snapshot(trades, fold_params, companies, data_end)
+        # Same BEGIN/COMMIT/ROLLBACK as write_results: write_snapshot leaves
+        # the transaction to its caller.
+        con.execute("BEGIN TRANSACTION")
+        try:
+            # Clear and write in one transaction: never left with no snapshot.
+            if replace_unused and not clear_snapshots(con):
+                refused = True
+                written = False
+            else:
+                written = write_snapshot(con, snapshot, run_id, data_end=data_end)
+            con.execute("COMMIT")
+        except BaseException:
+            with contextlib.suppress(Exception):
+                con.execute("ROLLBACK")
+            raise
+    except (duckdb.Error, TypeError) as error:
+        # TypeError: fetchone() gave None, i.e. no backtest.runs row.
+        typer.echo(
+            f"Cannot build the snapshot ({type(error).__name__}): "
+            "run `idx backtest` first."
+        )
+        raise typer.Exit(code=1) from None
+    finally:
+        con.close()
+    if refused:
+        typer.echo(
+            "Not replaced: a digest was already sent, so the snapshots are "
+            "its record and stay."
+        )
+        raise typer.Exit(code=1)
+    if written:
+        typer.echo(f"Snapshot for {data_end}: {len(snapshot)} pairs.")
+    else:
+        typer.echo(_snapshot_refused(data_end))
+
+
+def _public_line(line: str) -> None:
+    """Echo `line` and append it to the Actions summary when there is one."""
+    typer.echo(line)
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary_path:
+        with open(summary_path, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+
+
+def _print_messages(messages: list[str]) -> int:
+    """The --no-send stand-in for Telegram: print the digest (dev only)."""
+    for message in messages:
+        typer.echo(message)
+    return len(messages)
+
+
+@app.command("signals")
+def signals(
+    target: Annotated[
+        str, typer.Option(help="dev (local DuckDB) or prod (MotherDuck).")
+    ] = "dev",
+    send: Annotated[
+        bool | None,
+        typer.Option(
+            "--send/--no-send",
+            help="Send to Telegram or print. Default: send on prod, print on dev.",
+        ),
+    ] = None,
+    resend: Annotated[
+        bool, typer.Option(help="Re-send the logged digest of --date as stored.")
+    ] = False,
+    date_text: Annotated[
+        str | None,
+        typer.Option(
+            "--date",
+            help="Run as if today were this day, YYYY-MM-DD; default today.",
+        ),
+    ] = None,
+) -> None:
+    """Send the evening digest for every trading day not yet sent."""
+    if target not in ("dev", "prod"):
+        raise typer.BadParameter("--target must be dev or prod")
+    if resend and date_text is None:
+        raise typer.BadParameter("--resend needs --date (the digest's trading day)")
+    today = _parse_date("--date", date_text) if date_text else _today()
+    if send is None:
+        send = target == "prod"
+
+    try:
+        sender = None
+        if send:
+
+            def sender(messages: list[str]) -> int:
+                # Read only when a digest really goes out: a weekend or
+                # holiday run is quiet even without the secrets. A missing
+                # secret still fails before that day is logged.
+                token, chat_id = credentials_from_env()
+                return send_messages(token, chat_id, messages)
+
+        def connect():
+            return _connect_target(target)
+
+        if resend:
+            count = resend_digest(connect, today, sender or _print_messages)
+            if send:
+                typer.echo(f"Resent the digest for {today}: {count} messages.")
+            else:
+                typer.echo(f"Printed the stored digest for {today} ({count} messages)")
+            return
+        result = run_signals(
+            connect, today=today, send=send, sender=sender, target=target
+        )
+    except (SignalsFailed, TelegramError) as error:
+        # These two are written to be printed: no token, no tickers.
+        typer.echo(str(error))
+        raise typer.Exit(code=1) from None
+    except typer.Exit:
+        raise  # _connect_target already printed its one line
+    except Exception as error:  # noqa: BLE001 - deliberate: hide any text
+        # Anything else may carry data values (tickers, prices) or a cloud
+        # driver's text in its message: the class name only, on a public log.
+        typer.echo(
+            f"idx signals failed ({type(error).__name__}); "
+            "details hidden (they may contain data)."
+        )
+        raise typer.Exit(code=1) from None
+    _public_line(summary_line(result))
+
+
+# Telegram rejects longer messages; a reason is a short note, not a log dump.
+MAX_ALERT_REASON = 500
+
+
+@app.command("alert")
+def alert(
+    reason: Annotated[str, typer.Option(help="Which step failed, in a few words.")],
+) -> None:
+    """Tell the Telegram group the daily job failed.
+
+    Not "no digest today": the failing step may come after the digest was
+    sent (e.g. the dbt build of fct_signal), so the message says only that
+    the digest may be missing or incomplete.
+
+    Always exits 0: this runs after another step failed, and that step's
+    failure (not a Telegram problem here) is what the run must report.
+    """
+    text = (
+        f"⚠️ Daily job failed: {html.escape(reason[:MAX_ALERT_REASON])}. "
+        "Today's digest may be missing or incomplete. See the GitHub run."
+    )
+    try:
+        token, chat_id = credentials_from_env()
+        send_messages(token, chat_id, [text])
+    except TelegramError as error:
+        typer.echo(f"Alert not sent: {error}")
+        return
+    typer.echo("Alert sent.")

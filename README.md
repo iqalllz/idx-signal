@@ -16,7 +16,11 @@ weekday on GitHub Actions and stores the production data in MotherDuck (cloud
 DuckDB). Days loaded by that job exist only there; the laptop's Parquet files
 cover the data up to the one-off bootstrap. **Phase 4 (backtest)** tests five
 trading strategies on every stock with an in-house engine under IDX rules, and
-reports only out-of-sample results next to a luck baseline.
+reports only out-of-sample results next to a luck baseline. **Phase 5a
+(signals)** runs after the daily job: it checks which strategy x stock pairs
+that may signal fired today, tracks each signal as a virtual position with the
+backtest engine's own rules, and sends a digest to a private Telegram group
+(plus an alert if the job fails).
 
 ## Setup
 
@@ -210,7 +214,9 @@ duplicated.
   overlap. A holiday run succeeds with "no new trading data". When a scheduled
   run fails, GitHub emails the user who last edited the cron line (turn on
   Actions notifications under GitHub, Settings, Notifications). Each run writes a
-  short summary on its run page.
+  short summary on its run page. After the pipeline step, a "Send signals" step
+  runs `idx signals --target prod` and a final step sends a Telegram alert if
+  anything failed (phase 5a below).
 
 **See the job graph in the Dagster UI:**
 
@@ -271,6 +277,50 @@ none for 31), so results are biased upward. Not investment advice.
 
 The study guide, `docs/study/phase-4.md`, walks through the code, the design
 decisions, the known limits and interview questions.
+
+## Phase 5a: daily signals and the Telegram digest
+
+Every trading evening, a step in `daily.yml` (after the price load and dbt
+tests) replays the backtest engine over all days since go-live for every pair
+that may signal, sends one digest to a private Telegram group (new entries,
+exits, results since the last digest, a disclaimer) and records every announced
+decision so a sent digest never changes. A missed day is caught up on the next
+run (digests marked LATE). If any step of the job fails, an alert goes to the
+same group. The Actions log shows counts only, never tickers.
+
+```
+uv run idx signals-snapshot --target prod   # once: copy the backtest's pairs into a snapshot
+uv run idx signals --target dev             # preview: prints the digest, sends nothing
+uv run idx signals --target prod            # what the workflow runs (needs the 3 secrets)
+uv run idx signals --target prod --resend --date YYYY-MM-DD   # send a stored digest again
+uv run idx alert --reason "setup test"      # send the failure alert (needs the Telegram vars)
+```
+
+`idx signals` builds `signals.*` tables and the dbt mart `marts.fct_signal`
+(one row per entry signal, from signalled to closed). Close other DuckDB
+sessions first. One-off setup (bot, private group, secrets, bootstrap):
+[`docs/setup/telegram.md`](docs/setup/telegram.md); do its steps 1 to 6 before
+merging phase 5a into `main` and the bootstrap (step 7) at the merge. Signals
+only exist from the first trading day after the snapshot's data date, and the
+first run catches up every trading day since then (LATE digests); while no
+digest has been sent, `idx signals-snapshot --replace-unused` resets that
+date (see the guide). The holiday list
+(`seeds/idx_holidays.csv`) covers 2026 and 2027 and needs a yearly refresh.
+Not investment advice.
+
+Architecture of the evening (phase 5a on top of phase 3 and 4):
+
+```
+ daily.yml:  idx daily (prices -> MotherDuck -> dbt) ──ok──► idx signals ──► Telegram digest
+                                                               │  ▲
+                              backtest.* ─ snapshot ─► signals.snapshots, signals.decisions
+                                                               │
+                                       replay (engine, live) ─► signals.positions ─dbt─► marts.fct_signal
+             any step failed ──────────────────────────────► idx alert ──► Telegram alert
+```
+
+The study guide, `docs/study/phase-5a.md`, walks through the replay, the frozen
+decisions, the design choices, the known limits and interview questions.
 
 ## Architecture (Phase 1)
 
@@ -337,6 +387,9 @@ empty (31 delisted + 27 listed). See `docs/sources.md` for the full results.
   MotherDuck.
 - `docs/study/phase-4.md`: the same for the backtest engine, walk-forward
   testing and the chance baseline.
+- `docs/study/phase-5a.md`: the same for the daily signals, the Telegram
+  digest and the alert.
 - `docs/setup/motherduck.md`: the one-off MotherDuck and GitHub setup.
+- `docs/setup/telegram.md`: the one-off Telegram bot, group and secrets setup.
 - `docs/sources.md`: what was probed, what is blocked, and the real backfill
   results.

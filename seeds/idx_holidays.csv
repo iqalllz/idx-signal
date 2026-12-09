@@ -1,0 +1,64 @@
+# IDX exchange holidays (hari libur bursa), including cuti bersama. Weekdays only: a holiday on a
+# Saturday/Sunday is irrelevant to the freshness check and is left out. Lines starting with '#' are ignored.
+# Read by src/idx_signal/signals/calendar.py. The list can be revised by IDX later (Bank Indonesia
+# clearing calendar or government changes), so re-check it each year.
+#
+# SOURCES. idx.co.id and setneg.go.id refused automated fetches (HTTP 403 / blocked), so the IDX
+# announcements are cited as reported by news outlets; every date below appeared in at least two outlets.
+#  - 2026: IDX announcement Peng-00171/BEI.POP/09-2025 "Kalender Libur Bursa Tahun 2026" (22 holidays).
+#      Based on SKB 3 Menteri No. 1497/2025 (Menag), 2/2025 (Menaker), 5/2025 (MenPANRB), 19 Sep 2025.
+#      Dates cross-checked in:
+#      https://www.fortuneidn.com/market/kalender-jadwal-libur-bursa-2026-d7w03-00-lflgw-hkfx2s
+#      https://www.metrotvnews.com/read/NLMC8Y28-catat-sekarang-ini-jadwal-resmi-libur-bursa-di-2026
+#      The 8 cuti bersama dates and 17 national holidays match the SKB as reported (24 Dec 2026 is cuti bersama).
+#      31 Dec 2026 is an IDX-only "Libur Bursa" (not in the SKB).
+#      Weekend holidays omitted: Idulfitri 21-22 Mar, Easter 5 Apr, Waisak 31 May.
+#      Not a holiday: 29 May 2026 (IDX traded).
+#  - 2027: IDX announcement Peng-00169/BEI.POP/09-2026, dated 16 Sep 2026 (20 holidays, 241 trading days).
+#      Dates cross-checked in three outlets:
+#      https://www.fortuneidn.com/market/kalender-libur-bei-2027-d7w02-00-yyq45-qs381g
+#      https://emitennews.com/news/kalender-libur-bei-2027-cek-bulan-panen-cuti-bersama-tanggal-merah
+#      https://www.idxchannel.com/market-news/dear-investor-ini-kalender-libur-bursa-efek-indonesia-2027/all
+date,description
+2026-01-01,Tahun Baru 2026 Masehi
+2026-01-16,Isra Mi'raj Nabi Muhammad SAW
+2026-02-16,Cuti Bersama Tahun Baru Imlek 2577 Kongzili
+2026-02-17,Tahun Baru Imlek 2577 Kongzili
+2026-03-18,Cuti Bersama Hari Suci Nyepi (Tahun Baru Saka 1948)
+2026-03-19,Hari Suci Nyepi (Tahun Baru Saka 1948)
+2026-03-20,Cuti Bersama Idul Fitri 1447 H
+2026-03-23,Cuti Bersama Idul Fitri 1447 H
+2026-03-24,Cuti Bersama Idul Fitri 1447 H
+2026-04-03,Wafat Yesus Kristus
+2026-05-01,Hari Buruh Internasional
+2026-05-14,Kenaikan Yesus Kristus
+2026-05-15,Cuti Bersama Kenaikan Yesus Kristus
+2026-05-27,Idul Adha 1447 H
+2026-05-28,Cuti Bersama Idul Adha 1447 H
+2026-06-01,Hari Lahir Pancasila
+2026-06-16,Tahun Baru Islam 1448 H
+2026-08-17,Proklamasi Kemerdekaan
+2026-08-25,Maulid Nabi Muhammad SAW
+2026-12-24,Cuti Bersama Kelahiran Yesus Kristus
+2026-12-25,Kelahiran Yesus Kristus
+2026-12-31,Libur Bursa
+2027-01-01,Tahun Baru 2027 Masehi
+2027-01-05,Isra Mi'raj Nabi Muhammad SAW 1448 H
+2027-02-05,Cuti Bersama Tahun Baru Imlek 2578 Kongzili
+2027-03-08,Hari Suci Nyepi (Tahun Baru Saka 1949)
+2027-03-09,Cuti Bersama Idul Fitri 1448 H
+2027-03-10,Idul Fitri 1448 H
+2027-03-11,Idul Fitri 1448 H
+2027-03-12,Cuti Bersama Idul Fitri 1448 H
+2027-03-15,Cuti Bersama Idul Fitri 1448 H
+2027-03-25,Cuti Bersama Wafat Yesus Kristus
+2027-03-26,Wafat Yesus Kristus
+2027-05-06,Kenaikan Yesus Kristus
+2027-05-17,Idul Adha 1448 H
+2027-05-18,Cuti Bersama Idul Adha 1448 H
+2027-05-19,Cuti Bersama Waisak 2571 BE
+2027-05-20,Hari Raya Waisak 2571 BE
+2027-06-01,Hari Lahir Pancasila
+2027-08-17,Proklamasi Kemerdekaan
+2027-12-24,Cuti Bersama Kelahiran Yesus Kristus
+2027-12-31,Libur Bursa

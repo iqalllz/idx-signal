@@ -168,11 +168,25 @@ def test_transform_runs_build_and_passes_select(tmp_path, monkeypatch):
     assert result.exit_code == 0, result.output
     assert calls == [
         "deps",
-        ["build", "--select", "fct_daily_price", "--exclude", "tag:backtest"],
+        [
+            "build",
+            "--select",
+            "fct_daily_price",
+            "--exclude",
+            "tag:backtest",
+            "--exclude",
+            "tag:signals",
+        ],
     ]
     calls.clear()
     runner.invoke(cli.app, ["transform"])
-    assert calls[-1] == ["build", "--exclude", "tag:backtest"]
+    assert calls[-1] == [
+        "build",
+        "--exclude",
+        "tag:backtest",
+        "--exclude",
+        "tag:signals",
+    ]
 
 
 def test_transform_exit_code_on_failure(tmp_path, monkeypatch):
@@ -231,7 +245,9 @@ def test_transform_cli_target_prod_skips_local_warehouse(monkeypatch):
     )
     result = runner.invoke(cli.app, ["transform", "--target", "prod"])
     assert result.exit_code == 0
-    assert calls == [(["build", "--exclude", "tag:backtest"], "prod")]
+    assert calls == [
+        (["build", "--exclude", "tag:backtest", "--exclude", "tag:signals"], "prod")
+    ]
 
 
 def test_cloud_bootstrap_missing_token_is_a_clean_error(monkeypatch):
@@ -316,7 +332,7 @@ def test_cloud_bootstrap_loads_then_builds_prod(monkeypatch):
         ("bootstrap", "FakeCon"),
         ("close",),
         ("deps",),
-        (["build", "--exclude", "tag:backtest"], "prod"),
+        (["build", "--exclude", "tag:backtest", "--exclude", "tag:signals"], "prod"),
     ]
 
 
@@ -391,9 +407,11 @@ def _fake_engine(monkeypatch, calls):
         ),
     )
 
-    def fake_write(con, result, baseline, *, git_commit, data_end):
+    def fake_write(con, result, baseline, *, git_commit, data_end, before_commit):
         calls.append(("write", git_commit, data_end))
         return "run-id"
+
+    monkeypatch.setattr(cli, "build_snapshot", lambda *args: "snapshot")
 
     monkeypatch.setattr(cli, "write_results", fake_write)
     monkeypatch.setattr(cli, "ensure_packages", lambda: calls.append(("deps",)))
@@ -554,3 +572,112 @@ def test_backtest_report_marts_from_another_run_is_a_clean_error(tmp_path, monke
     assert "different runs" in result.output
     assert "idx backtest" in result.output
     assert "Traceback" not in result.output
+
+
+def _stored_backtest(tmp_path, monkeypatch):
+    """A dev warehouse holding one backtest run and a company table."""
+    from test_backtest_store import make_baseline, make_result
+
+    from idx_signal.backtest.store import write_results
+
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    con = warehouse.connect()
+    write_results(
+        con,
+        make_result(),
+        make_baseline(),
+        git_commit="abc1234",
+        data_end=date(2026, 1, 15),
+    )
+    return con
+
+
+def test_signals_snapshot_builds_from_stored_backtest(tmp_path, monkeypatch):
+    con = _stored_backtest(tmp_path, monkeypatch)
+    con.close()
+    companies = pd.DataFrame(
+        {"ticker": ["AAAA"], "board": ["Utama"], "is_delisted": [False]}
+    )
+    monkeypatch.setattr(cli, "load_companies", lambda con: companies)
+    result = runner.invoke(cli.app, ["signals-snapshot"])
+    assert result.exit_code == 0, result.output
+    # One trade is far below the 15 a pair needs: counts only, zero pairs.
+    assert result.output.strip() == "Snapshot for 2026-01-15: 0 pairs."
+    assert "AAAA" not in result.output
+    con = warehouse.connect()
+    assert con.execute("SELECT count(*) FROM signals.snapshots").fetchone() == (0,)
+
+
+def test_signals_snapshot_without_backtest_exits_cleanly(tmp_path, monkeypatch):
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    result = runner.invoke(cli.app, ["signals-snapshot"])
+    assert result.exit_code == 1
+    assert "idx backtest" in result.output
+
+
+def test_backtest_reports_kept_snapshot_without_tickers(tmp_path, monkeypatch):
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    _fake_engine(monkeypatch, [])
+
+    def write_that_runs_the_callback(con, result, baseline, *, before_commit, **kw):
+        before_commit(con, "run-id")
+        return "run-id"
+
+    monkeypatch.setattr(cli, "write_results", write_that_runs_the_callback)
+    monkeypatch.setattr(cli, "write_snapshot", lambda *a, **kw: False)
+    result = runner.invoke(cli.app, ["backtest"])
+    assert result.exit_code == 0, result.output
+    assert (
+        "Snapshot for 2026-01-15 not written: a digest after that day was already "
+        "sent." in result.output
+    )
+
+
+def _snapshot_runs(con):
+    return [
+        (str(d), r)
+        for d, r in con.execute(
+            "SELECT data_end, run_id FROM signals.snapshot_runs ORDER BY data_end"
+        ).fetchall()
+    ]
+
+
+def test_signals_snapshot_replace_unused_drops_older_snapshots(tmp_path, monkeypatch):
+    from idx_signal.signals import store
+    from idx_signal.signals.snapshot import SNAPSHOT_COLUMNS
+
+    con = _stored_backtest(tmp_path, monkeypatch)
+    old = date(2025, 12, 1)
+    empty = pd.DataFrame(columns=SNAPSHOT_COLUMNS)
+    store.write_snapshot(con, empty, "old-run", data_end=old)
+    con.close()
+    companies = pd.DataFrame(
+        {"ticker": ["AAAA"], "board": ["Utama"], "is_delisted": [False]}
+    )
+    monkeypatch.setattr(cli, "load_companies", lambda con: companies)
+
+    # Without the flag the old snapshot stays: catch-up would start there.
+    assert runner.invoke(cli.app, ["signals-snapshot"]).exit_code == 0
+    con = warehouse.connect()
+    assert [d for d, _ in _snapshot_runs(con)] == ["2025-12-01", "2026-01-15"]
+    con.close()
+
+    result = runner.invoke(cli.app, ["signals-snapshot", "--replace-unused"])
+    assert result.exit_code == 0, result.output
+    assert "Snapshot for 2026-01-15: 0 pairs." in result.output
+    con = warehouse.connect()
+    assert [d for d, _ in _snapshot_runs(con)] == ["2026-01-15"]
+
+    # Once a digest was sent, the flag refuses and changes nothing.
+    store.record_digest(
+        con, date(2026, 1, 16), pd.DataFrame(columns=store.DECISIONS), "t", 1, False
+    )
+    before = _snapshot_runs(con)
+    con.close()
+    result = runner.invoke(cli.app, ["signals-snapshot", "--replace-unused"])
+    assert result.exit_code == 1
+    assert "digest" in result.output
+    con = warehouse.connect()
+    assert _snapshot_runs(con) == before
+    con.close()

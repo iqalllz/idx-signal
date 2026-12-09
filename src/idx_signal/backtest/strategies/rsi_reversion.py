@@ -52,3 +52,9 @@ class RSIReversion(Strategy):
         entries = (rsi < lower) & (prev >= lower)
         exits = (rsi > exit_level) & (prev <= exit_level)
         return finish(entries, exits, prices)
+
+    def describe_exit(self) -> str:
+        return (
+            f"Sell when RSI({self.params['n']}) crosses above {self.params['exit']}, "
+            f"or after {self.time_stop()} trading days."
+        )

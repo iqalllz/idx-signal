@@ -37,6 +37,10 @@ class Strategy:
     def time_stop(self) -> int:
         return DEFAULT_TIME_STOP
 
+    def describe_exit(self) -> str:
+        """One sentence for the digest: the exit rule with its real numbers."""
+        raise NotImplementedError
+
     def params_key(self) -> str:
         """Stable, readable id such as "fast=10,slow=50" (keys in the grid's order, not argument order)."""
         keys = list(self.grid[0]) if self.grid else list(self.params)
