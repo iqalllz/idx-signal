@@ -71,8 +71,12 @@ def test_daily_uses_secret_not_inline_token():
     )
     for old in ("GCP_", "BQ_", "google-github-actions", "private_key"):
         assert old not in text
-    # The token is read only through the secrets context, never written out.
-    assert text.count("secrets.") == text.count("${{ secrets.MOTHERDUCK_TOKEN }}")
+    # Secrets are read only through the secrets context, never written out
+    # (MotherDuck on pipeline + signals; Telegram on signals + alert).
+    assert text.count("secrets.") == sum(
+        text.count(f"${{{{ secrets.{n} }}}}")
+        for n in ("MOTHERDUCK_TOKEN", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID")
+    )
     assert "${{ secrets.MOTHERDUCK_TOKEN }}" in text
     # No literal token-looking value (a MotherDuck token is a long JWT).
     assert "eyJ" not in text
@@ -87,8 +91,13 @@ def test_daily_runs_pipeline_with_token_only_on_run_step():
     assert run[0]["env"] == {"MOTHERDUCK_TOKEN": "${{ secrets.MOTHERDUCK_TOKEN }}"}
     assert "env" not in wf
     assert "env" not in wf["jobs"]["run"]
+    # Only the signal and alert steps get any env (checked in their own tests).
     others = [s for s in steps(wf, "run") if s is not run[0]]
-    assert all("env" not in s for s in others)
+    assert all(
+        "env" not in s
+        for s in others
+        if s.get("name") not in ("Send signals", "Telegram alert")
+    )
     assert "uv sync --locked" in run_lines(wf, "run")
 
 
@@ -145,3 +154,56 @@ def test_monthly_backtest_token_only_on_run_step_and_pins():
 def test_reports_folder_is_git_ignored():
     # data/ is ignored, so data/reports/ (private results) can never be committed.
     assert "data/" in (ROOT / ".gitignore").read_text().splitlines()
+
+
+def _step(name):
+    found = [s for s in steps(load("daily.yml"), "run") if s.get("name") == name]
+    assert len(found) == 1
+    return found[0]
+
+
+def test_daily_sends_signals_after_pipeline():
+    names = [s.get("name") for s in steps(load("daily.yml"), "run")]
+    assert names.index("Run daily pipeline") < names.index("Send signals")
+    sig = _step("Send signals")
+    assert sig["run"] == "uv run idx signals --target prod"
+    assert sig["id"] == "signals"
+    assert _step("Run daily pipeline")["id"] == "pipeline"
+
+
+def test_telegram_secrets_only_on_signal_and_alert_steps():
+    wf = load("daily.yml")
+    assert _step("Send signals")["env"] == {
+        "MOTHERDUCK_TOKEN": "${{ secrets.MOTHERDUCK_TOKEN }}",
+        "TELEGRAM_BOT_TOKEN": "${{ secrets.TELEGRAM_BOT_TOKEN }}",
+        "TELEGRAM_CHAT_ID": "${{ secrets.TELEGRAM_CHAT_ID }}",
+    }
+    allowed = {"Send signals", "Telegram alert"}
+    for s in steps(wf, "run"):
+        if s.get("name") not in allowed:
+            assert "TELEGRAM" not in str(s.get("env", {}))
+    assert "env" not in wf and "env" not in wf["jobs"]["run"]
+
+
+def test_alert_step_runs_on_failure_without_motherduck_token():
+    alert = _step("Telegram alert")
+    assert alert["if"] == "failure()"
+    assert "uv run idx alert --reason" in alert["run"]
+    assert "steps.pipeline.outcome" in str(alert)
+    assert "steps.signals.outcome" in str(alert)
+    assert set(alert["env"]) >= {"TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"}
+    assert "MOTHERDUCK_TOKEN" not in str(alert)
+    assert "TELEGRAM_BOT_TOKEN" in alert["env"]
+    assert alert["env"]["TELEGRAM_BOT_TOKEN"] == "${{ secrets.TELEGRAM_BOT_TOKEN }}"
+    assert alert["env"]["TELEGRAM_CHAT_ID"] == "${{ secrets.TELEGRAM_CHAT_ID }}"
+
+
+def test_daily_keeps_failure_summary_last_and_headers_list_secrets():
+    last = steps(load("daily.yml"), "run")[-1]
+    assert last["name"] == "Summarise failure"
+    text = (WORKFLOWS / "daily.yml").read_text()
+    assert "secret   TELEGRAM_BOT_TOKEN" in text
+    assert "secret   TELEGRAM_CHAT_ID" in text
+    assert "docs/setup/telegram.md" in text
+    assert "secrets." in text
+    assert text.count("secrets.") == 6  # 1 pipeline + 3 signals + 2 alert
