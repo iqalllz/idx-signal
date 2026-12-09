@@ -253,3 +253,15 @@ def test_read_snapshot_runs_falls_back_to_snapshot_rows(con):
 def test_read_snapshot_runs_on_empty_db_has_the_columns(con):
     runs = store.read_snapshot_runs(con)
     assert runs.empty and list(runs.columns) == list(store.SNAPSHOT_RUNS)
+
+
+def test_clear_snapshots_only_before_the_first_digest(con):
+    write(con, snapshot(date(2026, 12, 4)), "run-0")
+    write(con, snapshot(D), "run-1")
+    assert store.clear_snapshots(con) is True
+    assert store.read_snapshots(con).empty and store.read_snapshot_runs(con).empty
+
+    write(con, snapshot(D), "run-2")
+    store.record_digest(con, date(2026, 12, 8), decisions(), "text", 1, False)
+    assert store.clear_snapshots(con) is False  # a digest was built from it
+    assert list(store.read_snapshot_runs(con).run_id) == ["run-2"]

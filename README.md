@@ -299,8 +299,12 @@ uv run idx alert --reason "setup test"      # send the failure alert (needs the 
 `idx signals` builds `signals.*` tables and the dbt mart `marts.fct_signal`
 (one row per entry signal, from signalled to closed). Close other DuckDB
 sessions first. One-off setup (bot, private group, secrets, bootstrap):
-[`docs/setup/telegram.md`](docs/setup/telegram.md). Signals only exist from the
-first trading day after the snapshot's data date. The holiday list
+[`docs/setup/telegram.md`](docs/setup/telegram.md); do its steps 1 to 6 before
+merging phase 5a into `main` and the bootstrap (step 7) at the merge. Signals
+only exist from the first trading day after the snapshot's data date, and the
+first run catches up every trading day since then (LATE digests); while no
+digest has been sent, `idx signals-snapshot --replace-unused` resets that
+date (see the guide). The holiday list
 (`seeds/idx_holidays.csv`) covers 2026 and 2027 and needs a yearly refresh.
 Not investment advice.
 

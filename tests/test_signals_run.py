@@ -656,3 +656,12 @@ def test_delisted_as_of_keeps_only_stocks_that_had_stopped_trading():
     delisted = {"GONE", "LIVE", "ABSENT"}
     assert run_module._delisted_as_of(frames, delisted, DAYS[20]) == {"GONE"}
     assert run_module._delisted_as_of(frames, delisted, DAYS[25]) == {"GONE", "LIVE"}
+
+
+def test_cli_quiet_day_needs_no_telegram_secrets(dev_wh):
+    # Saturday and Christmas: nothing to send, so missing secrets do not fail
+    # the run (they are read only when a digest actually goes out).
+    for day in ("2026-11-28", "2026-12-25"):
+        result = runner.invoke(cli.app, ["signals", "--send", "--date", day])
+        assert result.exit_code == 0, result.output
+        assert "no digest tonight" in result.output

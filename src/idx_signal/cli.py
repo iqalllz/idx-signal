@@ -36,7 +36,7 @@ from idx_signal.signals.run import (
     summary_line,
 )
 from idx_signal.signals.snapshot import build_snapshot
-from idx_signal.signals.store import write_snapshot
+from idx_signal.signals.store import clear_snapshots, write_snapshot
 from idx_signal.signals.telegram import (
     TelegramError,
     credentials_from_env,
@@ -514,10 +514,17 @@ def signals_snapshot(
     target: Annotated[
         str, typer.Option(help="dev (local DuckDB) or prod (MotherDuck).")
     ] = "dev",
+    replace_unused: Annotated[
+        bool,
+        typer.Option(
+            help="First delete every older snapshot; refused once a digest was sent.",
+        ),
+    ] = False,
 ) -> None:
     """Rebuild the signals snapshot from the stored backtest (no new backtest)."""
     if target not in ("dev", "prod"):
         raise typer.BadParameter("--target must be dev or prod")
+    refused = False  # --replace-unused, but a digest was already sent
     con = _connect_target(target)
     try:
         trades = con.execute("SELECT * FROM backtest.trades").df()
@@ -531,7 +538,12 @@ def signals_snapshot(
         # the transaction to its caller.
         con.execute("BEGIN TRANSACTION")
         try:
-            written = write_snapshot(con, snapshot, run_id, data_end=data_end)
+            # Clear and write in one transaction: never left with no snapshot.
+            if replace_unused and not clear_snapshots(con):
+                refused = True
+                written = False
+            else:
+                written = write_snapshot(con, snapshot, run_id, data_end=data_end)
             con.execute("COMMIT")
         except BaseException:
             with contextlib.suppress(Exception):
@@ -546,6 +558,12 @@ def signals_snapshot(
         raise typer.Exit(code=1) from None
     finally:
         con.close()
+    if refused:
+        typer.echo(
+            "Not replaced: a digest was already sent, so the snapshots are "
+            "its record and stay."
+        )
+        raise typer.Exit(code=1)
     if written:
         typer.echo(f"Snapshot for {data_end}: {len(snapshot)} pairs.")
     else:
@@ -603,10 +621,12 @@ def signals(
     try:
         sender = None
         if send:
-            # Read before any work, so a missing secret fails the run early.
-            token, chat_id = credentials_from_env()
 
             def sender(messages: list[str]) -> int:
+                # Read only when a digest really goes out: a weekend or
+                # holiday run is quiet even without the secrets. A missing
+                # secret still fails before that day is logged.
+                token, chat_id = credentials_from_env()
                 return send_messages(token, chat_id, messages)
 
         def connect():

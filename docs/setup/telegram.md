@@ -7,6 +7,23 @@ Keychain for one-off commands. Nothing here needs a code change. When you
 finish, tick the checklist at the bottom. The last steps start the signals
 (step 7).
 
+**Order, relative to merging the phase 5a branch into `main`**
+
+1. Do steps 1 to 6 **before** merging. Once the branch is on `main`, the
+   daily workflow runs `idx signals` and `idx alert` every weekday evening.
+   Without the secrets, the first trading evening fails, and the alert
+   cannot reach you either (weekends and holidays stay quiet: secrets are
+   only read when a digest is actually sent).
+2. Do step 7 (the bootstrap) right before the merge, or on the same day.
+3. Merge. The first digest arrives on the evening after the next trading
+   day (see "What to expect" in step 7).
+
+Why the timing of step 7 matters: the first run sends one digest for
+**every trading day after the snapshot's date**, oldest first, each marked
+LATE except today's. The snapshot's date is the last price day of the
+stored backtest, which can be weeks old. Step 7 says how to check the date
+and how to reset it while no digest has been sent yet.
+
 **Rules for the whole guide**
 
 - Run every command in your own terminal (zsh, the macOS default), inside the
@@ -110,6 +127,8 @@ try:
 except Exception as error:
     # Never print the error itself: requests puts the URL (with the token) in it.
     raise SystemExit(f"Request failed ({type(error).__name__})")
+if reply.get("ok") is False:
+    raise SystemExit("Telegram rejected the token (check step 3).")
 chats = {}
 for update in reply.get("result", []):
     for key in ("message", "my_chat_member", "channel_post"):
@@ -125,7 +144,8 @@ PY
 
 Expected: one line such as `-1001234567890 IDX signals`. If you see the
 "No group found" line, check that the bot is in the group and that you sent a
-message after adding it (step 2), then run it again. If it lists several
+message after adding it (step 2), then run it again. "Telegram rejected the
+token" means the stored token is wrong: redo step 3. If it lists several
 groups, take the one with your group's title.
 
 Now store the id. It is not secret like the token, so a plain command is fine
@@ -188,6 +208,28 @@ MOTHERDUCK_TOKEN="$(security find-generic-password -s idx-signal-motherduck -w)"
 It prints `Snapshot for <date>: <n> pairs.` The date is the last day of price
 data in that backtest.
 
+**Check the date first.** If that date is more than a few trading days
+ago (the stored backtest is old), the first run will send a long series of
+LATE digests, one per trading day since. To start from fresher data
+instead, while **no digest has been sent yet**:
+
+1. Run a fresh backtest on prod: Actions tab -> "Monthly backtest" -> "Run
+   workflow", or locally
+   `MOTHERDUCK_TOKEN="$(security find-generic-password -s idx-signal-motherduck -w)" uv run idx backtest --target prod`
+   (a few minutes). Its stored results now end on the latest price day.
+2. Drop the older snapshot(s) and build one from that backtest:
+
+   ```bash
+   MOTHERDUCK_TOKEN="$(security find-generic-password -s idx-signal-motherduck -w)" uv run idx signals-snapshot --target prod --replace-unused
+   ```
+
+   It prints `Snapshot for <date>: <n> pairs.` with the new date.
+
+`--replace-unused` deletes every stored snapshot and writes the one from the
+stored backtest, in one transaction. It refuses (exit 1, nothing changed)
+as soon as any digest exists: from then on the snapshots are the record of
+what the digests knew, and they stay.
+
 **What to expect.** Signals start on the first trading day after that date.
 The first digest arrives in the evening of the daily run that follows that
 trading day (about 18:00 Jakarta time, after the workflow runs). On the first
@@ -238,6 +280,25 @@ recompute anything. Without `--send` on `dev` it prints the stored text.
   Telegram itself is unreachable, the alert cannot arrive either, but the run
   still fails and GitHub emails you. Weekends and IDX holidays send nothing on
   purpose; the run summary says so.
+- **The evening run failed, and re-running it the next morning fails too**
+  ("no prices for <date>"). The run treats "today" as the Jakarta date, and
+  the next morning has no prices yet, so it reports stale data. Either
+  re-run the workflow the **same evening** (Actions tab -> "Daily pipeline"
+  -> "Run workflow"), or send the missed day from your laptop, naming it:
+
+  ```bash
+  TELEGRAM_BOT_TOKEN="$(security find-generic-password -s idx-signal-telegram-token -w)" \
+  TELEGRAM_CHAT_ID="$(security find-generic-password -s idx-signal-telegram-chat -w)" \
+  MOTHERDUCK_TOKEN="$(security find-generic-password -s idx-signal-motherduck -w)" \
+  uv run idx signals --target prod --date <MISSED_DAY>
+  ```
+
+  (`<MISSED_DAY>` as YYYY-MM-DD.) Or do nothing: the next trading evening
+  catches the missed day up as a LATE digest.
+- **Telegram rejected the messages with HTTP 400 after working before.** A
+  group that Telegram upgrades to a "supergroup" (it can happen when you
+  change some group settings, or as it grows) gets a **new chat id**, and
+  the old one stops working. Redo steps 4 and 5 to store the new id.
 - **The same digest arrived twice.** The run sends first and records it second:
   if the record fails after Telegram accepted the message, the next run sends
   that day again. A duplicate is the chosen failure; a recorded digest nobody

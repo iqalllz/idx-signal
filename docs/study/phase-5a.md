@@ -157,7 +157,10 @@ written before this table existed, `read_snapshot_runs` falls back to the
 `data_end`s found in the snapshot rows.
 
 `idx signals-snapshot` is the one-off bootstrap (and a repair tool): it builds
-a snapshot from the backtest already stored. Signals are not backfilled before
+a snapshot from the backtest already stored. With `--replace-unused` it first
+deletes every older snapshot, in the same transaction, and only while no
+digest exists: the first run catches up every trading day after the oldest
+snapshot, so an old bootstrap would mean a long series of LATE digests. Signals are not backfilled before
 go-live: earlier days are already the backtest's out-of-sample record.
 
 Tables in the `signals` schema: `snapshots` and `snapshot_runs`
@@ -266,6 +269,8 @@ either. A test checks that no token appears in any error or log output.
 then:
 
 1. Freshness check (above): weekend/holiday returns quietly, stale fails.
+   The Telegram secrets are read only when a digest is actually sent, so a
+   quiet day never fails for want of them.
 2. **Pending days**: trading days after the first snapshot run's `data_end` and
    after the last sent digest. Normally just today. After a missed evening,
    every day since, oldest first.

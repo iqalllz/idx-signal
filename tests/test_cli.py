@@ -632,3 +632,52 @@ def test_backtest_reports_kept_snapshot_without_tickers(tmp_path, monkeypatch):
         "Snapshot for 2026-01-15 not written: a digest after that day was already "
         "sent." in result.output
     )
+
+
+def _snapshot_runs(con):
+    return [
+        (str(d), r)
+        for d, r in con.execute(
+            "SELECT data_end, run_id FROM signals.snapshot_runs ORDER BY data_end"
+        ).fetchall()
+    ]
+
+
+def test_signals_snapshot_replace_unused_drops_older_snapshots(tmp_path, monkeypatch):
+    from idx_signal.signals import store
+    from idx_signal.signals.snapshot import SNAPSHOT_COLUMNS
+
+    con = _stored_backtest(tmp_path, monkeypatch)
+    old = date(2025, 12, 1)
+    empty = pd.DataFrame(columns=SNAPSHOT_COLUMNS)
+    store.write_snapshot(con, empty, "old-run", data_end=old)
+    con.close()
+    companies = pd.DataFrame(
+        {"ticker": ["AAAA"], "board": ["Utama"], "is_delisted": [False]}
+    )
+    monkeypatch.setattr(cli, "load_companies", lambda con: companies)
+
+    # Without the flag the old snapshot stays: catch-up would start there.
+    assert runner.invoke(cli.app, ["signals-snapshot"]).exit_code == 0
+    con = warehouse.connect()
+    assert [d for d, _ in _snapshot_runs(con)] == ["2025-12-01", "2026-01-15"]
+    con.close()
+
+    result = runner.invoke(cli.app, ["signals-snapshot", "--replace-unused"])
+    assert result.exit_code == 0, result.output
+    assert "Snapshot for 2026-01-15: 0 pairs." in result.output
+    con = warehouse.connect()
+    assert [d for d, _ in _snapshot_runs(con)] == ["2026-01-15"]
+
+    # Once a digest was sent, the flag refuses and changes nothing.
+    store.record_digest(
+        con, date(2026, 1, 16), pd.DataFrame(columns=store.DECISIONS), "t", 1, False
+    )
+    before = _snapshot_runs(con)
+    con.close()
+    result = runner.invoke(cli.app, ["signals-snapshot", "--replace-unused"])
+    assert result.exit_code == 1
+    assert "digest" in result.output
+    con = warehouse.connect()
+    assert _snapshot_runs(con) == before
+    con.close()

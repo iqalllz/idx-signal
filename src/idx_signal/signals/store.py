@@ -152,6 +152,24 @@ def write_snapshot(
     return True
 
 
+def clear_snapshots(con: duckdb.DuckDBPyConnection) -> bool:
+    """Delete every snapshot and run row; False (nothing deleted) once any
+    digest was sent.
+
+    The hand reset before go-live: a snapshot bootstrapped long before the
+    first digest would make the first run catch up (one LATE digest per day)
+    from its old data_end. While no digest exists nothing has been built
+    from the snapshots yet, so they can go. Runs inside the caller's
+    transaction, like write_snapshot.
+    """
+    ensure_tables(con)
+    if con.execute(f"SELECT count(*) FROM {SCHEMA}.digests").fetchone()[0]:
+        return False
+    for table in ("snapshots", "snapshot_runs"):
+        con.execute(f"DELETE FROM {SCHEMA}.{table}")
+    return True
+
+
 def record_digest(
     con: duckdb.DuckDBPyConnection,
     trading_date: date,
