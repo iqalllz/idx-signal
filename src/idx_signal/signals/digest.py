@@ -12,6 +12,7 @@ Telegram HTML: every dynamic value goes through `html.escape`.
 """
 
 import html
+import json
 from datetime import date, datetime
 
 import pandas as pd
@@ -55,9 +56,12 @@ def build_digest(
     if late:
         header = f"LATE (for {_fmt_date(day)}) - {header}"
 
+    # The market calendar (the dates of all tickers together), built once:
+    # every exit line counts its days held on it.
+    market = {d for frame in prices.values() for d in frame["date"]}
     sections = [
         _entries_section(rows, prices, day, entry_open_passed),
-        _exits_section(rows, prices, day),
+        _exits_section(rows, prices, market, day),
         _results_section(rows, day, since),
     ]
     sections = [s for s in sections if s]
@@ -158,7 +162,7 @@ def _entries_section(rows, prices, day, entry_open_passed) -> str:
     return "\n".join(lines)
 
 
-def _exits_section(rows, prices, day) -> str:
+def _exits_section(rows, prices, market, day) -> str:
     waiting = [
         r
         for r in rows
@@ -178,7 +182,7 @@ def _exits_section(rows, prices, day) -> str:
         )
         lines.append(
             f"{_who(r)} - {note}\n"
-            f"  {_held_text(_days_held(prices, r, day))}, "
+            f"  {_held_text(_days_held(market, r, day))}, "
             f"{_return_so_far(prices, r, day)} before fees"
         )
     return "\n".join(lines)
@@ -263,11 +267,12 @@ def _record(r) -> str:
 
 
 def _describe_exit(r) -> str:
-    """The strategy's exit rule with this row's parameters, in words."""
-    params = {}
-    for pair in r["params_key"].split(","):
-        name, value = pair.split("=")
-        params[name] = float(value) if "." in value else int(value)
+    """The strategy's exit rule with this row's parameters, in words.
+
+    The parameters come from params_json (copied from the snapshot), never
+    parsed back out of the params_key label.
+    """
+    params = json.loads(r["params_json"])
     return STRATEGIES[r["strategy"]](**params).describe_exit()
 
 
@@ -284,13 +289,13 @@ def _held_text(days: int) -> str:
     return f"{days} day held" if days == 1 else f"{days} days held"
 
 
-def _days_held(prices, r, day) -> int:
+def _days_held(market: set[date], r, day) -> int:
     """Market trading days after the entry day, up to `day`.
 
-    Counted on the market calendar (the dates of all tickers together), so a
-    suspended ticker with no rows still ages, as in fct_signal.
+    Counted on the market calendar (`market`: the dates of all tickers
+    together), so a suspended ticker with no rows still ages, as in
+    fct_signal.
     """
-    market = {d for frame in prices.values() for d in frame["date"]}
     return sum(r["entry_date"] < d <= day for d in market)
 
 

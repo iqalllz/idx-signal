@@ -151,6 +151,7 @@ def test_entries_only_inside_snapshot_window(rules):
     assert row.signal_id == f"toy|AAAA|{DATES[8]:%Y-%m-%d}"
     assert row.status == "open" and row.entry_date == DATES[9]
     assert (row.oos_trades, row.win_rate, row.mean_net) == (12, 0.6, 0.02)
+    assert json.loads(row.params_json) == S1_PARAMS  # for the digest's exit rule
 
 
 def test_signal_day_uses_snapshot_with_data_end_strictly_before(rules):

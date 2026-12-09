@@ -42,6 +42,7 @@ POSITION_COLUMNS = [
     "strategy",
     "ticker",
     "params_key",
+    "params_json",  # the parameters themselves, e.g. for the digest's exit rule
     "snapshot_data_end",
     "signal_date",
     "status",
@@ -71,6 +72,7 @@ POSITION_TYPES = {
     "strategy": "VARCHAR",
     "ticker": "VARCHAR",
     "params_key": "VARCHAR",
+    "params_json": "VARCHAR",
     "snapshot_data_end": "DATE",
     "signal_date": "DATE",
     "status": "VARCHAR",
@@ -365,6 +367,7 @@ def _row(
         "strategy": strategy,
         "ticker": ticker,
         "params_key": snap.params_key,
+        "params_json": snap.params_json,
         "snapshot_data_end": snap.data_end,
         "signal_date": signal_date,
         "status": None,

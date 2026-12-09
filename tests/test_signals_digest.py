@@ -23,6 +23,7 @@ def position(**fields) -> dict:
         strategy="ma_cross",
         ticker="BBCA",
         params_key="fast=10,slow=50",
+        params_json='{"fast": 10, "slow": 50}',
         snapshot_data_end=SNAPSHOT,
         signal_date=DAY,
         status="signalled",
@@ -296,3 +297,35 @@ def test_long_digest_splits_and_keeps_disclaimer_last():
     assert len(parts) > 1
     assert all(len(p) <= 4096 for p in parts)
     assert parts[-1].rstrip().endswith(DISCLAIMER)
+
+
+def test_exit_rule_comes_from_params_json_not_the_key():
+    # The key is only a label; the parameters are read from params_json.
+    row = position(params_key="label only", params_json='{"fast": 5, "slow": 20}')
+    assert "Sell when the 5-day MA crosses below the 20-day MA" in digest(frame(row))
+
+
+def test_market_calendar_is_built_once_per_digest():
+    class CountingPrices(dict):
+        """Counts walks over every ticker's frame (the market calendar)."""
+
+        walks = 0
+
+        def values(self):
+            CountingPrices.walks += 1
+            return super().values()
+
+    rows = [
+        position(
+            ticker=t,
+            status="exit_signalled",
+            entry_date=PREV,
+            exit_signal_date=DAY,
+            exit_reason="signal",
+        )
+        for t in ("AAAA", "BBBB", "CCCC")
+    ]
+    prices = CountingPrices({t: prices_for(t)[t] for t in ("AAAA", "BBBB", "CCCC")})
+    text = digest(frame(*rows), prices, since=DAY)
+    assert text.count("1 day held") == 3
+    assert CountingPrices.walks == 1
