@@ -89,6 +89,8 @@ def test_today_rows_sections_and_order(cur):
     assert exit_row["return_to_date"] == pytest.approx(0.04)
     assert exit_row["liquidity_label"] == "thin"
     assert exit_row["oos_trades"] == 16
+    assert exit_row["win_rate"] == pytest.approx(0.5)
+    assert exit_row["mean_net"] == pytest.approx(0.01)
 
 
 def test_prices_traded_values_and_gap_day(cur):
@@ -171,12 +173,50 @@ def test_live_vs_backtest(cur):
     # weighted by oos_trades: (20 * 0.02 + 30 * 0.04) / 50, (20 * 0.6 + 30 * 0.5) / 50
     assert ma["quoted_mean_net"] == pytest.approx(0.032)
     assert ma["quoted_win_rate"] == pytest.approx(0.54)
+    assert ma["quoted_trades"] == 50
     assert ma["open_positions"] == 0
     assert not ma["enough"]
     donchian = frame.loc["donchian"]
     assert donchian["live_closed"] == 0
     assert donchian["open_positions"] == 2
     assert pd.isna(donchian["live_mean_net"])
+
+
+def test_quoted_figures_skip_rows_where_they_are_missing(edited_db):
+    path, run = edited_db
+    # One closed ma_cross row has no win_rate: its 30 trades must not dilute
+    # the win rate (only the 20-trade row counts there), but still count for
+    # the mean return.
+    run("UPDATE marts.fct_signal SET win_rate = NULL WHERE ticker = 'BBBB'")
+    ma = queries.live_vs_backtest(attach(path)).set_index("strategy").loc["ma_cross"]
+    assert ma["quoted_win_rate"] == pytest.approx(0.6)
+    assert ma["quoted_mean_net"] == pytest.approx(0.032)
+    assert ma["quoted_trades"] == 50
+
+
+def test_enough_closed_live_trades(edited_db):
+    path, run = edited_db
+    run(
+        "INSERT INTO marts.fct_signal (strategy, ticker, status, net_return,"
+        " oos_trades, win_rate, mean_net) SELECT 'ma_cross', 'AAAA', 'closed',"
+        " 0.01, 20, 0.6, 0.02 FROM range(8)"
+    )
+    frame = queries.live_vs_backtest(attach(path)).set_index("strategy")
+    assert frame.loc["ma_cross"]["live_closed"] == 10
+    assert frame.loc["ma_cross"]["enough"]
+
+
+def test_runs_consistent_and_mismatch(edited_db):
+    path, run = edited_db
+    assert queries.runs_consistent(attach(path))
+    run("DELETE FROM backtest.runs WHERE run_id = 'r2'")
+    cur = attach(path)
+    assert not queries.runs_consistent(cur)
+    # backtest.* tables of another run are never mixed in
+    assert queries.coverage(cur).empty
+    summary = queries.strategy_summary(cur).set_index("strategy")
+    assert summary["grid_size"].isna().all()  # no runs row to read it from
+    assert summary.loc["ma_cross"]["chance_pairs"] == pytest.approx(4)
 
 
 def test_strategy_summary(cur):
