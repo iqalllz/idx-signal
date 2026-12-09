@@ -17,6 +17,7 @@ from idx_signal.backtest.engine import simulate
 from idx_signal.backtest.rules import Rules
 from idx_signal.backtest.strategies import Strategy
 from idx_signal.signals import replay as replay_module
+from idx_signal.signals.digest import decisions_for_day
 from idx_signal.signals.replay import POSITION_COLUMNS, replay
 
 S1_PARAMS = {"above": 1050, "below": 950, "hold": 100}
@@ -413,3 +414,55 @@ def test_empty_snapshots_gives_empty_frame_with_columns(rules):
     assert out.empty and list(out.columns) == POSITION_COLUMNS
     assert POSITION_COLUMNS[:2] == ["signal_id", "strategy"]
     assert isinstance(DATES[0], date)
+
+
+def digest_every_day(rules, frame, snaps, first_row, last_row):
+    """Replay as of each row in turn and log what that day's digest announces,
+    the way the evening run does. Returns {row: positions} and the log."""
+    log = NO_DECISIONS
+    digested: set[date] = set()
+    seen = {}
+    for i in range(first_row, last_row + 1):
+        out = run(rules, frame.iloc[: i + 1], snaps, decs=log, digested=digested)
+        announced = decisions_for_day(out, DATES[i])
+        if not announced.empty:  # concat with an empty frame warns in pandas
+            announced = announced.assign(logged_at=pd.Timestamp("2024-06-01"))
+            log = pd.concat([log, announced], ignore_index=True)
+        digested.add(DATES[i])
+        seen[i] = out
+    return seen, log
+
+
+def test_time_stop_exit_keeps_its_label_after_its_digest(rules):
+    # Hold 3: entry signal row 5, bought row 6, time stop decided on row 8's
+    # close, sold at row 9's open. Row 8's digest announces the exit, but a
+    # time stop is not frozen in the log: the engine re-derives it from row
+    # counts, so later replays still call it a time stop (once, it came back
+    # as "signal" because the logged exit flag fired first).
+    frame = make_frame(entries=[5])
+    snaps = snapshots(snap(DATES[2], {"above": 1050, "below": 950, "hold": 3}))
+    seen, log = digest_every_day(rules, frame, snaps, 3, 13)
+
+    (pending,) = seen[8].itertuples()
+    assert pending.status == "exit_signalled" and pending.exit_reason == "time_stop"
+    assert (log["kind"] == "exit").sum() == 0
+    (closed,) = seen[13].itertuples()
+    assert closed.status == "closed" and closed.exit_reason == "time_stop"
+    assert (closed.exit_signal_date, closed.exit_date) == (DATES[8], DATES[9])
+
+
+def test_rule_exit_is_logged_and_frozen(rules):
+    # The same position with a rule exit on row 8 instead: logged as an exit,
+    # and still closed on row 9 after the dip is rewritten away.
+    frame = make_frame(entries=[5], exits=[8])
+    snaps = snapshots(snap(DATES[2]))
+    seen, log = digest_every_day(rules, frame, snaps, 3, 13)
+
+    (pending,) = seen[8].itertuples()
+    assert pending.status == "exit_signalled" and pending.exit_reason == "signal"
+    assert log.loc[log["kind"] == "exit", "trading_date"].tolist() == [DATES[8]]
+    rewritten = make_frame(entries=[5])  # no dip any more
+    out = run(rules, rewritten, snaps, decs=log, digested=DATES[3:14])
+    (closed,) = out.itertuples()
+    assert closed.status == "closed" and closed.exit_reason == "signal"
+    assert closed.exit_date == DATES[9]

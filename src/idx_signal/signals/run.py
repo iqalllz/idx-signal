@@ -36,7 +36,12 @@ from idx_signal.backtest.rules import Rules
 from idx_signal.backtest.walkforward import as_date
 from idx_signal.signals import store
 from idx_signal.signals.calendar import check_freshness, load_holidays
-from idx_signal.signals.digest import build_digest, decisions_for_day, split_messages
+from idx_signal.signals.digest import (
+    build_digest,
+    decisions_for_day,
+    exits_signalled_on,
+    split_messages,
+)
 from idx_signal.signals.replay import POSITION_TYPES, replay
 from idx_signal.transform import ensure_packages, run_dbt
 
@@ -176,7 +181,8 @@ def run_signals(
             summary.digests_printed += 1
 
         summary.new_entries += int((announced["kind"] == "entry").sum())
-        summary.exits += int((announced["kind"] == "exit").sum())
+        # Counted from the positions, not the log: time stops are not logged.
+        summary.exits += exits_signalled_on(positions, day)
         since = day
 
     if not pending:

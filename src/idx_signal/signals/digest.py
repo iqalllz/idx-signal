@@ -29,6 +29,9 @@ NOT_FILLED_TEXT = {
     "no_trade_day": "no trading that day",
 }
 
+# Why an exit_signalled position will be sold, in the Exits section.
+EXIT_REASON_TEXT = {"signal": "exit rule", "time_stop": "time stop"}
+
 DECISION_COLUMNS = ["trading_date", "strategy", "ticker", "kind", "snapshot_data_end"]
 
 
@@ -96,15 +99,18 @@ def split_messages(text: str, limit: int = 4096) -> list[str]:
 def decisions_for_day(positions: pd.DataFrame, day: date) -> pd.DataFrame:
     """The decisions a digest for `day` announces, in the signals.decisions layout.
 
-    Entries: signalled today. Exits: exit signalled today. An exit still
-    waiting from an earlier day was logged by that day's digest, so it is not
-    logged again. `logged_at` is left out: the store fills it.
+    Entries: signalled today. Exits: a rule exit signalled today. An exit
+    still waiting from an earlier day was logged by that day's digest, so it
+    is not logged again. Time stops are announced but not logged: the engine
+    counts rows to find them, which a price rewrite cannot change, and a
+    logged exit flag would make the engine call them "signal" exits later.
+    `logged_at` is left out: the store fills it.
     """
     out = []
     for r in (_clean(r) for r in positions.to_dict("records")):
         if r["status"] == "signalled" and r["signal_date"] == day:
             kind = "entry"
-        elif r["status"] == "exit_signalled" and r["exit_signal_date"] == day:
+        elif _exit_signalled_on(r, day) and r["exit_reason"] == "signal":
             kind = "exit"
         else:
             continue
@@ -118,6 +124,16 @@ def decisions_for_day(positions: pd.DataFrame, day: date) -> pd.DataFrame:
             }
         )
     return pd.DataFrame(out, columns=DECISION_COLUMNS)
+
+
+def exits_signalled_on(positions: pd.DataFrame, day: date) -> int:
+    """How many exits (rule exits and time stops) were decided on `day`."""
+    rows = (_clean(r) for r in positions.to_dict("records"))
+    return sum(_exit_signalled_on(r, day) for r in rows)
+
+
+def _exit_signalled_on(r: dict, day: date) -> bool:
+    return r["status"] == "exit_signalled" and r["exit_signal_date"] == day
 
 
 # --- sections -------------------------------------------------------------
@@ -154,10 +170,11 @@ def _exits_section(rows, prices, day) -> str:
         return ""
     lines = ["<b>Exits</b>"]
     for r in _sorted(waiting):
+        why = EXIT_REASON_TEXT.get(r["exit_reason"], "exit")
         note = (
-            "sell at next open"
+            f"sell at next open ({why})"
             if r["exit_signal_date"] == day
-            else "still waiting to sell: lower limit/no trade"
+            else f"still waiting to sell ({why}): lower limit/no trade"
         )
         lines.append(
             f"{_who(r)} - {note}\n"

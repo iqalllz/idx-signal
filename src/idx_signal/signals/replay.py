@@ -16,7 +16,10 @@ Three things make a replay honest about the past:
   an older snapshot's position is still held.
 - Frozen decisions. On days whose digest was already sent, entry and exit
   flags come from the decisions log, never recomputed: adjusted prices get
-  rewritten after dividends, and a sent digest must stay true.
+  rewritten after dividends, and a sent digest must stay true. Only rule
+  exits are logged: a time stop counts rows, which price rewrites cannot
+  move, so the engine re-derives it (a logged flag would win over it in the
+  engine and relabel the exit "signal").
 
 Liquidity is estimated at the signal day's close (the next open is unknown
 when the digest goes out). On days not yet digested, an entry whose estimate
@@ -317,15 +320,21 @@ def _held(trades: list[Trade], n: int) -> np.ndarray:
 
 def _trade_fields(t: Trade) -> dict:
     """Columns that come from an engine trade (finished or not)."""
-    unfinished = t.exit_reason in UNFINISHED_STATUS
+    if t.exit_reason == "exit_pending":
+        # exit_signalled: why the sell was decided ("signal" or "time_stop").
+        # The digest logs only rule exits; time stops are not frozen.
+        exit_reason = t.pending_reason
+    elif t.exit_reason == "open":
+        exit_reason = None  # still held: no exit decided yet
+    else:
+        exit_reason = t.exit_reason
     return {
         "status": UNFINISHED_STATUS.get(t.exit_reason, "closed"),
         "entry_date": t.entry_date,
         "entry_price": t.entry_price,
         "shares": t.shares,
         "exit_signal_date": t.exit_signal_date,
-        # Unfinished: the status already says it; there is no exit yet.
-        "exit_reason": None if unfinished else t.exit_reason,
+        "exit_reason": exit_reason,
         "exit_date": t.exit_date,
         "exit_price": t.exit_price,
         "net_return": t.net_return,

@@ -6,6 +6,7 @@ from idx_signal.signals.digest import (
     DISCLAIMER,
     build_digest,
     decisions_for_day,
+    exits_signalled_on,
     split_messages,
 )
 from idx_signal.signals.replay import POSITION_COLUMNS
@@ -126,6 +127,7 @@ def test_exits_today_and_still_waiting():
             signal_date=date(2026, 12, 4),
             entry_date=date(2026, 12, 4),
             exit_signal_date=DAY,
+            exit_reason="time_stop",
         ),
         position(
             ticker="WAIT",
@@ -133,13 +135,14 @@ def test_exits_today_and_still_waiting():
             signal_date=date(2026, 12, 4),
             entry_date=date(2026, 12, 4),
             exit_signal_date=PREV,
+            exit_reason="signal",
         ),
     )
     prices = {**prices_for("NEWX"), **prices_for("WAIT")}
     text = digest(rows, prices, since=DAY)
     assert "Exits" in text
-    assert "NEWX" in text and "next open" in text
-    assert "WAIT" in text and "still waiting" in text
+    assert "NEWX" in text and "sell at next open (time stop)" in text
+    assert "WAIT" in text and "still waiting to sell (exit rule)" in text
     # open 100 (adj_open on the entry date) -> latest close 120
     assert "+20.0% before fees" in text
     assert "1 days held" not in text and "2 days held" in text
@@ -218,6 +221,14 @@ def test_decisions_for_day_lists_entries_and_exits():
             status="exit_signalled",
             entry_date=PREV,
             exit_signal_date=DAY,
+            exit_reason="signal",
+        ),
+        position(  # time stop today: announced, but not frozen in the log
+            ticker="TIME",
+            status="exit_signalled",
+            entry_date=PREV,
+            exit_signal_date=DAY,
+            exit_reason="time_stop",
         ),
         position(  # exit signalled earlier: logged back then
             ticker="LATE",
@@ -238,6 +249,8 @@ def test_decisions_for_day_lists_entries_and_exits():
     assert got == {("BBCA", "entry"), ("EXIT", "exit")}
     assert set(out["trading_date"]) == {DAY}
     assert set(out["snapshot_data_end"]) == {SNAPSHOT}
+    # Both of today's exits still count as exits (for the run summary).
+    assert exits_signalled_on(rows, DAY) == 2
 
 
 def test_decisions_for_empty_day_has_the_columns():

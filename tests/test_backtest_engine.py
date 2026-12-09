@@ -412,3 +412,18 @@ def test_live_mode_delisted_stock_is_forced_exit(rules):
     # delisted=True forces the exit even if data_end is not given.
     (u,), _ = simulate(f, signals(11, 2), signals(11), rules, live=True, delisted=True)
     assert u.exit_reason == "forced_exit"
+
+
+def test_live_mode_pending_exit_says_why(rules):
+    # An exit_pending trade carries the reason it will be sold for, so the
+    # signal replay can tell a rule exit (frozen in the log) from a time stop.
+    f = make_frame(n=23)
+    (t,), _ = simulate(f, signals(23, 2), signals(23), rules, live=True)
+    assert t.exit_reason == "exit_pending" and t.pending_reason == "time_stop"
+    (u,), _ = simulate(f.iloc[:12], signals(12, 2), signals(12, 11), rules, live=True)
+    assert u.exit_reason == "exit_pending" and u.pending_reason == "signal"
+    # Open and finished trades have none.
+    (v,), _ = simulate(f.iloc[:12], signals(12, 2), signals(12), rules, live=True)
+    assert v.exit_reason == "open" and v.pending_reason is None
+    (w,), _ = simulate(f, signals(23, 2), signals(23, 5), rules)
+    assert w.exit_reason == "signal" and w.pending_reason is None

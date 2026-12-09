@@ -28,6 +28,11 @@ models:
           - accepted_values:
               arguments:
                 values: [signalled, not_filled, open, exit_signalled, closed]
+      - name: exit_reason
+        description: >
+          Closed: the engine's exit reason (signal, time_stop, forced_exit).
+          exit_signalled: why the sell was decided (signal or time_stop); it
+          fills at the next open. NULL otherwise.
       - name: company_name
         description: Company name from dim_company (NULL when unknown).
       - name: board

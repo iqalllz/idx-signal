@@ -79,7 +79,11 @@ pass unchanged):
 - **Live mode** (`live=True`): a position with no exit fill by the last row is
   returned **unfinished** (`exit_reason` `open`, or `exit_pending` if the sell
   was already decided and fills at the next open) instead of being closed at
-  the last close as `open_at_end`.
+  the last close as `open_at_end`. A pending trade also says why it will be
+  sold (`pending_reason`: `signal` or `time_stop`); the replay needs that for
+  the decisions log (below). Phase 4 trades leave it `None`, and
+  `backtest.trades` does not store it (its columns are listed in
+  `backtest/store.py`).
 - **Skip events** (`events=[...]`, `SkipEvent`): for every entry signal that
   did not become a trade, its date and reason (`ara_no_fill`, `liquidity`,
   `zero_lots`, `no_trade_day`, or `pending` for one too fresh to fill). Phase
@@ -167,15 +171,26 @@ and `positions` (derived, replaced in full each run).
 Yahoo rewrites past adjusted prices after every dividend and sometimes
 corrects data. A pure replay could find a past entry on a different day, or
 not at all, so a sent digest ("buy X at tomorrow's open") would become untrue.
-So `signals.decisions` logs every entry and exit flag a digest announced,
-written in the same step as the digest row. When replaying, **for days that
+So `signals.decisions` logs every entry and every rule exit a digest
+announced, written in the same step as the digest row. When replaying, **for days that
 already have a sent digest, the flags come from the log**, not from
 recomputed indicators; only undigested days get fresh flags. Fills, ARA/ARB,
 lots, fees, time stops and returns are still decided by `simulate()` on the
 current data. Returns are ratios of adjusted prices between two dates, so a
 later dividend scales both ends equally and leaves the return unchanged. A
 test changes past adjusted prices so a logged entry would no longer fire and
-checks the replay still has it. The run counts logged entries with no replay
+checks the replay still has it.
+
+**Why time stops are not logged.** A time stop is "sell N rows after the
+buy": it counts rows, so a rewrite of adjusted prices cannot move it, and the
+engine re-derives it identically every evening. Logging it would even do
+harm: on a digested day the logged exit flag goes to the engine as an exit
+*signal*, and the engine checks exit signals before the time stop, so the
+position would come back on the next replay as `exit_reason = signal`
+instead of `time_stop` (same dates, wrong label). So the digest announces a
+time stop ("sell at next open (time stop)") but logs only rule exits; a test
+digests every day of a time-stop exit and checks the label survives. The run
+counts logged entries with no replay
 row ("vanished"); it should always be 0 and the summary line warns if not.
 
 How one pair is replayed (`_replay_pair`), for each snapshot oldest first:
@@ -213,9 +228,9 @@ the next open, retried on ARB), or `closed`.
 
 `build_digest` turns the positions frame into one digest: **new entries**
 (last close, the strategy's exit rule in words, the pair's track record,
-liquidity label), **exits** (days held, return so far), **results since the
-last digest** (fills, non-fills with a reason, closures with net return), and
-a footer (open positions, snapshot date, the fixed disclaimer: "Strategy
+liquidity label), **exits** (exit rule or time stop, days held, return so
+far), **results since the last digest** (fills, non-fills with a reason,
+closures with net return), and a footer (open positions, snapshot date, the fixed disclaimer: "Strategy
 output based on past data. Not investment advice."). Every trading day sends
 one, even "No new signals", so silence means failure. Dynamic text goes
 through `html.escape` (Telegram HTML mode). `split_messages` cuts at line
@@ -312,11 +327,6 @@ decides nothing about fills.
 
 ## Known limitations (say these before the interviewer does)
 
-- **A frozen time-stop exit may be relabelled `signal` on a later replay.**
-  Logged exit flags cover the digested days; if a later replay with the
-  rewritten prices sees a rule exit fire on the same day, the position's
-  `exit_reason` can read `signal` instead of `time_stop`. The exit **date does
-  not change**; only the label can.
 - **Not-sent estimate rows disappear once their day is digested.** An entry
   whose close-time estimate failed shows up as `not_filled` before its day is
   digested, as information. After the digest it is gone, because digested days

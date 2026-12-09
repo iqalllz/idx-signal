@@ -23,7 +23,8 @@ Live mode (`live=True`, used by the daily signals job): the data does not end
 at a clean exit, it just stops at today. A position with no exit fill by the
 last row is then returned unfinished instead of being closed at the last close:
 `exit_reason="exit_pending"` if the sell was already decided (it fills at the
-next open), else `"open"`. All the exit fields that need a fill are None. A
+next open; `pending_reason` says whether a "signal" or a "time_stop" decided
+it), else `"open"`. All the exit fields that need a fill are None. A
 stock that really was delisted (`delisted=True`) is still force-closed.
 Pass a list as `events` to also learn about every entry signal that did not
 become a trade (see SkipEvent), including one too fresh to fill yet.
@@ -67,6 +68,11 @@ class Trade:
     net_return: float | None  # after buy and sell fees
     entry_idx: int
     exit_idx: int | None
+    # Live mode, exit_pending only: why the sell was decided ("signal" or
+    # "time_stop"). The signal replay needs it: a rule exit is frozen in the
+    # decisions log, a time stop is not (the engine re-derives it). None
+    # everywhere else; backtest.trades lists its own columns and leaves it out.
+    pending_reason: str | None = None
 
 
 @dataclass
@@ -248,6 +254,7 @@ def simulate(
                     net_return=None,
                     entry_idx=f,
                     exit_idx=None,
+                    pending_reason=reason if wanting else None,
                 )
             )
             break  # nothing after an open position can be entered
