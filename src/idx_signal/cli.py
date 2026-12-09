@@ -737,6 +737,11 @@ def dashboard_check(
     Run with the APP's (service account) token in MOTHERDUCK_TOKEN. Prints
     dates and yes/no only. Exit 1 unless it can read and writing is refused.
     """
+    if not dashboard_access.is_share_url(share_url):
+        # Before connecting: nothing may be attached (ATTACH would create a
+        # local file named after a mistyped URL).
+        typer.echo(dashboard_access.NOT_A_SHARE_MESSAGE)
+        raise typer.Exit(code=1)
     try:
         con = dashboard_access.connect_with_token()
     except RuntimeError as error:

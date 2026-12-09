@@ -138,17 +138,16 @@ def test_check_access_unreadable(tmp_path):
     assert not report.can_read and report.latest_price_date is None
 
 
-def test_check_access_attach_failure_is_reported(tmp_path):
-    report = check_access(duckdb.connect(), str(tmp_path / "missing.duckdb") + "/x/y")
+class _AttachFails:
+    def execute(self, sql, params=None):
+        raise duckdb.Error("Database with name idx already exists / secret text")
+
+
+def test_attach_failure_is_reported_as_class_name_only():
+    # Also covers "alias idx already attached": an error, never a silent skip.
+    report = check_access(_AttachFails(), "md:_share/a/b")
     assert not report.can_read
-    assert report.error  # a class name, not the driver text
-
-
-def test_alias_already_attached_is_an_error_not_a_skip(tmp_path):
-    db = tmp_path / "share.duckdb"
-    _make_db(db)
-    report = check_access(_attach(db, "(READ_ONLY)"), str(db))  # attach=True
-    assert not report.can_read and report.error
+    assert report.error == "Error"
 
 
 class _ProbeCon:
@@ -213,7 +212,7 @@ def test_cli_check_prints_no_token(tmp_path, monkeypatch):
     _make_db(db)
     monkeypatch.setenv("MOTHERDUCK_TOKEN", "SECRET-TOKEN-VALUE")
     _preattached(monkeypatch, db, "(READ_ONLY)")
-    result = runner.invoke(cli.app, ["dashboard-check", "--share-url", str(db)])
+    result = runner.invoke(cli.app, ["dashboard-check", "--share-url", "md:_share/a/b"])
     assert result.exit_code == 0
     assert "SECRET-TOKEN-VALUE" not in result.output
     assert "2026-12-04" in result.output
@@ -224,7 +223,7 @@ def test_cli_check_exit_1_when_writable(tmp_path, monkeypatch):
     db = tmp_path / "share.duckdb"
     _make_db(db)
     _preattached(monkeypatch, db, "")
-    result = runner.invoke(cli.app, ["dashboard-check", "--share-url", str(db)])
+    result = runner.invoke(cli.app, ["dashboard-check", "--share-url", "md:_share/a/b"])
     assert result.exit_code == 1
     assert "Write blocked: no" in result.output
 
@@ -262,3 +261,19 @@ def test_cli_share_driver_error_shows_class_only(monkeypatch):
     assert result.exit_code == 1
     assert "leaked" not in result.output
     assert "Error" in result.output
+
+
+@pytest.mark.parametrize("bad", ["<SHARE_URL>", "relative.duckdb", "md:_share/a'b"])
+def test_non_share_url_attaches_nothing(tmp_path, monkeypatch, bad):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("MOTHERDUCK_TOKEN", "x")
+    monkeypatch.setattr(
+        dashboard_access, "connect_with_token", lambda: duckdb.connect()
+    )
+    result = runner.invoke(cli.app, ["dashboard-check", "--share-url", bad])
+    assert result.exit_code == 1
+    assert "not a share URL" in result.output
+    assert list(tmp_path.iterdir()) == []  # no stray database file
+    with pytest.raises(ValueError):  # and check_access itself refuses too
+        check_access(duckdb.connect(), bad)
+    assert list(tmp_path.iterdir()) == []

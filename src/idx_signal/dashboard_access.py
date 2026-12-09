@@ -60,6 +60,17 @@ def connect_with_token() -> duckdb.DuckDBPyConnection:
         ) from None
 
 
+NOT_A_SHARE_MESSAGE = (
+    "That is not a share URL (it must start with md:_share/). "
+    "Did you replace <SHARE_URL>?"
+)
+
+
+def is_share_url(url: str) -> bool:
+    """ATTACH would treat anything else as a local file path and create it."""
+    return url.startswith(_URL_PREFIX) and "'" not in url
+
+
 def create_share(con, grantee: str) -> str:
     """Create (or reuse) the dashboard share, grant READ, return its URL."""
     if not _GRANTEE.fullmatch(grantee):
@@ -117,6 +128,8 @@ def check_access(con, share_url: str, *, attach: bool = True) -> AccessReport:
     dashboard must never write.
     """
     if attach:
+        if not is_share_url(share_url):
+            raise ValueError(NOT_A_SHARE_MESSAGE)
         try:
             con.execute(f"ATTACH '{_quote(share_url)}' AS {ALIAS}")
         except duckdb.Error as error:

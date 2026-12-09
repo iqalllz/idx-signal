@@ -88,6 +88,8 @@ keep the quotes):
 MOTHERDUCK_TOKEN="$(security find-generic-password -s idx-signal-dashboard-token -w)" uv run idx dashboard-check --share-url '<SHARE_URL>'
 ```
 
+Replace the whole `<SHARE_URL>` text, including the `<` and `>`.
+
 Expected:
 
 ```
