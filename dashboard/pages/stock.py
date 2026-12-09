@@ -51,7 +51,10 @@ signals = data.run(queries.live_signals, ticker)
 # --- header ------------------------------------------------------------------
 
 st.title(ticker)
-st.caption(f"{company['name']} · {company['board']} board")
+header = str(company["name"])
+if not common.is_missing(company["board"]):
+    header += f" · {company['board']} board"
+st.caption(header)
 if common.is_true(company["is_special_monitoring"]):
     st.warning("Special monitoring board: never sends signals")
 if common.is_true(company["is_delisted"]):
@@ -98,9 +101,11 @@ else:
         prices, trades, signals, None if strategy == "All" else strategy
     )
     st.plotly_chart(figure, config=charts.CHART_CONFIG)
+    # The chart has no legend (it would crowd a phone), so this says it all.
     st.caption(
-        "Triangles up: entries, down: exits; backtest trades are out-of-sample"
-        " only. Green won, red lost, grey is still open."
+        "Triangles up are entries, triangles down are exits. Green won, red"
+        " lost, grey is still open. White outline: out-of-sample backtest"
+        " trades. Dark outline: Live signals. Tap a marker for its details."
     )
 
 # --- backtest record per strategy --------------------------------------------

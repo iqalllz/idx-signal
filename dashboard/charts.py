@@ -12,10 +12,15 @@ import plotly.graph_objects as go
 CHART_CONFIG = {"displayModeBar": False, "scrollZoom": True}
 
 # Green and red are what a trader expects; these two shades stay apart in the
-# common colour-blind types, and the legend names each outcome in words.
+# common colour-blind types, and the caption under the chart names each
+# outcome in words.
 WIN = "#2ca02c"
 LOSS = "#d62728"
 OPEN = "#9e9e9e"
+
+# The outline tells backtest trades from live signals (there is no legend).
+BACKTEST_OUTLINE = "white"
+LIVE_OUTLINE = "#212121"
 
 
 def _outcome_colour(net_return, closed: bool) -> str:
@@ -25,17 +30,20 @@ def _outcome_colour(net_return, closed: bool) -> str:
     return WIN if net_return > 0 else LOSS
 
 
-def _hover(day, price, strategy, net_return) -> str:
-    """The hover text: date, price, strategy, net return (the page shows the ticker)."""
+def _hover(what, day, price, strategy, net_return) -> str:
+    """The hover text: what the marker is, date, price, strategy, net return.
+
+    `what` is e.g. "Backtest entry"; the page already shows the ticker.
+    """
     # A date and a Timestamp both become YYYY-MM-DD.
     when = pd.Timestamp(day).strftime("%Y-%m-%d")
     cost = "n/a" if pd.isna(price) else f"{price:,.0f}"
     ret = "open" if pd.isna(net_return) else f"{net_return:+.1%}"
-    return f"{when}<br>price {cost}<br>{strategy}<br>net return {ret}"
+    return f"{what}<br>{when}<br>price {cost}<br>{strategy}<br>net return {ret}"
 
 
 def _markers(
-    rows: list[tuple], name: str, group: str, symbol: str, colour: str
+    rows: list[tuple], name: str, what: str, symbol: str, colour: str, outline: str
 ) -> go.Scatter:
     """One marker trace; rows are (date, price, strategy, net_return)."""
     return go.Scatter(
@@ -43,15 +51,13 @@ def _markers(
         y=[r[1] for r in rows],
         mode="markers",
         name=name,
-        legendgroup=group,
-        legendgrouptitle_text=group.capitalize(),
         marker={
             "symbol": symbol,
             "size": 11,
             "color": colour,
-            "line": {"width": 1, "color": "white"},
+            "line": {"width": 1.5, "color": outline},
         },
-        text=[_hover(r[0], r[1], r[2], r[3]) for r in rows],
+        text=[_hover(what, r[0], r[1], r[2], r[3]) for r in rows],
         hoverinfo="text",
     )
 
@@ -108,14 +114,14 @@ def price_chart(
         )
     )
 
-    for label, group, source in (
-        ("Backtest", "backtest", trades),
-        ("Live", "live", signals),
+    for label, outline, source in (
+        ("Backtest", BACKTEST_OUTLINE, trades),
+        ("Live", LIVE_OUTLINE, signals),
     ):
         entries, exits = _trade_rows(source, strategy)
-        # One trace per outcome colour, not one trace with a colour per point:
-        # a legend swatch can only show a trace's single colour, so splitting
-        # is what lets the legend say green = win, red = loss, grey = open.
+        # One trace per kind and outcome, each with a single colour and a name
+        # that says what it is ("Backtest entry (win)"): simpler to read and to
+        # test than one trace with a colour per point.
         for kind, rows, symbol in (
             ("entry", entries, "triangle-up"),
             ("exit", exits, "triangle-down"),
@@ -124,13 +130,16 @@ def price_chart(
                 part = [r for r in rows if r[4] == colour]
                 if part:
                     name = f"{label} {kind} ({outcome})"
-                    fig.add_trace(_markers(part, name, group, symbol, colour))
+                    what = f"{label} {kind}"
+                    fig.add_trace(_markers(part, name, what, symbol, colour, outline))
 
     fig.update_layout(
         height=380,
         dragmode="pan",
         margin={"l": 10, "r": 10, "t": 30, "b": 10},
-        legend={"orientation": "h", "y": -0.25},
+        # A legend with up to 12 entries would take a third of a phone
+        # screen; the caption under the chart explains the markers instead.
+        showlegend=False,
         xaxis_rangeslider_visible=False,
     )
     xaxis = {

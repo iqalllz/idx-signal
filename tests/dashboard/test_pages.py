@@ -223,6 +223,23 @@ def test_stock_special_monitoring_never_qualifies(fixture_db, tmp_path, monkeypa
     assert "Board history unknown" in page
 
 
+def test_stock_without_a_board(fixture_db, tmp_path, monkeypatch):
+    db = _copy(
+        fixture_db,
+        tmp_path,
+        "UPDATE marts.dim_company SET board = NULL WHERE ticker = 'AAAA'",
+    )
+    at = open_page(db, monkeypatch, "stock", ticker="AAAA")
+    # The header line is the company name alone, not "Alpha Tbk · None board".
+    assert at.caption[0].value == "Alpha Tbk"
+
+
+def test_stock_chart_caption_explains_the_markers(full_db, monkeypatch):
+    page = texts(open_page(full_db, monkeypatch, "stock", ticker="AAAA"))
+    for words in ("entries", "exits", "Green", "red", "grey", "outline", "Live"):
+        assert words in page, words
+
+
 def test_stock_board_history_known_has_no_caption(full_db, monkeypatch):
     at = open_page(full_db, monkeypatch, "stock", ticker="AAAA")
     assert "Board history unknown" not in texts(at)

@@ -60,8 +60,11 @@ def test_trace_types_and_counts():
     assert by_name["Backtest exit (loss)"].marker.symbol == "triangle-down"
     assert by_name["Live entry (open)"].marker.symbol == "triangle-up"
     assert not any(n.startswith("Live exit") for n in by_name)
-    assert by_name["Backtest entry (win)"].legendgroup == "backtest"
-    assert by_name["Live entry (open)"].legendgroup == "live"
+    # No legend on a phone: live markers differ by a dark outline instead
+    # (the page's caption says so).
+    assert by_name["Backtest entry (win)"].marker.line.color == charts.BACKTEST_OUTLINE
+    assert by_name["Live entry (open)"].marker.line.color == charts.LIVE_OUTLINE
+    assert charts.BACKTEST_OUTLINE != charts.LIVE_OUTLINE
 
 
 def test_candles_skip_days_without_trade():
@@ -145,8 +148,10 @@ def test_empty_or_malformed_prices_give_empty_figure():
 
 
 def test_hover_formats_timestamp_and_missing_price():
-    text = charts._hover(pd.Timestamp("2025-03-03 00:00"), None, "ma_cross", None)
-    assert text.startswith("2025-03-03<br>") and "price n/a" in text
+    text = charts._hover(
+        "Live entry", pd.Timestamp("2025-03-03 00:00"), None, "ma_cross", None
+    )
+    assert text.startswith("Live entry<br>2025-03-03<br>") and "price n/a" in text
 
 
 def test_strategy_filter_drops_other_strategies():
@@ -174,7 +179,8 @@ def test_layout_height_dragmode_range_and_weekends():
     start, end = fig.layout.xaxis.range
     assert str(end)[:10] == "2026-12-03"
     assert str(start)[:10] == "2025-12-03"
-    assert fig.layout.legend.orientation == "h"
+    # The legend would take a third of a phone screen; the caption explains.
+    assert fig.layout.showlegend is False
 
 
 def test_hover_text_has_date_price_strategy_return():
@@ -182,6 +188,7 @@ def test_hover_text_has_date_price_strategy_return():
     text = {t.name: t for t in marker_traces(fig)}["Backtest entry (win)"].text[0]
     assert "2025-03-03" in text and "100" in text
     assert "ma_cross" in text and "+10.0%" in text
+    assert text.startswith("Backtest entry")  # which marker it is, in words
 
 
 def test_live_vs_backtest_chart_grouped_bars():
