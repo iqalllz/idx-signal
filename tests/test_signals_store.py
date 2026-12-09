@@ -206,3 +206,50 @@ def test_write_positions_with_types_keeps_all_null_dates_as_dates(con):
     )
     assert types["entry_date"] == "DATE"
     assert types["shares"] == "BIGINT"
+
+
+def test_write_snapshot_refuses_new_data_end_before_a_sent_digest(con):
+    # No snapshot for 4 Dec exists yet, but the digest for 8 Dec was already
+    # sent: a snapshot dated 4 Dec would claim days that digest covered.
+    write(con, snapshot(), "run-1")
+    store.record_digest(con, date(2026, 12, 8), decisions(), "text", 1, False)
+    assert write(con, snapshot(date(2026, 12, 4)), "run-2") is False
+    assert set(store.read_snapshots(con).data_end) == {pd.Timestamp(D)}
+    assert list(store.read_snapshot_runs(con).run_id) == ["run-1"]
+    # A later data_end is still fine.
+    assert write(con, snapshot(date(2026, 12, 9)), "run-3") is True
+
+
+def test_write_snapshot_records_the_run_even_when_empty(con):
+    write(con, snapshot(tickers=("AAAA", "BBBB")), "run-1")
+    con.execute("BEGIN TRANSACTION")
+    later = date(2026, 12, 9)
+    store.write_snapshot(con, snapshot(later).iloc[0:0], "run-2", data_end=later)
+    con.execute("COMMIT")
+    runs = store.read_snapshot_runs(con)
+    assert list(runs.columns) == list(store.SNAPSHOT_RUNS)
+    assert [d.date() for d in runs.data_end] == [D, later]
+    assert list(runs.run_id) == ["run-1", "run-2"]
+    assert list(runs.pairs) == [2, 0]
+
+
+def test_write_snapshot_replaces_its_run_row(con):
+    write(con, snapshot(tickers=("AAAA", "BBBB")), "run-1")
+    write(con, snapshot(tickers=("CCCC",)), "run-2")
+    runs = store.read_snapshot_runs(con)
+    assert (list(runs.run_id), list(runs.pairs)) == (["run-2"], [1])
+
+
+def test_read_snapshot_runs_falls_back_to_snapshot_rows(con):
+    # Snapshots written before snapshot_runs existed: their data_ends still
+    # count as runs.
+    write(con, snapshot(tickers=("AAAA", "BBBB")), "run-1")
+    con.execute(f"DELETE FROM {store.SCHEMA}.snapshot_runs")
+    runs = store.read_snapshot_runs(con)
+    assert [d.date() for d in runs.data_end] == [D]
+    assert (list(runs.run_id), list(runs.pairs)) == (["run-1"], [2])
+
+
+def test_read_snapshot_runs_on_empty_db_has_the_columns(con):
+    runs = store.read_snapshot_runs(con)
+    assert runs.empty and list(runs.columns) == list(store.SNAPSHOT_RUNS)

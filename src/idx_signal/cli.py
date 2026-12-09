@@ -372,6 +372,14 @@ def _connect_target(target: str):
         raise typer.Exit(code=1) from None
 
 
+def _snapshot_refused(data_end) -> str:
+    """Why write_snapshot wrote nothing (see its docstring)."""
+    return (
+        f"Snapshot for {data_end} not written: a digest after that day was "
+        "already sent."
+    )
+
+
 @app.command("backtest")
 def backtest(
     target: Annotated[
@@ -420,7 +428,7 @@ def backtest(
     # Built before connecting: the snapshot is written in the same
     # transaction as the backtest tables, so both change or neither does.
     snapshot = build_snapshot(result.trades, result.fold_params, companies, data_end)
-    kept = []  # one entry if write_snapshot refused (digests already used it)
+    kept = []  # one entry if write_snapshot refused (a later digest was sent)
 
     def write_the_snapshot(connection, run_id):
         if not write_snapshot(connection, snapshot, run_id, data_end=data_end):
@@ -443,7 +451,7 @@ def backtest(
         con.close()  # dbt opens the same database next
 
     if kept:
-        typer.echo(f"Snapshot for {data_end} kept: digests already used it.")
+        typer.echo(_snapshot_refused(data_end))
 
     try:
         ensure_packages()
@@ -541,7 +549,7 @@ def signals_snapshot(
     if written:
         typer.echo(f"Snapshot for {data_end}: {len(snapshot)} pairs.")
     else:
-        typer.echo(f"Snapshot for {data_end} kept: digests already used it.")
+        typer.echo(_snapshot_refused(data_end))
 
 
 def _public_line(line: str) -> None:

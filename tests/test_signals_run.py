@@ -606,3 +606,23 @@ def test_cli_unexpected_error_hides_its_text(dev_wh, monkeypatch):
         "idx signals failed (ValueError); see the traceback-free log above."
     )
     assert "AAAA" not in result.output
+
+
+def test_empty_newer_snapshot_stops_new_entries_but_not_exits(wh):
+    # A backtest on day 25's data qualified no pair: an empty snapshot. The
+    # day-28 spike is no longer any snapshot's entry, while the day-24
+    # position (opened under the first snapshot) still exits on day 27.
+    con = duckdb.connect(str(wh))
+    empty = _snapshot().iloc[0:0]
+    store.write_snapshot(con, empty, "run-2", data_end=DAYS[25])
+    con.close()
+    sender = FakeSender()
+    r = run(wh, sender=sender)
+    got = decisions(wh)
+    assert [(d.date(), k) for d, k in zip(got.trading_date, got.kind, strict=True)] == [
+        (DAYS[24], "entry"),
+        (DAYS[27], "exit"),
+    ]
+    assert (r.new_entries, r.exits, r.open_positions) == (1, 1, 0)
+    # From day 26 on, the digest names the empty snapshot as the one in force.
+    assert "Snapshot: Mon 23 Nov 2026" in "\n".join(sender.calls[-1])

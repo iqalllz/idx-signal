@@ -107,21 +107,29 @@ def replay(
     delisted: set[str],
     rules: Rules,
     data_end: date,
+    *,
+    snapshot_ends: list[date] | None = None,
 ) -> pd.DataFrame:
     """One row per entry signal of every snapshot pair (see POSITION_COLUMNS).
 
     `prices` may be cut at an earlier day by the caller (catch-up replays "as
     of" day d); `data_end` is then that day. `digested` holds the trading days
     whose digest was sent; their flags come from `decisions`.
+    `snapshot_ends` is the data_end of every snapshot run, empty ones
+    included (signals.snapshot_runs); default: the data_ends in `snapshots`.
     """
     if snapshots.empty:
         return pd.DataFrame(columns=POSITION_COLUMNS)
     prices = ensure_python_dates(prices)
     snapshots = snapshots.assign(data_end=snapshots["data_end"].map(as_date))
 
-    # A snapshot's window ends where the next snapshot of ANY pair begins, so
-    # a pair dropped by a newer snapshot gets no new entries.
-    ends = sorted(set(snapshots["data_end"]))
+    # A snapshot's window ends where the next snapshot run begins, whatever
+    # pairs that run holds: a pair dropped by a newer snapshot gets no new
+    # entries, and a newer snapshot with no pairs at all stops every entry.
+    # (The union also keeps every snapshot row's own data_end in the list.)
+    ends = sorted(
+        set(snapshots["data_end"]) | {as_date(d) for d in snapshot_ends or []}
+    )
     next_end = dict(zip(ends, [*ends[1:], None], strict=True))
     logged = _logged_days(decisions)
 

@@ -140,18 +140,30 @@ to compute an "effective from" date from, so we store `data_end` and apply the
 rule when reading.
 
 `write_snapshot` replaces a snapshot with the same `data_end` (a re-run on the
-same data) **unless a digest dated after it exists**: then it keeps the old
-rows and says why, and the backtest's own results are still written. The
-backtest writes its snapshot in the same transaction as its results (a
-`before_commit` hook in `backtest/store.py`).
+same data) **unless a digest dated after that `data_end` exists**: then it
+writes nothing and says why, and the backtest's own results are still
+written. The same refusal covers a *new* `data_end` older than a sent digest:
+that snapshot would own days the digest already covered. The backtest writes
+its snapshot in the same transaction as its results (a `before_commit` hook
+in `backtest/store.py`).
+
+Each write also adds one row to `signals.snapshot_runs` (data_end, run id,
+time, number of pairs), **even when no pair qualified**. The replay takes
+its windows from these runs, not from the snapshot rows: an empty newer
+snapshot has no rows, yet it must still end the older snapshot's window
+(otherwise the older list would keep opening positions forever). Positions
+the older snapshot already opened still exit under its rule. For snapshots
+written before this table existed, `read_snapshot_runs` falls back to the
+`data_end`s found in the snapshot rows.
 
 `idx signals-snapshot` is the one-off bootstrap (and a repair tool): it builds
 a snapshot from the backtest already stored. Signals are not backfilled before
 go-live: earlier days are already the backtest's out-of-sample record.
 
-Tables in the `signals` schema: `snapshots` (append-only), `decisions`
-(append-only), `digests` (one row per digest, with its text, for `--resend`),
-and `positions` (derived, replaced in full each run).
+Tables in the `signals` schema: `snapshots` and `snapshot_runs`
+(append-only), `decisions` (append-only), `digests` (one row per digest, with
+its text, for `--resend`), and `positions` (derived, replaced in full each
+run).
 
 ### `replay.py` (recompute, but freeze what was said)
 
@@ -199,7 +211,7 @@ How one pair is replayed (`_replay_pair`), for each snapshot oldest first:
    history (flags on day t only use data up to t, the phase 4 look-ahead test
    guarantees it), then overwrite digested days with the log.
 2. **Mask entries to the snapshot's window** (from its first signal day up to
-   the next snapshot's). **Exits are not masked**: a position exits under the
+   the next snapshot run's, empty or not). **Exits are not masked**: a position exits under the
    rule and time stop of the snapshot that opened it, even after a newer
    snapshot changed the parameters or dropped the pair.
 3. **One position per pair across snapshots**: also mask entries before the
@@ -254,7 +266,7 @@ either. A test checks that no token appears in any error or log output.
 then:
 
 1. Freshness check (above): weekend/holiday returns quietly, stale fails.
-2. **Pending days**: trading days after the first snapshot's `data_end` and
+2. **Pending days**: trading days after the first snapshot run's `data_end` and
    after the last sent digest. Normally just today. After a missed evening,
    every day since, oldest first.
 3. For each pending day d: replay "as of d" (prices cut at d, snapshots with

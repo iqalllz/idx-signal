@@ -466,3 +466,23 @@ def test_rule_exit_is_logged_and_frozen(rules):
     (closed,) = out.itertuples()
     assert closed.status == "closed" and closed.exit_reason == "signal"
     assert closed.exit_date == DATES[9]
+
+
+def test_empty_newer_snapshot_ends_the_older_window(rules):
+    # S2 (row 8) qualified no pair at all, so it has no rows; only its run
+    # says it exists. AAAA gets no entries after row 8 (row 15 is ignored),
+    # but the position S1 opened (signal row 4) still exits on row 13.
+    frame = make_frame(entries=[4, 15], exits=[12])
+    out = replay(
+        {"AAAA": frame},
+        snapshots(snap(DATES[2])),
+        NO_DECISIONS,
+        set(),
+        set(),
+        rules,
+        frame.date.iloc[-1],
+        snapshot_ends=[DATES[2], DATES[8]],
+    )
+    (row,) = out.itertuples()
+    assert row.signal_date == DATES[4]
+    assert row.status == "closed" and row.exit_date == DATES[13]

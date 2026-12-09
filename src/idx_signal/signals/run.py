@@ -5,8 +5,8 @@ One run does, in order:
      close the connection: sending can take a while.
   2. Check today's prices are there. Weekend or holiday: nothing to do.
      A weekday with no prices: fail, so the alert step fires.
-  3. Work out the pending days: trading days after the first snapshot and
-     after the last sent digest. Normally that is just today; after a missed
+  3. Work out the pending days: trading days after the first snapshot run
+     (signals.snapshot_runs) and after the last sent digest. Normally that is just today; after a missed
      evening it is every day since, oldest first.
      A missed weekday run is caught up on the next trading day (weekend
      runs are quiet), with that digest marked LATE.
@@ -81,6 +81,8 @@ class _Inputs:
     trading_days: list[date]
     delisted: set[str]
     snapshots: pd.DataFrame
+    # data_end of every snapshot run, oldest first, empty snapshots included.
+    snapshot_ends: list[date]
     decisions: pd.DataFrame
     sent_days: set[date]
 
@@ -116,10 +118,10 @@ def run_signals(
         return RunSummary(status="quiet", note=freshness.note)
     if freshness.status == "stale":
         raise SignalsFailed(freshness.note)
-    if data.snapshots.empty:
+    if not data.snapshot_ends:
         raise SignalsFailed("no snapshot: run idx signals-snapshot")
 
-    first_snapshot = min(data.snapshots["data_end"])
+    first_snapshot = data.snapshot_ends[0]
     last_sent = max(data.sent_days, default=None)
     pending = [
         d
@@ -137,8 +139,16 @@ def run_signals(
         prices_d = _cut(data.prices, day)
         # Only what was known on day d: snapshots made before it.
         snapshots_d = data.snapshots[data.snapshots["data_end"] < day]
+        ends_d = [end for end in data.snapshot_ends if end < day]
         positions = replay(
-            prices_d, snapshots_d, decisions, digested, data.delisted, rules, day
+            prices_d,
+            snapshots_d,
+            decisions,
+            digested,
+            data.delisted,
+            rules,
+            day,
+            snapshot_ends=ends_d,
         )
         # Older than the newest trading day: tonight's run is catching up, so
         # the next open (when the entry was meant to be bought) has passed.
@@ -148,7 +158,7 @@ def run_signals(
             positions,
             prices_d,
             since=since,
-            snapshot_date=max(snapshots_d["data_end"]),
+            snapshot_date=ends_d[-1],
             late=late,
             entry_open_passed=late,
         )
@@ -203,6 +213,7 @@ def run_signals(
         data.delisted,
         rules,
         latest,
+        snapshot_ends=data.snapshot_ends,
     )
     con = con_factory()
     try:
@@ -278,6 +289,7 @@ def _read_inputs(con_factory, today: date) -> _Inputs:
         ihsg = load_ihsg(con)
         companies = load_companies(con)
         snapshots = store.read_snapshots(con)
+        snapshot_runs = store.read_snapshot_runs(con)
         decisions = store.read_decisions(con)
         digests = store.read_digests(con)
     finally:
@@ -289,6 +301,7 @@ def _read_inputs(con_factory, today: date) -> _Inputs:
         trading_days=sorted(d for d in ihsg["date"] if d <= today),
         delisted=set(companies.loc[companies["is_delisted"], "ticker"]),
         snapshots=snapshots,
+        snapshot_ends=[as_date(d) for d in snapshot_runs["data_end"]],
         decisions=decisions,
         sent_days={as_date(d) for d in digests["trading_date"]},
     )

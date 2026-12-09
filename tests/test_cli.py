@@ -628,4 +628,7 @@ def test_backtest_reports_kept_snapshot_without_tickers(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "write_snapshot", lambda *a, **kw: False)
     result = runner.invoke(cli.app, ["backtest"])
     assert result.exit_code == 0, result.output
-    assert "Snapshot for 2026-01-15 kept: digests already used it." in result.output
+    assert (
+        "Snapshot for 2026-01-15 not written: a digest after that day was already "
+        "sent." in result.output
+    )

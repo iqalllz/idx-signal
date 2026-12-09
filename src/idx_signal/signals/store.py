@@ -1,12 +1,17 @@
 """The warehouse schema `signals`: what the daily digest knew and said.
 
-    signals.snapshots  qualified pairs per backtest data_end (append-only;
-                       one data_end may be replaced while no digest used it)
-    signals.decisions  every entry/exit flag a digest sent, frozen at send time
-    signals.digests    the exact text of each digest, for `--resend`
-    signals.positions  open and recently closed positions; replaced in full
-                       (its columns belong to the position tracker, so it is
-                       created from the frame it is given, not listed here)
+    signals.snapshots      qualified pairs per backtest data_end (append-only;
+                           one data_end may be replaced while no digest used it)
+    signals.snapshot_runs  one row per snapshot written, even an empty one
+                           (no pair qualified): it still ends the window of
+                           the snapshot before it
+    signals.decisions      every entry and rule-exit flag a digest sent,
+                           frozen at send time
+    signals.digests        the exact text of each digest, for `--resend`
+    signals.positions      open and recently closed positions; replaced in
+                           full (its columns belong to the position tracker,
+                           so it is created from the frame it is given, not
+                           listed here)
 
 Like backtest/store.py, the column lists below are the only place that names
 columns and types; CREATE TABLE and INSERT are both generated from them.
@@ -32,11 +37,17 @@ SNAPSHOTS = {
     "win_rate": "DOUBLE",
     "mean_net": "DOUBLE",
 }
+SNAPSHOT_RUNS = {
+    "data_end": "DATE",
+    "run_id": "VARCHAR",
+    "created_at": "TIMESTAMP",
+    "pairs": "INTEGER",  # rows written to signals.snapshots; may be 0
+}
 DECISIONS = {
     "trading_date": "DATE",
     "strategy": "VARCHAR",
     "ticker": "VARCHAR",
-    "kind": "VARCHAR",  # 'entry' or 'exit'
+    "kind": "VARCHAR",  # 'entry' or 'exit' (rule exits only, not time stops)
     "snapshot_data_end": "DATE",
     "logged_at": "TIMESTAMP",
 }
@@ -47,7 +58,12 @@ DIGESTS = {
     "late": "BOOLEAN",
     "text": "VARCHAR",  # exactly what was sent
 }
-TABLES = {"snapshots": SNAPSHOTS, "decisions": DECISIONS, "digests": DIGESTS}
+TABLES = {
+    "snapshots": SNAPSHOTS,
+    "snapshot_runs": SNAPSHOT_RUNS,
+    "decisions": DECISIONS,
+    "digests": DIGESTS,
+}
 
 
 def _now() -> datetime:
@@ -55,7 +71,7 @@ def _now() -> datetime:
 
 
 def ensure_tables(con: duckdb.DuckDBPyConnection) -> None:
-    """Create the schema and the three append-only tables if missing.
+    """Create the schema and the append-only tables if missing.
 
     Safe inside an open transaction: CREATE ... IF NOT EXISTS is ordinary DDL
     in DuckDB, and it rolls back with everything else.
@@ -98,17 +114,22 @@ def write_snapshot(
     *,
     data_end: date | None = None,
 ) -> bool:
-    """Store `snapshot`; False (and nothing written) if a digest already used it.
+    """Store `snapshot` and its run row; False (nothing written) if too late.
 
     Runs inside the caller's transaction: no BEGIN/COMMIT here, so a backtest
     can write its tables and its snapshot as one unit.
 
-    A snapshot with the same data_end is replaced (a re-run on the same data),
-    except once a digest for a later day exists: that digest was built from
-    the old rows, and they must stay as the record of what it knew.
+    Refused once a digest for a day after `data_end` was sent. That digest
+    was built without this snapshot; writing it now would rewrite the past,
+    whether it replaces older rows of the same data_end or is a new one
+    (it would own days the digest already covered). Otherwise a snapshot
+    with the same data_end is replaced (a re-run on the same data).
 
-    `data_end` is read from the rows; pass it when the snapshot may be empty
-    (a run where nothing qualified still replaces the older rows).
+    The run row (signals.snapshot_runs) is written even for an empty
+    snapshot: a newer run where nothing qualified still ends the window of
+    the snapshot before it, so that one stops opening positions.
+
+    `data_end` is read from the rows; pass it when the snapshot may be empty.
     """
     ensure_tables(con)
     if data_end is None:
@@ -116,17 +137,18 @@ def write_snapshot(
             raise ValueError("an empty snapshot needs an explicit data_end")
         data_end = snapshot["data_end"].iloc[0]
 
-    exists = con.execute(
-        f"SELECT count(*) FROM {SCHEMA}.snapshots WHERE data_end = ?", [data_end]
-    ).fetchone()[0]
     used = con.execute(
         f"SELECT count(*) FROM {SCHEMA}.digests WHERE trading_date > ?", [data_end]
     ).fetchone()[0]
-    if exists and used:
+    if used:
         return False
 
-    con.execute(f"DELETE FROM {SCHEMA}.snapshots WHERE data_end = ?", [data_end])
-    _insert(con, "snapshots", snapshot, {"run_id": run_id, "created_at": _now()})
+    now = _now()
+    for table in ("snapshots", "snapshot_runs"):
+        con.execute(f"DELETE FROM {SCHEMA}.{table} WHERE data_end = ?", [data_end])
+    _insert(con, "snapshots", snapshot, {"run_id": run_id, "created_at": now})
+    run = pd.DataFrame({"data_end": [data_end], "pairs": [len(snapshot)]})
+    _insert(con, "snapshot_runs", run, {"run_id": run_id, "created_at": now})
     return True
 
 
@@ -205,6 +227,26 @@ def _read(con: duckdb.DuckDBPyConnection, table: str) -> pd.DataFrame:
 
 def read_snapshots(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     return _read(con, "snapshots")
+
+
+def read_snapshot_runs(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
+    """Every snapshot run, oldest first (columns of SNAPSHOT_RUNS).
+
+    Snapshots written before snapshot_runs existed have no run row; their
+    data_end still counts, read from the snapshot rows themselves.
+    """
+    ensure_tables(con)
+    return con.execute(
+        f"""
+        SELECT data_end, run_id, created_at, pairs FROM {SCHEMA}.snapshot_runs
+        UNION ALL
+        SELECT data_end, min(run_id), min(created_at), count(*)::INTEGER
+        FROM {SCHEMA}.snapshots
+        WHERE data_end NOT IN (SELECT data_end FROM {SCHEMA}.snapshot_runs)
+        GROUP BY data_end
+        ORDER BY data_end
+        """
+    ).df()
 
 
 def read_decisions(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
