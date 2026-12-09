@@ -31,16 +31,37 @@ def _connect_local(path: str) -> duckdb.DuckDBPyConnection:
     return con
 
 
+class CloudConnectError(Exception):
+    """Which step of the cloud connection failed, and the error's class name.
+
+    Only these two words are shown on the page: never the driver's text,
+    which can contain the share URL.
+    """
+
+    def __init__(self, step: str, error: Exception):
+        super().__init__(f"{step}: {type(error).__name__}")
+        self.step = step
+        self.kind = type(error).__name__
+
+
 def _connect_cloud() -> duckdb.DuckDBPyConnection:
-    share_url = st.secrets["share_url"]
+    try:
+        share_url = st.secrets["share_url"]
+        token = st.secrets["motherduck_token"]
+    except (KeyError, StreamlitSecretNotFoundError) as error:
+        raise CloudConnectError("reading secrets", error) from None
     # The URL goes into SQL text (ATTACH takes no parameters), so only accept
     # the exact shape of a MotherDuck share.
     if not share_url.startswith("md:_share/") or "'" in share_url:
-        raise duckdb.Error("share_url is not a MotherDuck share")
-    con = duckdb.connect(
-        "md:", config={"motherduck_token": st.secrets["motherduck_token"]}
-    )
-    con.execute(f"ATTACH '{share_url}' AS idx")
+        raise CloudConnectError("checking share_url", ValueError())
+    try:
+        con = duckdb.connect("md:", config={"motherduck_token": token})
+    except duckdb.Error as error:
+        raise CloudConnectError("signing in to MotherDuck", error) from None
+    try:
+        con.execute(f"ATTACH '{share_url}' AS idx")
+    except duckdb.Error as error:
+        raise CloudConnectError("attaching the share", error) from None
     return con
 
 
@@ -52,14 +73,17 @@ def connect() -> duckdb.DuckDBPyConnection:
         if local_path:
             return _connect_local(local_path)
         return _connect_cloud()
-    except (duckdb.Error, KeyError, StreamlitSecretNotFoundError):
-        # KeyError / StreamlitSecretNotFoundError: a secret is missing (cloud).
-        if local_path:
-            # Local only: the path is the owner's own, so it is safe to show.
-            st.error(f"Cannot open the local database: {local_path}")
-        else:
-            # Never show driver text: it can contain the share URL.
-            st.error("Cannot reach the data right now.")
+    except duckdb.Error:
+        # Local only: the path is the owner's own, so it is safe to show.
+        st.error(f"Cannot open the local database: {local_path}")
+        st.stop()
+    except CloudConnectError as error:
+        # The step and the error's class name help the owner fix the setup
+        # (see docs/setup/dashboard.md, Troubleshooting); the driver's text
+        # is never shown because it can contain the share URL.
+        st.error(
+            f"Cannot reach the data right now ({error.step} failed: {error.kind})."
+        )
         st.stop()
 
 

@@ -112,7 +112,21 @@ def test_each_run_sees_its_own_database(tmp_path, fixture_db, monkeypatch):
     assert "dim_company" not in tables_seen(other)
 
 
-def test_missing_secrets_show_generic_error(monkeypatch):
+def test_missing_secrets_show_step_not_details(monkeypatch):
     monkeypatch.delenv("IDX_DASHBOARD_DB", raising=False)
     at = AppTest.from_file(str(DASHBOARD / "pages" / "today.py")).run()
-    assert [e.value for e in at.error] == ["Cannot reach the data right now."]
+    # The step and the error's class name only: enough to fix the setup,
+    # never a secret or the driver's text.
+    [message] = [e.value for e in at.error]
+    assert message.startswith("Cannot reach the data right now (reading secrets")
+
+
+def test_bad_share_url_names_the_step(monkeypatch):
+    monkeypatch.delenv("IDX_DASHBOARD_DB", raising=False)
+    at = AppTest.from_file(str(DASHBOARD / "pages" / "today.py"))
+    at.secrets["motherduck_token"] = "not-a-real-token"
+    at.secrets["share_url"] = "<SHARE_URL>"
+    at.run()
+    [message] = [e.value for e in at.error]
+    assert "checking share_url failed" in message
+    assert "not-a-real-token" not in message
