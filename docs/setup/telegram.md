@@ -296,8 +296,10 @@ recompute anything. Without `--send` on `dev` it prints the stored text.
   uv run idx signals --target prod --date <MISSED_DAY>
   ```
 
-  (`<MISSED_DAY>` as YYYY-MM-DD.) Or do nothing: the next trading evening
-  catches the missed day up as a LATE digest.
+  (`<MISSED_DAY>` as YYYY-MM-DD.) Run this **before 09:00 Jakarta time**:
+  with `--date` the digest is not marked LATE, so after the open its "buy at
+  the next open" lines would already be stale. Or do nothing: the next
+  trading evening catches the missed day up as a LATE digest.
 - **Telegram rejected the messages with HTTP 400 after working before.** A
   group that Telegram upgrades to a "supergroup" (it can happen when you
   change some group settings, or as it grows) gets a **new chat id**, and
