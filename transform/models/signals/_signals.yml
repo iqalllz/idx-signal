@@ -49,4 +49,7 @@ models:
       - name: days_held
         description: >
           Closed: holding_days. Open or exit_signalled: trading days after the
-          entry day up to the latest trading day. NULL otherwise.
+          entry day up to the latest trading day. NULL otherwise. The two
+          count differently: closed rows use the engine's holding_days (rows
+          of the stock's own price history), open rows use market days
+          (dim_date), so a stock with missing days can show a jump at close.

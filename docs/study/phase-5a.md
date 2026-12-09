@@ -297,7 +297,7 @@ so. Sent-once is otherwise enforced by `digests` (a rerun sends nothing).
 `--resend` sends the stored text of a day again, re-splitting it; it
 recomputes nothing and logs nothing.
 
-**Public output is counts only.** The summary line ("Signals: 1 digests sent,
+**Public output is counts only.** The summary line ("Signals: 1 digest sent,
 N new entries, ...") goes to the Actions log and summary; the repo may become
 public. Unexpected errors print only their class name, because a database or
 HTTP error text can carry tickers or secrets.
@@ -309,10 +309,14 @@ A new step "Send signals" after the pipeline step, in the same job (so the
 pipeline step passed, so a digest is never built from half-updated data. It is
 the only step that has both the MotherDuck token and the Telegram secrets.
 
-The **alert** step runs `if: failure()`, has only the Telegram secrets, and
-runs `idx alert --reason ...`. The reason is picked from the step outcomes
+The **alert** step runs `if: failure() || cancelled()`, has only the Telegram
+secrets, and runs `idx alert --reason ...`. `cancelled()` matters because a
+job that hits its 45-minute timeout is *cancelled*, not failed; without it a
+timeout would pass in silence. The reason is picked from the step outcomes
 (passed through `env`, compared as fixed strings, never pasted into the
-script): "price update or data checks", "signal step" or "setup". It needs no
+script): "price update or data checks", "signal step", "job timed out or was
+cancelled" or "setup". A test runs that script with a fake `uv` for each
+combination of outcomes. It needs no
 warehouse access, and always exits 0 so a Telegram outage cannot hide the real
 failure; the job still fails and GitHub emails you too. The text says "Today's
 digest may be missing or incomplete" rather than "no digest": the failing step
@@ -341,7 +345,7 @@ decides nothing about fills.
 | Estimate liquidity at the close | Wait for the open | The evening digest is the product; the open is unknown |
 | Send, then log | Log, then send | Duplicate beats a logged digest nobody got |
 | Digest every trading day | Digest only on signals | Silence must mean failure |
-| Alert as its own `if: failure()` step | Alert from inside the failing code | Covers every failure, including a crash before our code runs |
+| Alert as its own `if: failure() \|\| cancelled()` step | Alert from inside the failing code | Covers every failure, including a crash before our code runs |
 | Plain `requests` | A Telegram library | One endpoint; no extra dependency; full control of what an error shows |
 | Python-built snapshot | dbt `may_signal` mart | `may_signal` is computed after the backtest's write; it cannot be read inside that transaction |
 
@@ -451,7 +455,7 @@ the token is stored through a hidden prompt into the Keychain and piped to
 
 **9. Why a separate alert step and not an alert inside the signal code?**
 Failures can happen before our code runs (install, fetch, dbt). A step with
-`if: failure()` covers all of them, and it needs only the Telegram secrets, not
+`if: failure() || cancelled()` covers all of them, timeouts included, and it needs only the Telegram secrets, not
 the warehouse token. It always exits 0 so a Telegram outage cannot mask the
 original failure, and its wording says the digest "may be missing or
 incomplete" because the failing step can come after the send.

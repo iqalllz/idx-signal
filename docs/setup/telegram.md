@@ -272,6 +272,9 @@ recompute anything. Without `--send` on `dev` it prints the stored text.
   run on the GitHub Actions tab and read the "Send signals" step log. It shows
   a short reason without tickers or tokens (for example "no prices for
   <date>" or "Telegram rejected message 1 of 2 (HTTP 400)").
+- **The alert says "job timed out or was cancelled".** The job ran past its
+  45-minute limit (or someone cancelled it). Open the run to see which step
+  was running; the digest may or may not have gone out.
 - **The alert says "price update or data checks".** The earlier daily step
   failed; see `docs/study/phase-3.md`. No digest was attempted.
 - **No message at all (no digest, no alert) on a trading evening.** Check that

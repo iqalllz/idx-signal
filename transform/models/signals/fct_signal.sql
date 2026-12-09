@@ -8,8 +8,9 @@
 -- exit_signalled -> latest adjusted close / adjusted open on the entry day - 1,
 -- a gross ratio: fees are NOT deducted until the position closes. signalled
 -- and not_filled have no entry, so NULL.
--- days_held: closed -> holding_days from the engine; open / exit_signalled ->
--- trading days after the entry day up to the latest trading day; else NULL.
+-- days_held: closed -> holding_days from the engine (rows of the stock's own
+-- price history); open / exit_signalled -> market trading days (dim_date)
+-- after the entry day up to the latest trading day; else NULL.
 -- Empty signals.positions gives an empty table (every join is a left join).
 
 with latest_price as (
