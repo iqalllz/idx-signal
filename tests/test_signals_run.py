@@ -677,3 +677,58 @@ def test_summary_line_says_digest_or_digests():
     assert summary_line(two).startswith("Signals: 2 digests sent, ")
     printed = run_module.RunSummary(status="printed", digests_printed=1)
     assert summary_line(printed).startswith("Signals: 1 digest printed (not sent), ")
+
+
+# --- dashboard deep links ---------------------------------------------------
+
+
+def test_run_signals_passes_dashboard_url_into_the_digest(wh):
+    sender = FakeSender()
+    run_signals(
+        factory(wh),
+        today=DAYS[-1],
+        send=True,
+        sender=sender,
+        target="dev",
+        dbt=FakeDbt(),
+        dashboard_url="https://dash.example.app",
+    )
+    text = "\n".join("\n".join(c) for c in sender.calls)  # every day's digest
+    assert 'href="https://dash.example.app/stock?ticker=AAAA&amp;strategy=' in text
+    # The stored text is what was sent, links included (--resend reuses it).
+    stored = digests(wh)["text"].tolist()
+    assert stored == ["\n".join(c) for c in sender.calls]
+
+
+def test_run_signals_without_dashboard_url_has_no_links(wh):
+    sender = FakeSender()
+    run(wh, sender=sender)
+    assert all("<a href" not in "\n".join(c) for c in sender.calls)
+
+
+def test_cli_dashboard_url_env_adds_links(dev_wh, monkeypatch):
+    monkeypatch.setenv("DASHBOARD_URL", "https://dash.example.app/")
+    result = runner.invoke(cli.app, ["signals"])
+    assert result.exit_code == 0, result.output
+    assert 'href="https://dash.example.app/stock?ticker=AAAA' in result.output
+    assert "DASHBOARD_URL ignored" not in result.output
+
+
+@pytest.mark.parametrize("value", ["", "   "])
+def test_cli_blank_dashboard_url_is_unset_without_warning(dev_wh, monkeypatch, value):
+    monkeypatch.setenv("DASHBOARD_URL", value)
+    result = runner.invoke(cli.app, ["signals"])
+    assert result.exit_code == 0, result.output
+    assert "<a href" not in result.output
+    assert "DASHBOARD_URL ignored" not in result.output
+
+
+@pytest.mark.parametrize(
+    "value", ["dash.example.app", "javascript:alert(1)", "http://x.app", "ftp://x"]
+)
+def test_cli_bad_dashboard_url_is_ignored_with_one_warning(dev_wh, monkeypatch, value):
+    monkeypatch.setenv("DASHBOARD_URL", value)
+    result = runner.invoke(cli.app, ["signals"])
+    assert result.exit_code == 0, result.output
+    assert "<a href" not in result.output
+    assert result.output.count("DASHBOARD_URL ignored: must start with https://") == 1

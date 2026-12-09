@@ -590,6 +590,21 @@ def _print_messages(messages: list[str]) -> int:
     return len(messages)
 
 
+def _dashboard_url_from_env() -> str | None:
+    """$DASHBOARD_URL for the digest links: None when unset, blank or not https.
+
+    The URL is not a secret (it is a link in a private chat), so the warning
+    for a bad value may name it; it never carries credentials.
+    """
+    value = os.environ.get("DASHBOARD_URL", "").strip()
+    if not value:
+        return None
+    if not value.lower().startswith("https://"):
+        typer.echo("DASHBOARD_URL ignored: must start with https://")
+        return None
+    return value
+
+
 @app.command("signals")
 def signals(
     target: Annotated[
@@ -644,7 +659,12 @@ def signals(
                 typer.echo(f"Printed the stored digest for {today} ({count} messages)")
             return
         result = run_signals(
-            connect, today=today, send=send, sender=sender, target=target
+            connect,
+            today=today,
+            send=send,
+            sender=sender,
+            target=target,
+            dashboard_url=_dashboard_url_from_env(),
         )
     except (SignalsFailed, TelegramError) as error:
         # These two are written to be printed: no token, no tickers.

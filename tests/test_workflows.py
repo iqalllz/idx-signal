@@ -179,6 +179,7 @@ def test_telegram_secrets_only_on_signal_and_alert_steps():
         "MOTHERDUCK_TOKEN": "${{ secrets.MOTHERDUCK_TOKEN }}",
         "TELEGRAM_BOT_TOKEN": "${{ secrets.TELEGRAM_BOT_TOKEN }}",
         "TELEGRAM_CHAT_ID": "${{ secrets.TELEGRAM_CHAT_ID }}",
+        "DASHBOARD_URL": "${{ vars.DASHBOARD_URL }}",  # a variable, not a secret
     }
     allowed = {"Send signals", "Telegram alert"}
     for s in steps(wf, "run"):
@@ -239,3 +240,12 @@ def test_alert_reason_follows_step_outcomes(tmp_path, pipeline, signals, reason)
         check=True,
     ).stdout
     assert out == f"run|idx|alert|--reason|{reason}|"
+
+
+def test_dashboard_url_variable_only_on_the_signal_step():
+    wf = load("daily.yml")
+    for s in steps(wf, "run"):
+        has = "DASHBOARD_URL" in str(s.get("env", {})) + str(s.get("run", ""))
+        assert has == (s.get("name") == "Send signals")
+    assert _step("Send signals")["env"]["DASHBOARD_URL"] == "${{ vars.DASHBOARD_URL }}"
+    assert "secrets.DASHBOARD_URL" not in (WORKFLOWS / "daily.yml").read_text()
