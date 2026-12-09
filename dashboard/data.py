@@ -1,0 +1,74 @@
+"""Database connection and cached query calls.
+
+Two modes, chosen by the environment:
+  * IDX_DASHBOARD_DB set -> open that DuckDB file read-only (local preview).
+  * otherwise            -> MotherDuck, reading a share with a read-only token.
+
+Both modes end with the data attached under the name `idx`, so every query
+says `idx.marts.<table>` and works unchanged in either mode.
+"""
+
+import os
+from collections.abc import Callable
+
+import duckdb
+import streamlit as st
+
+CACHE_SECONDS = 6 * 3600
+
+
+def _quote(text: str) -> str:
+    """Escape a string for use inside a single-quoted SQL literal."""
+    return text.replace("'", "''")
+
+
+def _connect_local(path: str) -> duckdb.DuckDBPyConnection:
+    # An in-memory connection plus ATTACH (instead of opening the file
+    # directly) gives the database the alias `idx`, like the cloud mode.
+    con = duckdb.connect()
+    con.execute(f"ATTACH '{_quote(path)}' AS idx (READ_ONLY)")
+    return con
+
+
+def _connect_cloud() -> duckdb.DuckDBPyConnection:
+    share_url = st.secrets["share_url"]
+    # The URL goes into SQL text (ATTACH takes no parameters), so only accept
+    # the exact shape of a MotherDuck share.
+    if not share_url.startswith("md:_share/") or "'" in share_url:
+        raise duckdb.Error("share_url is not a MotherDuck share")
+    con = duckdb.connect(
+        "md:", config={"motherduck_token": st.secrets["motherduck_token"]}
+    )
+    con.execute(f"ATTACH '{share_url}' AS idx")
+    return con
+
+
+@st.cache_resource
+def connect() -> duckdb.DuckDBPyConnection:
+    """One connection per app process, shared by every session."""
+    local_path = os.environ.get("IDX_DASHBOARD_DB")
+    try:
+        if local_path:
+            return _connect_local(local_path)
+        return _connect_cloud()
+    except duckdb.Error:
+        if local_path:
+            # Local only: the path is the owner's own, so it is safe to show.
+            st.error(f"Cannot open the local database: {local_path}")
+        else:
+            # Never show driver text: it can contain the share URL.
+            st.error("Cannot reach the data right now.")
+        st.stop()
+
+
+@st.cache_data(ttl=CACHE_SECONDS)
+def _cached(query_name: str, _query_fn: Callable, args: tuple):
+    # A leading underscore tells Streamlit not to hash that parameter, so the
+    # cache key is the query's name plus its arguments. The connection is not
+    # passed in (it cannot be hashed); connect() hands back the shared one.
+    return _query_fn(connect(), *args)
+
+
+def run(query_fn: Callable, *args):
+    """Run `query_fn(connection, *args)` and cache the result for 6 hours."""
+    return _cached(query_fn.__name__, query_fn, args)
