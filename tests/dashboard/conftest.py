@@ -18,17 +18,28 @@ sys.path.insert(0, str(DASHBOARD_DIR))
 # Hand-written column lists for the tables the dashboard reads. Later tasks
 # add the columns and rows they need. Types are kept simple on purpose.
 TABLES = {
-    "marts.dim_company": "ticker VARCHAR, name VARCHAR, sector VARCHAR, board VARCHAR",
+    "marts.dim_company": (
+        "ticker VARCHAR, name VARCHAR, sector VARCHAR, board VARCHAR,"
+        " is_delisted BOOLEAN, is_special_monitoring BOOLEAN"
+    ),
     "marts.fct_daily_price": (
         "ticker VARCHAR, date DATE, trading_day_index INTEGER, is_index BOOLEAN,"
         " open DOUBLE, high DOUBLE, low DOUBLE, close DOUBLE, volume BIGINT,"
-        " value_traded DOUBLE, adj_close DOUBLE, return_1d DOUBLE"
+        " value_traded DOUBLE, has_trade BOOLEAN, open_traded DOUBLE,"
+        " high_traded DOUBLE, low_traded DOUBLE, close_traded DOUBLE,"
+        " adj_close DOUBLE, return_1d DOUBLE"
     ),
     "marts.fct_signal": (
-        "strategy VARCHAR, ticker VARCHAR, status VARCHAR, entry_date DATE,"
-        " exit_date DATE, entry_price DOUBLE, shares BIGINT, net_return DOUBLE,"
-        " holding_days INTEGER, company_name VARCHAR, board VARCHAR,"
-        " last_close DOUBLE, return_to_date DOUBLE, days_held INTEGER"
+        "signal_id VARCHAR, strategy VARCHAR, ticker VARCHAR, params_key VARCHAR,"
+        " params_json VARCHAR, snapshot_data_end DATE, signal_date DATE,"
+        " status VARCHAR, not_filled_reason VARCHAR, entry_date DATE,"
+        " entry_price DOUBLE, shares BIGINT, exit_signal_date DATE,"
+        " exit_reason VARCHAR, exit_date DATE, exit_price DOUBLE,"
+        " net_return DOUBLE, holding_days INTEGER, est_adv_share DOUBLE,"
+        " liquidity_label VARCHAR, oos_trades INTEGER, win_rate DOUBLE,"
+        " mean_net DOUBLE, company_name VARCHAR, board VARCHAR,"
+        " position_value_idr DOUBLE, last_close DOUBLE, return_to_date DOUBLE,"
+        " days_held INTEGER"
     ),
     "marts.fct_strategy_performance": (
         "run_id VARCHAR, strategy VARCHAR, ticker VARCHAR, trades INTEGER,"
@@ -45,7 +56,9 @@ TABLES = {
         " gross_return DOUBLE, net_return DOUBLE, board VARCHAR"
     ),
     "backtest.runs": (
-        "run_id VARCHAR, run_at TIMESTAMP, data_end DATE, stocks_tested INTEGER"
+        "run_id VARCHAR, run_at TIMESTAMP, data_end DATE, grid_sizes VARCHAR,"
+        " stocks_tested INTEGER, delisted_included INTEGER,"
+        " delisted_without_prices INTEGER, board_history_unknown INTEGER"
     ),
     "backtest.fold_params": (
         "run_id VARCHAR, strategy VARCHAR, fold VARCHAR, params_key VARCHAR,"
@@ -62,6 +75,79 @@ TABLES = {
 }
 
 
+# Rows with known answers; test_queries.py asserts exact results from them.
+#   AAAA / BBBB / A'B are stocks (BBBB delisted, on special monitoring; A'B has
+#   a quote in its ticker and no trades); IHSG is the index.
+ROWS = [
+    """INSERT INTO marts.dim_company VALUES
+        ('AAAA', 'Alpha Tbk', 'Tech', 'Utama', false, false),
+        ('BBBB', 'Beta Tbk', 'Energy', 'Pengembangan', true, true),
+        ('A''B', 'Quote Tbk', 'Tech', 'Utama', false, false),
+        ('IHSG', 'IHSG', NULL, NULL, false, false)""",
+    # AAAA has no trade on 2 Dec; the index runs one day longer than any stock.
+    """INSERT INTO marts.fct_daily_price
+        (ticker, date, is_index, has_trade, open_traded, high_traded, low_traded,
+         close_traded) VALUES
+        ('AAAA', '2026-12-01', false, true, 100, 110, 95, 105),
+        ('AAAA', '2026-12-02', false, false, NULL, NULL, NULL, NULL),
+        ('AAAA', '2026-12-03', false, true, 105, 120, 100, 118),
+        ('IHSG', '2026-12-01', true, true, 7000, 7050, 6990, 7040),
+        ('IHSG', '2026-12-04', true, true, 7040, 7100, 7030, 7090)""",
+    """INSERT INTO marts.fct_signal
+        (strategy, ticker, params_key, signal_date, status, exit_signal_date,
+         liquidity_label, net_return, days_held, return_to_date, oos_trades,
+         win_rate, mean_net) VALUES
+        ('ma_cross', 'AAAA', 'p1', '2026-12-04', 'signalled', NULL,
+         'liquid', NULL, NULL, NULL, 20, 0.6, 0.02),
+        ('ma_cross', 'AAAA', 'p1', '2026-12-03', 'signalled', NULL,
+         'liquid', NULL, NULL, NULL, 20, 0.6, 0.02),
+        ('donchian', 'BBBB', 'p2', '2026-12-01', 'exit_signalled', '2026-12-04',
+         'thin', NULL, 3, 0.04, 16, 0.5, 0.01),
+        ('donchian', 'AAAA', 'p2', '2026-11-20', 'open',  NULL,
+         'liquid', NULL, 9, -0.02, 16, 0.5, 0.01),
+        ('ma_cross', 'AAAA', 'p1', '2026-11-01', 'closed', NULL,
+         'liquid', 0.10, 5, 0.10, 20, 0.6, 0.02),
+        ('ma_cross', 'BBBB', 'p1', '2026-10-01', 'closed', NULL,
+         'thin', -0.05, 4, -0.05, 30, 0.5, 0.04)""",
+    # AAAA: one pair per verdict. BBBB: ma_cross 30 trades, may not signal.
+    """INSERT INTO marts.fct_strategy_performance
+        (run_id, strategy, ticker, trades, win_rate, mean_net, pair_qualified,
+         strategy_qualified, may_signal) VALUES
+        ('r2', 'ma_cross', 'AAAA', 20, 0.6, 0.02, true, true, true),
+        ('r2', 'donchian', 'AAAA', 8, 0.5, 0.05, false, true, false),
+        ('r2', 'rsi_reversion', 'AAAA', 20, 0.4, -0.01, false, true, false),
+        ('r2', 'bollinger', 'AAAA', 20, 0.5, 0.01, true, false, false),
+        ('r2', 'ma_cross', 'BBBB', 30, 0.5, -0.01, false, true, false)""",
+    """INSERT INTO marts.fct_backtest_trade
+        (run_id, strategy, fold, params_key, ticker, entry_date, entry_price,
+         exit_date, exit_price, exit_reason, net_return) VALUES
+        ('r2', 'ma_cross', '2025', 'p1', 'AAAA', '2025-03-03', 100,
+         '2025-03-10', 110, 'signal', 0.10),
+        ('r2', 'ma_cross', '2025', 'p1', 'AAAA', '2025-01-06', 100,
+         '2025-01-13', 98, 'time_stop', -0.02),
+        ('r2', 'ma_cross', 'live', 'p1', 'AAAA', '2026-11-30', 100,
+         NULL, NULL, 'open_at_end', 0.50),
+        ('r2', 'ma_cross', '2025', 'p1', 'BBBB', '2025-02-03', 50,
+         '2025-02-10', 52, 'signal', 0.03),
+        ('r2', 'donchian', '2025', 'p2', 'AAAA', '2025-04-01', 100,
+         '2025-04-08', 105, 'signal', 0.05)""",
+    # An older run first: the queries must read the newest one only.
+    """INSERT INTO backtest.runs VALUES
+        ('r1', '2026-11-01 10:00:00', '2026-10-30', '{"ma_cross": 3}', 5, 0, 0, 0),
+        ('r2', '2026-12-08 10:00:00', '2026-12-04',
+         '{"ma_cross": 12, "donchian": 6}', 917, 31, 82, 1)""",
+    """INSERT INTO backtest.fold_params VALUES
+        ('r2', 'ma_cross', 'live', 'p1', 12, 5, 40, 0.01),
+        ('r2', 'ma_cross', '2025', 'p0', 12, 5, 40, 0.01),
+        ('r2', 'ma_cross', '2024', 'p9', 12, 5, 40, 0.01),
+        ('r2', 'donchian', '2025', 'p2', 6, 3, 40, 0.01),
+        ('r1', 'ma_cross', '2024', 'old', 3, 1, 40, 0.01)""",
+    """INSERT INTO backtest.chance_baseline VALUES
+        ('r2', 'ma_cross', 1, 3), ('r2', 'ma_cross', 2, 5),
+        ('r2', 'donchian', 1, 2), ('r1', 'ma_cross', 1, 99)""",
+]
+
+
 @pytest.fixture(scope="session")
 def fixture_db(tmp_path_factory) -> Path:
     """A tiny DuckDB file with the schemas and tables the dashboard reads."""
@@ -71,9 +157,8 @@ def fixture_db(tmp_path_factory) -> Path:
         con.execute(f"CREATE SCHEMA {schema}")
     for table, columns in TABLES.items():
         con.execute(f"CREATE TABLE {table} ({columns})")
-    con.execute(
-        "INSERT INTO marts.dim_company VALUES ('AAAA', 'Alpha Tbk', 'Tech', 'Utama')"
-    )
+    for statement in ROWS:
+        con.execute(statement)
     con.close()
     return path
 
