@@ -250,8 +250,11 @@ the estimated share of the 20-day average daily value traded: under 1%
   from IDX's announcement and cites it). On a listed holiday: no digest, a
   one-line note in the Actions summary. On a weekday that is not a listed
   holiday but has no fresh data: **alert**.
-- **Alert:** a short Telegram message ("No digest today: <reason>. See the
-  GitHub run.") plus the job failing, so GitHub's failure email fires too.
+- **Alert:** a short Telegram message ("Daily job failed: <reason>. Today's
+  digest may be missing or incomplete. See the GitHub run.") plus the job
+  failing, so GitHub's failure email fires too. *(Wording changed during
+  the build: a dbt failure after a successful send would otherwise claim
+  "no digest".)*
   Reasons never include secrets or stack traces.
 - The alert is a **separate final step in `daily.yml`** that runs when any
   earlier step failed (`if: failure()`), with only the Telegram secrets. It
