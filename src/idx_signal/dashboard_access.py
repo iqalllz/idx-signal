@@ -166,6 +166,26 @@ def check_access(con, share_url: str, *, attach: bool = True) -> AccessReport:
     if attach:
         if not is_share_url(share_url):
             raise ValueError(NOT_A_SHARE_MESSAGE)
+        # The owner's token is refused before anything is attached, so the
+        # check never leaves the share attached in the owner's account.
+        try:
+            owner_token = reaches_source_database(con)
+        except duckdb.Error as error:
+            return AccessReport(
+                False,
+                None,
+                None,
+                False,
+                f"checking the account failed ({type(error).__name__})",
+            )
+        if owner_token:
+            return AccessReport(
+                False,
+                None,
+                None,
+                False,
+                f"this token can reach {SOURCE_DATABASE} directly",
+            )
         try:
             target = attached_target(con)
             if target is None:

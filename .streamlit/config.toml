@@ -1,0 +1,7 @@
+# Copy of dashboard/.streamlit/config.toml at the repo root: Streamlit Cloud reads
+# the root .streamlit folder; dashboard/app.py also sets this option in code.
+
+[client]
+# An unexpected error shows only its type on the page, never its message or
+# stack trace: a database driver's message can contain the share URL.
+showErrorDetails = "type"

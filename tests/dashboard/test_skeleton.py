@@ -263,3 +263,10 @@ def test_streamlit_config_hides_error_details():
     # the working directory); see streamlit.config.get_config_files.
     config = tomllib.loads((DASHBOARD / ".streamlit" / "config.toml").read_text())
     assert config["client"]["showErrorDetails"] == "type"
+
+
+def test_app_sets_error_details_to_type_in_code():
+    # Community Cloud may not read dashboard/.streamlit/config.toml, so the
+    # app sets the option itself.
+    source = (DASHBOARD / "app.py").read_text()
+    assert 'st.set_option("client.showErrorDetails", "type")' in source

@@ -15,3 +15,6 @@ transform/.user.yml
 *-key.json
 gcp-*.json
 key.json
+
+# Local Streamlit secrets (never commit)
+**/.streamlit/secrets.toml

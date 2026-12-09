@@ -153,8 +153,16 @@ def test_owner_token_is_refused(tmp_path):
 
 
 class _AttachFails:
+    """The account looks like the app's (no idx_signal, no idx); ATTACH fails."""
+
     def execute(self, sql, params=None):
-        raise duckdb.Error("Database with name idx already exists / secret text")
+        if sql.startswith("ATTACH"):
+            raise duckdb.Error("Database with name idx already exists / secret text")
+        self.last_sql = sql
+        return self
+
+    def fetchone(self):
+        return (0,) if "count" in self.last_sql else None
 
 
 def test_attach_failure_is_reported_as_class_name_only():
@@ -349,3 +357,21 @@ def test_check_access_refuses_idx_pointing_elsewhere(tmp_path):
     con.execute(f"ATTACH '{db}' AS idx (READ_ONLY)")
     report = check_access(con, "md:_share/idx_signal_dashboard/abc")
     assert not report.can_read and report.error == "idx is attached to another database"
+
+
+def test_owner_token_refused_before_attach():
+    class OwnerCon:
+        def __init__(self):
+            self.sql = []
+
+        def execute(self, sql, params=None):
+            self.sql.append(sql)
+            return self
+
+        def fetchone(self):
+            return (1,)  # idx_signal is visible: this is the owner's account
+
+    con = OwnerCon()
+    report = check_access(con, "md:_share/idx_signal_dashboard/abc")
+    assert report.error == "this token can reach idx_signal directly"
+    assert not any(s.startswith("ATTACH") for s in con.sql)

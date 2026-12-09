@@ -2,6 +2,13 @@
 
 import streamlit as st
 
+# An unexpected error shows only its type on the page, never its message or
+# stack trace: a database driver's message can contain the share URL. Set
+# here in code (not only in .streamlit/config.toml) because Streamlit
+# Community Cloud's docs say a config file next to an entry point in a
+# subfolder may not be read.
+st.set_option("client.showErrorDetails", "type")
+
 st.set_page_config(page_title="IDX signals", layout="centered")
 
 page = st.navigation(

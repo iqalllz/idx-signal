@@ -132,12 +132,16 @@ URL path (`today`, `stock`, `live`, `strategies`) so a link like
   not hashed), so query names must be unique. The data version is the newest
   trading day, read by one tiny cached query that expires every 15 minutes.
   When the evening job adds a day, the version changes and every query misses
-  the cache at once, so a page never shows yesterday's chart next to today's
-  signals. The cursor is closed after each call.
+  the cache at once, so pages refresh together. One gap remains: prices are
+  written a few minutes before the digest and `fct_signal`, so a visit in
+  that window can cache the previous digest under the new day for up to 6
+  hours. The cursor is closed after each call.
 - **Query errors:** if a query fails after connecting (MotherDuck busy, a
   table being replaced), `run` shows "Cannot load this data right now
-  (<ErrorClass>)." and stops the page. `dashboard/.streamlit/config.toml`
-  sets `showErrorDetails = "type"`, so any other unexpected error also shows
+  (<ErrorClass>)." and stops the page. `dashboard/app.py` sets
+  `client.showErrorDetails = "type"` in code (Community Cloud may not read a
+  config file in a subfolder; copies of `.streamlit/config.toml` sit at the
+  repo root and next to the app as well), so any other unexpected error also shows
   only its type, never a message that could hold the share URL. Streamlit
   reads that file from the folder next to the entry point.
 - **Step-named errors:** `CloudConnectError(step, error)` records which of six
