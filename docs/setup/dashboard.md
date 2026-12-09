@@ -70,9 +70,8 @@ URL. Copy it (select the line, Cmd+C) and keep it handy for steps 3 and 4.
 Running the command again is safe.
 
 If it prints `Creating the share failed (<SomeError>)`, **write down the
-error name and tell me**; do not retry in a loop. (I could not test this on
-the free plan myself: "restricted" shares and `GRANT` on a Lite plan are
-documented but unproven here.)
+error name and share it with Claude in the chat**; do not retry in a loop. ("Restricted" shares and `GRANT` on a Lite plan are documented but have
+not been tried on a real Lite account yet; your result is the first test.)
 
 ## 3. Check what the app token can do
 
@@ -94,7 +93,7 @@ Write blocked: yes
 
 The command exits with an error unless `Can read: yes` **and** `Write blocked:
 yes`. If `Write blocked: no`, the app identity is too powerful: do not go on;
-tell me. If `Can read: no` it prints the error class name; tell me that name.
+note what happened and share it with Claude in the chat. If `Can read: no` it prints the error class name; share that name with Claude in the chat.
 A `Latest price date` more than a few days old means the daily job is behind,
 not that the share is wrong.
 
@@ -106,9 +105,9 @@ not that the share is wrong.
 2. **Create app**, "Deploy a public app from GitHub" flow (the name is
    misleading: privacy is set below). Repository: your `idx-signal`.
    **Branch: `main`.** Main file path: `dashboard/app.py`.
-   *For the checkpoint test only:* deploy branch `phase-5b-dashboard`
-   instead, because the dashboard is not on `main` yet. After the merge, change
-   the branch to `main` in the app's settings.
+   > **For the first test only:** deploy branch `phase-5b-dashboard`
+   > (the dashboard is not on `main` yet). After the merge, change the branch
+   > to `main` in the app's settings.
 3. Open **Advanced settings**: **Python version 3.13**.
 4. In the **Secrets** box you paste TOML (a tiny settings format). It has
    exactly two lines. First type this skeleton into the box, with the share URL
@@ -194,15 +193,16 @@ Report what you see: the checklist is the evidence.
 
 ## 8. Usage: free compute
 
-The free Lite plan gives the **whole organisation** about 10 compute-hours per
-month, shared by the daily job, the monthly backtest and the dashboard. Watch it:
+The free Lite plan gives the **whole organisation** 10 compute-unit hours of
+"Pulse" compute per month (MotherDuck pricing page,
+https://motherduck.com/product/pricing/; check it, limits change), shared by the daily job, the monthly backtest and the dashboard. Watch it:
 
 1. In MotherDuck: **Settings**, then the **billing / usage** screen (the
    exact name varies; look for "Usage" or "Billing"). Write down the compute
    hours used so far this month: ______
 2. Look again after a week of normal use and write down the difference:
    ______. A few viewers a day should cost only a small share. If it looks
-   large, tell me before inviting more people.
+   large, share it with Claude in the chat before inviting more people.
 
 Also remember: Community Cloud **puts idle apps to sleep**. The first visit
 after a quiet period shows "This app is asleep" with a **Wake up** button, then

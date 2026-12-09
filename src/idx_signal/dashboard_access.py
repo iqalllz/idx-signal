@@ -18,7 +18,7 @@ MotherDuck documentation this follows (read 2026-12-09):
       https://motherduck.com/docs/sql-reference/motherduck-sql-reference/md_information_schema/owned_shares/
   * GRANT READ ON SHARE <share> TO { USER <username> | ROLE <role> }; a bare
     name is a user, and a service account is a user identified by its username
-    (letters, digits, underscores):
+    (letters, digits, underscores only):
     https://motherduck.com/docs/sql-reference/motherduck-sql-reference/grant-access/
     https://motherduck.com/docs/key-tasks/service-accounts-guide/create-and-configure-service-accounts/
   * ATTACH <share URL> [AS name]: the attached database is read-only:
@@ -37,7 +37,7 @@ SOURCE_DATABASE = "idx_signal"
 ALIAS = "idx"  # the name dashboard/data.py attaches the share under
 
 # The grantee is written into SQL (GRANT cannot take a parameter): keep it plain.
-_GRANTEE = re.compile(r"[A-Za-z0-9_.@-]+")
+_GRANTEE = re.compile(r"[A-Za-z0-9_]+")
 _URL_PREFIX = "md:_share/"
 
 NO_TOKEN_MESSAGE = "MOTHERDUCK_TOKEN is not set. See docs/setup/dashboard.md."
@@ -64,14 +64,15 @@ def create_share(con, grantee: str) -> str:
     """Create (or reuse) the dashboard share, grant READ, return its URL."""
     if not _GRANTEE.fullmatch(grantee):
         raise ValueError(
-            "The grantee may only contain letters, digits and _ . @ - characters."
+            "The grantee (service account username) may only contain letters, digits and _."
         )
     row = con.execute(
         f"CREATE SHARE IF NOT EXISTS {SHARE_NAME} FROM {SOURCE_DATABASE} "
         "(ACCESS RESTRICTED, VISIBILITY HIDDEN, UPDATE AUTOMATIC)"
     ).fetchone()
     url = row[0] if row else None
-    if not url:
+    if not str(url or "").startswith(_URL_PREFIX):
+        # Not a share URL (empty, or some status text): look it up instead.
         row = con.execute(
             "SELECT url FROM md_information_schema.owned_shares WHERE name = ?",
             [SHARE_NAME],
@@ -97,12 +98,7 @@ def _quote(text: str) -> str:
     return text.replace("'", "''")
 
 
-def _attached(con) -> bool:
-    return bool(
-        con.execute(
-            "SELECT count(*) FROM duckdb_databases() WHERE database_name = ?", [ALIAS]
-        ).fetchone()[0]
-    )
+_READ_ONLY = re.compile(r"read[- ]?only", re.IGNORECASE)
 
 
 def _latest(con, sql: str) -> date | None:
@@ -112,18 +108,19 @@ def _latest(con, sql: str) -> date | None:
         return None
 
 
-def check_access(con, share_url: str) -> AccessReport:
+def check_access(con, share_url: str, *, attach: bool = True) -> AccessReport:
     """Can this connection read the share, and is writing really refused?
 
-    The share is attached as `idx` unless that alias is already attached
-    (callers and tests may attach it themselves). The write probe belongs
-    here, not in dashboard/, because the dashboard must never write.
+    The share is attached as `idx` (a failure, including "idx already
+    exists", is an error). Tests pass attach=False after attaching a local file
+    themselves. The write probe lives here, not in dashboard/, because the
+    dashboard must never write.
     """
-    try:
-        if not _attached(con):
+    if attach:
+        try:
             con.execute(f"ATTACH '{_quote(share_url)}' AS {ALIAS}")
-    except duckdb.Error as error:
-        return AccessReport(False, None, None, False, type(error).__name__)
+        except duckdb.Error as error:
+            return AccessReport(False, None, None, False, type(error).__name__)
 
     try:
         price = con.execute(
@@ -135,12 +132,16 @@ def check_access(con, share_url: str) -> AccessReport:
 
     try:
         con.execute(f"CREATE TABLE {ALIAS}.main.__probe(x INT)")
+    except duckdb.Error as error:
+        # Only a read-only refusal proves the write is blocked; any other
+        # failure (network, missing schema) proves nothing.
+        if _READ_ONLY.search(str(error)):
+            return AccessReport(True, price, digest, True)
+        return AccessReport(
+            True, price, digest, False, f"probe inconclusive ({type(error).__name__})"
+        )
+    try:
+        con.execute(f"DROP TABLE {ALIAS}.main.__probe")
     except duckdb.Error:
-        blocked = True
-    else:
-        blocked = False  # the write worked: the identity is too powerful
-        try:
-            con.execute(f"DROP TABLE {ALIAS}.main.__probe")
-        except duckdb.Error:
-            pass
-    return AccessReport(True, price, digest, blocked)
+        return AccessReport(True, price, digest, False, "probe table left behind")
+    return AccessReport(True, price, digest, False)  # the write worked

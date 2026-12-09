@@ -51,7 +51,11 @@ from idx_signal.universe import (
 )
 from idx_signal.warehouse import create_raw_views, ensure_actions_view
 
-app = typer.Typer(help="Collect Indonesian stock data into raw Parquet files.")
+# No local variables in tracebacks: a token must never be printable.
+app = typer.Typer(
+    help="Collect Indonesian stock data into raw Parquet files.",
+    pretty_exceptions_show_locals=False,
+)
 
 SEED_COMPANIES_PATH = SEEDS_DIR / "companies.csv"
 NO_UNIVERSE_MESSAGE = "No universe found: run `idx universe` first."
@@ -740,6 +744,9 @@ def dashboard_check(
         raise typer.Exit(code=1) from None
     try:
         report = dashboard_access.check_access(con, share_url)
+    except Exception as error:  # noqa: BLE001 - class name only, never the text
+        typer.echo(f"The check failed ({type(error).__name__}).")
+        raise typer.Exit(code=1) from None
     finally:
         con.close()
     typer.echo(f"Can read: {_yes(report.can_read)}")

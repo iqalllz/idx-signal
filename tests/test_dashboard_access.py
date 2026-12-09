@@ -62,12 +62,17 @@ def test_share_url_falls_back_to_owned_shares_when_already_exists():
     assert create_share(con, "svc_dashboard") == URL
 
 
+def test_status_text_instead_of_url_falls_back():
+    con = FakeCon(create_rows=[("created",)])
+    assert create_share(con, "svc_dashboard") == URL
+
+
 def test_no_url_is_an_error():
     with pytest.raises(RuntimeError):
         create_share(FakeCon(create_rows=[], owned_url=None), "svc_dashboard")
 
 
-@pytest.mark.parametrize("bad", ["x; DROP", "", "a b", "a'b"])
+@pytest.mark.parametrize("bad", ["x; DROP", "", "a b", "a'b", "a.b", "a@b", "a-b"])
 def test_grantee_is_validated(bad):
     con = FakeCon()
     with pytest.raises(ValueError):
@@ -96,7 +101,7 @@ def _attach(path, flag):
 def test_check_access_reports_blocked_write(tmp_path):
     db = tmp_path / "share.duckdb"
     _make_db(db)
-    report = check_access(_attach(db, "(READ_ONLY)"), str(db))
+    report = check_access(_attach(db, "(READ_ONLY)"), str(db), attach=False)
     assert report.can_read and report.write_blocked
     assert report.latest_price_date == date(2026, 12, 4)
     assert report.latest_digest_date == date(2026, 12, 3)
@@ -106,7 +111,7 @@ def test_check_access_flags_writable(tmp_path):
     db = tmp_path / "share.duckdb"
     _make_db(db)
     con = _attach(db, "")
-    report = check_access(con, str(db))
+    report = check_access(con, str(db), attach=False)
     assert report.can_read and not report.write_blocked
     # the probe table is removed again
     names = [
@@ -122,30 +127,92 @@ def test_check_access_without_digests_table(tmp_path):
     con.execute("CREATE TABLE marts.fct_daily_price(date DATE)")
     con.execute("INSERT INTO marts.fct_daily_price VALUES ('2026-12-04')")
     con.close()
-    report = check_access(_attach(db, "(READ_ONLY)"), str(db))
+    report = check_access(_attach(db, "(READ_ONLY)"), str(db), attach=False)
     assert report.can_read and report.latest_digest_date is None
 
 
 def test_check_access_unreadable(tmp_path):
     db = tmp_path / "empty.duckdb"
     duckdb.connect(str(db)).close()
-    report = check_access(_attach(db, "(READ_ONLY)"), str(db))
+    report = check_access(_attach(db, "(READ_ONLY)"), str(db), attach=False)
     assert not report.can_read and report.latest_price_date is None
 
 
 def test_check_access_attach_failure_is_reported(tmp_path):
-    report = check_access(duckdb.connect(), str(tmp_path / "missing.duckdb"))
+    report = check_access(duckdb.connect(), str(tmp_path / "missing.duckdb") + "/x/y")
     assert not report.can_read
     assert report.error  # a class name, not the driver text
+
+
+def test_alias_already_attached_is_an_error_not_a_skip(tmp_path):
+    db = tmp_path / "share.duckdb"
+    _make_db(db)
+    report = check_access(_attach(db, "(READ_ONLY)"), str(db))  # attach=True
+    assert not report.can_read and report.error
+
+
+class _ProbeCon:
+    """Reads fine; the write probe fails with a chosen message."""
+
+    def __init__(self, message, drop_fails=False):
+        self.message, self.drop_fails = message, drop_fails
+
+    def execute(self, sql, params=None):
+        if sql.startswith("CREATE TABLE"):
+            if self.message is None:
+                return self
+            raise duckdb.Error(self.message)
+        if sql.startswith("DROP") and self.drop_fails:
+            raise duckdb.Error("drop failed")
+        return self
+
+    def fetchone(self):
+        return (date(2026, 12, 4),)
+
+
+def test_probe_failure_other_than_read_only_is_inconclusive():
+    report = check_access(_ProbeCon("connection reset"), "x", attach=False)
+    assert not report.write_blocked
+    assert report.error == "probe inconclusive (Error)"
+
+
+def test_probe_read_only_message_variants_count_as_blocked():
+    for msg in ("attached in read-only mode", "Read Only database", "READONLY"):
+        assert check_access(_ProbeCon(msg), "x", attach=False).write_blocked
+
+
+def test_probe_table_left_behind():
+    report = check_access(_ProbeCon(None, drop_fails=True), "x", attach=False)
+    assert not report.write_blocked and report.error == "probe table left behind"
+
+
+def test_cli_check_unexpected_error_class_only(monkeypatch):
+    def boom(con, url):
+        raise KeyError("SECRET-TOKEN-VALUE")
+
+    monkeypatch.setattr(dashboard_access, "connect_with_token", lambda: FakeCon())
+    monkeypatch.setattr(dashboard_access, "check_access", boom)
+    result = runner.invoke(cli.app, ["dashboard-check", "--share-url", "md:_share/a/b"])
+    assert result.exit_code == 1
+    assert "KeyError" in result.output and "SECRET" not in result.output
+
+
+def _preattached(monkeypatch, db, flag):
+    """CLI tests: hand the CLI a connection with the local file as `idx`."""
+    real = dashboard_access.check_access
+    monkeypatch.setattr(
+        dashboard_access, "connect_with_token", lambda: _attach(db, flag)
+    )
+    monkeypatch.setattr(
+        dashboard_access, "check_access", lambda c, u: real(c, u, attach=False)
+    )
 
 
 def test_cli_check_prints_no_token(tmp_path, monkeypatch):
     db = tmp_path / "share.duckdb"
     _make_db(db)
     monkeypatch.setenv("MOTHERDUCK_TOKEN", "SECRET-TOKEN-VALUE")
-    monkeypatch.setattr(
-        dashboard_access, "connect_with_token", lambda: _attach(db, "(READ_ONLY)")
-    )
+    _preattached(monkeypatch, db, "(READ_ONLY)")
     result = runner.invoke(cli.app, ["dashboard-check", "--share-url", str(db)])
     assert result.exit_code == 0
     assert "SECRET-TOKEN-VALUE" not in result.output
@@ -156,7 +223,7 @@ def test_cli_check_prints_no_token(tmp_path, monkeypatch):
 def test_cli_check_exit_1_when_writable(tmp_path, monkeypatch):
     db = tmp_path / "share.duckdb"
     _make_db(db)
-    monkeypatch.setattr(dashboard_access, "connect_with_token", lambda: _attach(db, ""))
+    _preattached(monkeypatch, db, "")
     result = runner.invoke(cli.app, ["dashboard-check", "--share-url", str(db)])
     assert result.exit_code == 1
     assert "Write blocked: no" in result.output
