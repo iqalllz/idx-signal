@@ -336,8 +336,8 @@ cached for 6 hours. When the repository variable `DASHBOARD_URL` is set, each
 entry and exit line in the digest gets a `chart` link to the stock's page.
 
 ```
-uv run idx dashboard-share --grantee idx_dashboard    # once: create the share, grant the service account (owner token)
-MOTHERDUCK_TOKEN=... uv run idx dashboard-check --share-url 'md:_share/...'   # proves it can read and cannot write
+MOTHERDUCK_TOKEN=... uv run idx dashboard-share --grantee idx_dashboard    # once, owner token: create the share, grant the service account
+MOTHERDUCK_TOKEN=... uv run idx dashboard-check --share-url 'md:_share/idx_signal_dashboard/...'   # dashboard token: proves it can read and cannot write
 IDX_DASHBOARD_DB=data/warehouse.duckdb uv run streamlit run dashboard/app.py  # local preview, no token
 ```
 

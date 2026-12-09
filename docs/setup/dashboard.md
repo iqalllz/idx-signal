@@ -25,13 +25,13 @@ Text in `<ANGLE_BRACKETS>` is a placeholder: replace it, without the brackets.
 
 ## Words used here
 
-- **Share**: a read-only copy-on-demand view of one of your databases. Ours is
+- **Share**: a read-only, zero-copy view of one of your databases. Ours is
   **restricted** (only people you grant can attach it), **hidden** (not
   listed anywhere) and **automatic** (new data appears by itself, within
   about 5 minutes of each evening's job).
 - **Service account**: a MotherDuck login for a program, not a person. The
   free Lite plan includes two.
-- **Share URL**: looks like `md:_share/idx_signal/...`. It is not a password
+- **Share URL**: looks like `md:_share/idx_signal_dashboard/<id>`. It is not a password
   (without the token and the grant, attaching it fails), but keep it out of
   the repo and chats anyway.
 - **Streamlit Community Cloud**: free hosting for the app, linked to your
@@ -46,12 +46,12 @@ Text in `<ANGLE_BRACKETS>` is a placeholder: replace it, without the brackets.
    `idx-signal-dashboard`. Choose **Read/Write**, not "Read Scaling": a Read
    Scaling token cannot attach a share, which is the first thing the app does
    (tested 2026-12-09: it fails with `PermissionException`). Read/Write is
-   still safe here: the share is read-only for this account, and step 3
+   still safe here: the share is read-only for this account, and section 3
    proves writes to the share are refused. Leave "expire" off. The
    token is shown only once, so **leave this dialog open, do not copy it
    yet.**
 
-   If you ever delete and re-create this service account, run step 2 again:
+   If you ever delete and re-create this service account, run section 2 again:
    the grant belongs to the old account and disappears with it.
 3. In the **Terminal app**, inside the `idx-signal` folder, run:
 
@@ -75,7 +75,7 @@ In the **Terminal app**, inside the `idx-signal` folder:
 MOTHERDUCK_TOKEN="$(security find-generic-password -s idx-signal-motherduck -w)" uv run idx dashboard-share --grantee idx_dashboard
 ```
 
-Expected: **one line**, `md:_share/idx_signal/<long id>`. That is the share
+Expected: **one line**, `md:_share/idx_signal_dashboard/<long id>`. That is the share
 URL. Copy it (select the line, Cmd+C) and keep it handy for steps 3 and 4.
 Running the command again is safe.
 
@@ -110,6 +110,14 @@ Latest digest date: <the last digest day, or none>
 Write blocked: yes
 ```
 
+When something is wrong, a `Problem: ...` line appears under `Can read`. It
+names the stage and only the error's class name: `attaching failed (...)`,
+`reading failed (...)`, `probe inconclusive (...)`, `probe table left behind`,
+`idx is attached to another database`, or
+`this token can reach idx_signal directly`. The last one means the **owner**
+token was used: the command must run with the dashboard token
+(`idx-signal-dashboard-token`), exactly as in the box above.
+
 MotherDuck remembers the shares an account has attached, so a second attach
 fails with "already attached". The check (and the app) therefore reuse the
 share already attached as `idx`, but only if its path names **our** share;
@@ -117,15 +125,16 @@ anything else is refused. Running the check again is safe.
 
 The command exits with an error unless `Can read: yes` **and** `Write blocked:
 yes`. If `Write blocked: no`, the app identity is too powerful: do not go on;
-note what happened and share it with Claude in the chat. If `Can read: no` it prints the error class name; share that name with Claude in the chat.
+note what happened and share it with Claude in the chat. If `Can read: no`,
+share the `Problem:` line with Claude in the chat.
 A `Latest price date` more than a few days old means the daily job is behind,
 not that the share is wrong.
 
 ## 4. Deploy on Streamlit Community Cloud (private)
 
 1. Open https://share.streamlit.io and sign in with **GitHub**. Allow it to
-   read your repository when asked (it needs this to find the app; the repo
-   is private, so the app is private too).
+   read your repository when asked (it needs this to find the app). The app
+   is made private in item 7 below.
 2. **Create app**, "Deploy a public app from GitHub" flow (the name is
    misleading: privacy is set below). Repository: your `idx-signal`.
    **Branch: `main`.** Main file path: `dashboard/app.py`.
@@ -140,18 +149,18 @@ not that the share is wrong.
 3. Open **Advanced settings**: **Python version 3.13**.
 4. In the **Secrets** box you paste TOML (a tiny settings format). It has
    exactly two lines. First type this skeleton into the box, with the share URL
-   from step 2 (a normal copy-paste, it is not a password) and leave the token
+   from section 2 (a normal copy-paste, it is not a password) and leave the token
    as the word `PASTE_TOKEN_HERE` for now:
 
    ```toml
    motherduck_token = "PASTE_TOKEN_HERE"
-   share_url = "md:_share/idx_signal/<id from step 2>"
+   share_url = "md:_share/idx_signal_dashboard/<id from section 2>"
    ```
 
 5. Now the token. **This is the one place a token is pasted into a web
    form.** It is acceptable because Streamlit stores secrets encrypted and
-   this token belongs to the service account from step 1, which can only read
-   the share (step 3 proved writes are refused; you can delete the token in
+   this token belongs to the service account from section 1, which can only
+   read the share (section 3 proved writes are refused; you can delete the token in
    MotherDuck any time). Do it in this order:
 
    1. In the **Terminal app** run:
@@ -258,6 +267,10 @@ takes a minute. That is normal, not broken.
     contains a quote. Paste the line from step 2 again.
   - `signing in to MotherDuck`: the token is wrong, expired or deleted.
     Replace the token (below).
+  - `checking the account`: the token can see your own database
+    `idx_signal`, so it is the **owner** token, not the dashboard one. Paste
+    the dashboard token instead (step 4.5); the app refuses to run with a
+    token that could write to your data.
   - `attaching the share`: signed in, but the share cannot be attached. Usual
     causes: the grant vanished (re-run step 2) or the token is a Read Scaling
     one (create a Read/Write token, step 1.2; the error is
@@ -274,8 +287,13 @@ takes a minute. That is normal, not broken.
 - **"You do not have access to this app"**: your email is not on the
   Sharing list (step 5), or you signed in with a different account.
 - **Data looks a day old**: the share updates within about 5 minutes of the
-  evening job; the app caches queries for up to 6 hours. Wait, or **Reboot
-  app** in its settings.
+  evening job, and the app checks for a new trading day every 15 minutes
+  (then every page reloads its data). Wait, or **Reboot app** in its
+  settings.
+- **"Cannot load this data right now (<ErrorName>)"**: connecting worked but
+  one query failed (MotherDuck busy, or a table being replaced by the evening
+  job). Reload the page after a minute. If it stays, share the error name
+  with Claude in the chat.
 - **Replace the token**: create a new token (step 1), store it again (step 1.3
   to 1.4, `-U` overwrites), re-run step 3, paste into Streamlit secrets (step
   4.5), then delete the old token in MotherDuck.
