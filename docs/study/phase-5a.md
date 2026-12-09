@@ -270,7 +270,10 @@ then:
    after the last sent digest. Normally just today. After a missed evening,
    every day since, oldest first.
 3. For each pending day d: replay "as of d" (prices cut at d, snapshots with
-   `data_end` < d), build the digest, send it, and only then log it.
+   `data_end` < d), build the digest, send it, and only then log it. A stock
+   `dim_company` calls delisted today counts as delisted in that replay only
+   if it had already stopped trading by d; otherwise its position would be
+   force-closed at d's close, an exit that never happened.
 4. A final replay on all data replaces `signals.positions`, then `dbt build
    --select tag:signals` builds `fct_signal`.
 

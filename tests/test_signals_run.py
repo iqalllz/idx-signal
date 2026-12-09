@@ -626,3 +626,33 @@ def test_empty_newer_snapshot_stops_new_entries_but_not_exits(wh):
     assert (r.new_entries, r.exits, r.open_positions) == (1, 1, 0)
     # From day 26 on, the digest names the empty snapshot as the one in force.
     assert "Snapshot: Mon 23 Nov 2026" in "\n".join(sender.calls[-1])
+
+
+def test_catch_up_day_does_not_force_close_a_stock_still_trading_then(wh):
+    # dim_company says AAAA is delisted today, yet it traded on every day
+    # being caught up. As of each of those days it was not delisted, so the
+    # day-24 position must not be force-closed at the first replay's last
+    # close; it exits on its day-27 rule exit as normal.
+    con = duckdb.connect(str(wh))
+    con.execute("UPDATE marts.dim_company SET is_delisted = true")
+    con.close()
+    sender = FakeSender()
+    run(wh, sender=sender)
+    got = decisions(wh)
+    assert [(d.date(), k) for d, k in zip(got.trading_date, got.kind, strict=True)] == [
+        (DAYS[24], "entry"),
+        (DAYS[27], "exit"),
+        (DAYS[28], "entry"),
+    ]
+    assert "forced exit" not in "\n".join(m for c in sender.calls for m in c)
+
+
+def test_delisted_as_of_keeps_only_stocks_that_had_stopped_trading():
+    frames = {
+        "GONE": pd.DataFrame({"date": DAYS[:10]}),  # last traded on day 9
+        "LIVE": pd.DataFrame({"date": DAYS[:21]}),  # trades on day 20
+        "FINE": pd.DataFrame({"date": DAYS[:21]}),  # not delisted at all
+    }
+    delisted = {"GONE", "LIVE", "ABSENT"}
+    assert run_module._delisted_as_of(frames, delisted, DAYS[20]) == {"GONE"}
+    assert run_module._delisted_as_of(frames, delisted, DAYS[25]) == {"GONE", "LIVE"}

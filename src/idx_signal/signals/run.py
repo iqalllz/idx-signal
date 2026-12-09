@@ -145,7 +145,7 @@ def run_signals(
             snapshots_d,
             decisions,
             digested,
-            data.delisted,
+            _delisted_as_of(prices_d, data.delisted, day),
             rules,
             day,
             snapshot_ends=ends_d,
@@ -210,7 +210,7 @@ def run_signals(
         data.snapshots,
         decisions,
         digested,
-        data.delisted,
+        _delisted_as_of(data.prices, data.delisted, latest),
         rules,
         latest,
         snapshot_ends=data.snapshot_ends,
@@ -315,6 +315,24 @@ def _cut(prices: dict[str, pd.DataFrame], day: date) -> dict[str, pd.DataFrame]:
         if not kept.empty:
             out[ticker] = kept.reset_index(drop=True)
     return out
+
+
+def _delisted_as_of(
+    prices: dict[str, pd.DataFrame], delisted: set[str], day: date
+) -> set[str]:
+    """The delisted tickers that had already stopped trading by `day`.
+
+    dim_company says who is delisted *today*. Replaying as of an earlier day
+    d, a stock that still has a price row on d was not delisted yet; calling
+    it delisted would force-close its position at d's close, an exit that
+    never happened. (A ticker with no rows at all up to d is not in `prices`
+    and is not replayed anyway.)
+    """
+    return {
+        ticker
+        for ticker in delisted
+        if ticker in prices and prices[ticker]["date"].iloc[-1] < day
+    }
 
 
 def _vanished(decisions: pd.DataFrame, positions: pd.DataFrame) -> int:
