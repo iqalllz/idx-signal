@@ -15,7 +15,20 @@ import duckdb
 import streamlit as st
 from streamlit.errors import StreamlitSecretNotFoundError
 
+import queries
+
 CACHE_SECONDS = 6 * 3600
+
+# How often the app asks for the newest trading day (one tiny query). That day
+# is part of every cached query's key, so when the evening job adds a day all
+# pages refresh together instead of each query on its own 6-hour clock.
+VERSION_SECONDS = 15 * 60
+
+# Each stock page caches a few queries per ticker; this caps the memory used.
+CACHE_ENTRIES = 200
+
+# The owner's own database. The dashboard's account must not see it.
+SOURCE_DATABASE = "idx_signal"
 
 
 def _quote(text: str) -> str:
@@ -59,6 +72,14 @@ def _connect_cloud() -> duckdb.DuckDBPyConnection:
     except duckdb.Error as error:
         raise CloudConnectError("signing in to MotherDuck", error) from None
     try:
+        owner = reaches_source_database(con)
+    except duckdb.Error as error:
+        raise CloudConnectError("checking the account", error) from None
+    if owner:
+        # The owner's token was pasted instead of the service account's: it
+        # could write to the real database, so refuse to run with it.
+        raise CloudConnectError("checking the account", ValueError())
+    try:
         target = attached_target(con)
         if target is None:
             con.execute(f"ATTACH '{share_url}' AS idx")
@@ -69,6 +90,20 @@ def _connect_cloud() -> duckdb.DuckDBPyConnection:
     return con
 
 
+def reaches_source_database(con) -> bool:
+    """Whether this connection can see the owner's database `idx_signal`.
+
+    A MotherDuck connection lists every database of its account in
+    duckdb_databases(). The service account has none of its own, only the
+    share; the owner's account has idx_signal.
+    """
+    row = con.execute(
+        "SELECT count(*) FROM duckdb_databases() WHERE database_name = ?",
+        [SOURCE_DATABASE],
+    ).fetchone()
+    return row[0] > 0
+
+
 def attached_target(con) -> str | None:
     """What `idx` is attached to on this connection, or None if it is not.
 
@@ -76,7 +111,7 @@ def attached_target(con) -> str | None:
     after the first ATTACH the share is already there as `idx` on every new
     connection (a second ATTACH fails with "already attached"). Reuse it only
     if it is exactly our share: `duckdb_databases().path` names it, e.g.
-    `_share/<share name>/<id>`.
+    `_share/idx_signal_dashboard/<id>`.
     """
     row = con.execute(
         "SELECT path FROM duckdb_databases() WHERE database_name = 'idx'"
@@ -106,20 +141,35 @@ def connect() -> duckdb.DuckDBPyConnection:
         st.stop()
 
 
-@st.cache_data(ttl=CACHE_SECONDS)
-def _cached(query_name: str, _query_fn: Callable, args: tuple):
+@st.cache_data(ttl=VERSION_SECONDS, max_entries=1)
+def _data_version():
+    """The newest trading day, re-read every VERSION_SECONDS."""
+    with connect().cursor() as cur:
+        return queries.data_end(cur)
+
+
+@st.cache_data(ttl=CACHE_SECONDS, max_entries=CACHE_ENTRIES)
+def _cached(query_name: str, _query_fn: Callable, args: tuple, version):
     # A leading underscore tells Streamlit not to hash that parameter, so the
-    # cache key is the query's name plus its arguments. The connection is not
-    # passed in (it cannot be hashed); connect() hands back the shared one.
-    # One cursor per call: a DuckDB connection is not safe to share between
-    # threads, but cursors made from it are, and Streamlit sessions run in
-    # separate threads.
-    return _query_fn(connect().cursor(), *args)
+    # cache key is the query's name, its arguments and the data version. The
+    # connection is not passed in (it cannot be hashed); connect() hands back
+    # the shared one.
+    # One cursor per call, closed when done: a DuckDB connection is not safe
+    # to share between threads, but cursors made from it are, and Streamlit
+    # sessions run in separate threads.
+    with connect().cursor() as cur:
+        return _query_fn(cur, *args)
 
 
 def run(query_fn: Callable, *args):
-    """Run `query_fn(cursor, *args)` and cache the result for 6 hours.
+    """Run `query_fn(cursor, *args)` and cache the result for up to 6 hours.
 
     Query functions must have unique names: the name is part of the cache key.
+    A database error stops the page with the error's class name only: the
+    driver's text can contain the share URL.
     """
-    return _cached(query_fn.__name__, query_fn, args)
+    try:
+        return _cached(query_fn.__name__, query_fn, args, _data_version())
+    except duckdb.Error as error:
+        st.error(f"Cannot load this data right now ({type(error).__name__}).")
+        st.stop()

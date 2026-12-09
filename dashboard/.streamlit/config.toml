@@ -1,0 +1,7 @@
+# Read by Streamlit from the folder next to the entry point (dashboard/app.py),
+# whatever the working directory; see streamlit.config.get_config_files.
+
+[client]
+# An unexpected error shows only its type on the page, never its message or
+# stack trace: a database driver's message can contain the share URL.
+showErrorDetails = "type"

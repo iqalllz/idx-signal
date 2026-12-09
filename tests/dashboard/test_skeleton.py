@@ -1,5 +1,6 @@
 import ast
 import re
+from datetime import date
 from pathlib import Path
 
 import duckdb
@@ -18,9 +19,28 @@ def test_disclaimer_matches_digest():
     assert common.DISCLAIMER == DISCLAIMER
 
 
+def imported_modules(source: str) -> set[str]:
+    """Top-level names of every module `source` imports."""
+    names = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            names |= {alias.name.split(".")[0] for alias in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            names.add(node.module.split(".")[0])
+    return names
+
+
 def test_dashboard_does_not_import_idx_signal():
+    # Checked by parsing: the text "idx_signal" may appear (it is also the
+    # owner's database name, which data.py refuses to see).
     for path in DASHBOARD.rglob("*.py"):
-        assert "idx_signal" not in path.read_text(), path
+        assert "idx_signal" not in imported_modules(path.read_text()), path
+
+
+def test_import_scan_catches_both_forms():
+    assert "idx_signal" in imported_modules("import idx_signal.cli")
+    assert "idx_signal" in imported_modules("from idx_signal import cli")
+    assert "idx_signal" not in imported_modules('x = "idx_signal"')
 
 
 WRITE_WORDS = re.compile(
@@ -129,3 +149,117 @@ def test_attached_target_names_what_idx_points_to(fixture_db):
     assert data.attached_target(con) is None
     con.execute(f"ATTACH '{fixture_db}' AS idx (READ_ONLY)")
     assert data.attached_target(con) == str(fixture_db)
+
+
+# --- the account check (only the share, never the owner's database) ----------
+
+
+def _fake_motherduck(monkeypatch, *statements):
+    """Make duckdb.connect("md:") return a local connection prepared by `statements`.
+
+    No network: the cloud code path runs against an in-memory database that
+    looks like what MotherDuck would hand back.
+    """
+    real_connect = duckdb.connect
+
+    def connect(database=":memory:", *args, **kwargs):
+        if database != "md:":
+            return real_connect(database, *args, **kwargs)
+        con = real_connect()
+        for statement in statements:
+            con.execute(statement)
+        return con
+
+    monkeypatch.setattr(duckdb, "connect", connect)
+
+
+def _cloud_page(monkeypatch) -> AppTest:
+    monkeypatch.delenv("IDX_DASHBOARD_DB", raising=False)
+    at = AppTest.from_file(str(DASHBOARD / "pages" / "today.py"))
+    at.secrets["motherduck_token"] = "not-a-real-token"
+    at.secrets["share_url"] = "md:_share/idx_signal_dashboard/abc"
+    return at.run()
+
+
+def test_owner_token_is_refused(monkeypatch):
+    # The owner's account sees its own database idx_signal; the dashboard's
+    # service account must not, or a leaked app token could write to it.
+    _fake_motherduck(monkeypatch, "ATTACH ':memory:' AS idx_signal")
+    at = _cloud_page(monkeypatch)
+    [message] = [e.value for e in at.error]
+    assert "checking the account failed: ValueError" in message
+    assert "not-a-real-token" not in message
+
+
+def test_service_account_passes_the_account_check(tmp_path, monkeypatch):
+    # No idx_signal in sight: the check passes and the next step runs (here it
+    # fails on purpose, because `idx` is some other database file, so nothing
+    # tries to attach the share for real).
+    other = tmp_path / "other.duckdb"
+    duckdb.connect(str(other)).close()
+    _fake_motherduck(monkeypatch, f"ATTACH '{other}' AS idx (READ_ONLY)")
+    at = _cloud_page(monkeypatch)
+    [message] = [e.value for e in at.error]
+    assert "checking the attached share failed" in message
+
+
+def test_reaches_source_database():
+    con = duckdb.connect()
+    assert not data.reaches_source_database(con)
+    con.execute("ATTACH ':memory:' AS idx_signal")
+    assert data.reaches_source_database(con)
+
+
+# --- query errors after connecting, and the cache key ------------------------
+
+
+def test_query_error_shows_class_name_only(fixture_db, monkeypatch):
+    monkeypatch.setenv("IDX_DASHBOARD_DB", str(fixture_db))
+    script = (
+        "import duckdb, data, streamlit as st\n"
+        "def broken_query(cur):\n"
+        "    raise duckdb.CatalogException('details with md:_share/secret')\n"
+        "data.run(broken_query)\n"
+        "st.markdown('after the query')\n"
+    )
+    at = AppTest.from_string(script).run()
+    assert not at.exception
+    [message] = [e.value for e in at.error]
+    assert message == "Cannot load this data right now (CatalogException)."
+    # st.stop(): nothing after the failed query is drawn.
+    assert not at.markdown
+
+
+def test_new_data_day_refreshes_cached_queries(fixture_db, monkeypatch):
+    import queries
+
+    monkeypatch.setenv("IDX_DASHBOARD_DB", str(fixture_db))
+    # Each real call of counted_query adds one to a counter kept in the
+    # session, so the page shows how many times the query really ran.
+    script = (
+        "import data, streamlit as st\n"
+        "def counted_query(cur):\n"
+        "    st.session_state['calls'] = st.session_state.get('calls', 0) + 1\n"
+        "    return st.session_state['calls']\n"
+        "st.markdown(str(data.run(counted_query)))\n"
+    )
+    at = AppTest.from_string(script).run()
+    assert at.markdown[0].value == "1"
+    at.run()
+    assert at.markdown[0].value == "1"  # cached
+
+    # The evening job has loaded a new day; once the app notices (the small
+    # data-version cache expires), every query runs again.
+    monkeypatch.setattr(queries, "data_end", lambda cur: date(2026, 12, 7))
+    data._data_version.clear()
+    at.run()
+    assert at.markdown[0].value == "2"
+
+
+def test_streamlit_config_hides_error_details():
+    import tomllib
+
+    # Streamlit reads .streamlit/config.toml next to the entry point (and in
+    # the working directory); see streamlit.config.get_config_files.
+    config = tomllib.loads((DASHBOARD / ".streamlit" / "config.toml").read_text())
+    assert config["client"]["showErrorDetails"] == "type"
