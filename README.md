@@ -20,7 +20,10 @@ reports only out-of-sample results next to a luck baseline. **Phase 5a
 (signals)** runs after the daily job: it checks which strategy x stock pairs
 that may signal fired today, tracks each signal as a virtual position with the
 backtest engine's own rules, and sends a digest to a private Telegram group
-(plus an alert if the job fails).
+(plus an alert if the job fails). **Phase 5b (dashboard)** is a private, phone-first Streamlit app that reads
+the warehouse through a read-only MotherDuck share: today's signals, a page per
+stock, a live-versus-backtest honesty check and the strategy report. Each digest
+line links to the stock's page.
 
 ## Setup
 
@@ -322,6 +325,37 @@ Architecture of the evening (phase 5a on top of phase 3 and 4):
 The study guide, `docs/study/phase-5a.md`, walks through the replay, the frozen
 decisions, the design choices, the known limits and interview questions.
 
+## Phase 5b: the dashboard
+
+A private Streamlit app (`dashboard/`, four pages: Today, Stock, Live vs
+backtest, Strategies) hosted on Streamlit Community Cloud. It only reads. It
+signs in to MotherDuck as a separate service account that can read one
+restricted share of the warehouse and nothing else (the free Lite plan has no
+read-only tokens, so the share provides the read-only guarantee). Queries are
+cached for 6 hours. When the repository variable `DASHBOARD_URL` is set, each
+entry and exit line in the digest gets a `chart` link to the stock's page.
+
+```
+uv run idx dashboard-share --grantee idx_dashboard    # once: create the share, grant the service account (owner token)
+MOTHERDUCK_TOKEN=... uv run idx dashboard-check --share-url 'md:_share/...'   # proves it can read and cannot write
+IDX_DASHBOARD_DB=data/warehouse.duckdb uv run streamlit run dashboard/app.py  # local preview, no token
+```
+
+Setup (service account, share, deploy, invitations, phone checklist):
+[`docs/setup/dashboard.md`](docs/setup/dashboard.md). The app installs only
+`dashboard/requirements.txt`, not the pipeline's dependencies.
+
+```
+ phone <- Telegram digest link -> Streamlit Community Cloud (private, invited emails)
+                                     | service-account token, read-only share
+                                     v
+ MotherDuck: idx_signal -> restricted share (auto-updating) -> marts.*, signals.*, backtest.*
+```
+
+The study guide, `docs/study/phase-5b.md`, walks through the files, the access
+design, the caching and compute budget, the honesty page and interview
+questions.
+
 ## Architecture (Phase 1)
 
 ```
@@ -389,7 +423,11 @@ empty (31 delisted + 27 listed). See `docs/sources.md` for the full results.
   testing and the chance baseline.
 - `docs/study/phase-5a.md`: the same for the daily signals, the Telegram
   digest and the alert.
+- `docs/study/phase-5b.md`: the same for the dashboard, the read-only share and
+  the honesty page.
 - `docs/setup/motherduck.md`: the one-off MotherDuck and GitHub setup.
 - `docs/setup/telegram.md`: the one-off Telegram bot, group and secrets setup.
+- `docs/setup/dashboard.md`: the one-off service account, share, Streamlit
+  deploy and viewer invitations.
 - `docs/sources.md`: what was probed, what is blocked, and the real backfill
   results.

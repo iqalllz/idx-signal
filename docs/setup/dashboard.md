@@ -5,6 +5,10 @@ Streamlit app that reads your data through a **read-only MotherDuck share**.
 The app logs in as a separate **service account** that can read the share and
 nothing else, so even a leaked app token cannot change or delete your data.
 
+Why a share and not a "read scaling" token: MotherDuck's free **Lite** plan
+has no read-only read-scaling instances, so the read-only part comes from the
+share itself (the service account may only read it), not from the token type.
+
 **Where each command goes.** Every command in a grey box below is typed or
 pasted into the **Terminal app** on your Mac (not into Telegram, GitHub, a
 browser, or a chat), in a window opened **inside the `idx-signal` folder**.
@@ -43,7 +47,7 @@ Text in `<ANGLE_BRACKETS>` is a placeholder: replace it, without the brackets.
    Scaling token cannot attach a share, which is the first thing the app does
    (tested 2026-12-09: it fails with `PermissionException`). Read/Write is
    still safe here: the share is read-only for this account, and step 3
-   proves the account cannot write to `idx_signal`. Leave "expire" off. The
+   proves writes to the share are refused. Leave "expire" off. The
    token is shown only once, so **leave this dialog open, do not copy it
    yet.**
 
@@ -76,8 +80,15 @@ URL. Copy it (select the line, Cmd+C) and keep it handy for steps 3 and 4.
 Running the command again is safe.
 
 If it prints `Creating the share failed (<SomeError>)`, **write down the
-error name and share it with Claude in the chat**; do not retry in a loop. ("Restricted" shares and `GRANT` on a Lite plan are documented but have
-not been tried on a real Lite account yet; your result is the first test.)
+error name and share it with Claude in the chat**; do not retry in a loop.
+
+**If the app or step 3 later fails to attach the share**, re-run this command: the grant once vanished (probably when tokens
+or accounts were changed), and running it again restores it.
+
+Note: the owner's organisation was still on the MotherDuck **Business trial**
+when this was first checked (2026-12-09), so restricted shares and `GRANT`
+worked there. After the trial ends and the organisation is on Lite, **re-run
+step 2 and step 3** to confirm they still pass.
 
 ## 3. Check what the app token can do
 
@@ -99,6 +110,11 @@ Latest digest date: <the last digest day, or none>
 Write blocked: yes
 ```
 
+MotherDuck remembers the shares an account has attached, so a second attach
+fails with "already attached". The check (and the app) therefore reuse the
+share already attached as `idx`, but only if its path names **our** share;
+anything else is refused. Running the check again is safe.
+
 The command exits with an error unless `Can read: yes` **and** `Write blocked:
 yes`. If `Write blocked: no`, the app identity is too powerful: do not go on;
 note what happened and share it with Claude in the chat. If `Can read: no` it prints the error class name; share that name with Claude in the chat.
@@ -113,9 +129,14 @@ not that the share is wrong.
 2. **Create app**, "Deploy a public app from GitHub" flow (the name is
    misleading: privacy is set below). Repository: your `idx-signal`.
    **Branch: `main`.** Main file path: `dashboard/app.py`.
-   > **For the first test only:** deploy branch `phase-5b-dashboard`
-   > (the dashboard is not on `main` yet). After the merge, change the branch
-   > to `main` in the app's settings.
+   > **Before the merge only:** the dashboard is not on `main` yet, so deploy
+   > branch `phase-5b-dashboard`. **After the merge, deploy branch `main`**:
+   > change the branch in the app's settings (or delete and re-create the app)
+   > and **Reboot app**.
+
+   Community Cloud installs `dashboard/requirements.txt` (the file next to the
+   entry point), not the root `uv.lock`. If you change the app's libraries,
+   change that file.
 3. Open **Advanced settings**: **Python version 3.13**.
 4. In the **Secrets** box you paste TOML (a tiny settings format). It has
    exactly two lines. First type this skeleton into the box, with the share URL
@@ -129,8 +150,9 @@ not that the share is wrong.
 
 5. Now the token. **This is the one place a token is pasted into a web
    form.** It is acceptable because Streamlit stores secrets encrypted and
-   this token is the read-only identity from step 1 (it cannot change your
-   data; you can delete it in MotherDuck any time). Do it in this order:
+   this token belongs to the service account from step 1, which can only read
+   the share (step 3 proved writes are refused; you can delete the token in
+   MotherDuck any time). Do it in this order:
 
    1. In the **Terminal app** run:
       ```bash
@@ -164,14 +186,20 @@ Copy the app's address from the browser (like
 `https://<name>.streamlit.app`, no trailing text), then in the **Terminal app**:
 
 ```bash
-gh variable set DASHBOARD_URL --body '<APP_URL>'
+gh variable set DASHBOARD_URL --body 'https://<name>.streamlit.app'
 ```
+
+The address **must start with `https://`** and have no path after the host.
 
 A repository **variable** (not a secret) is right here: it is only an address.
 From the next digest, each stock line gets a link. Check with
 `gh variable list`.
 
 ## 7. Phone checklist (do this on your phone, then fill in the results)
+
+Already seen once on a private app (2026-12-09): after signing in on a phone,
+`/stock?ticker=BBCA` landed on the Stock page, so deep links survive the login.
+The list below is still worth doing with your own account and Telegram.
 
 Do it **signed out first**: open the app once in a private/incognito tab and
 sign out, or use a viewer who has never opened it. Write what happens after
@@ -220,10 +248,26 @@ takes a minute. That is normal, not broken.
 
 - **"This app is asleep" / "Zzzz"**: tap **Yes, get this app back up**; wait a
   minute.
-- **"Cannot reach the data"** (shown by the app): the secrets are wrong or
-  the share cannot be attached. Redo step 3 in the Terminal; if it passes
-  there, re-paste the two secrets (app Settings, Secrets) and **Reboot app**.
-  The page never shows the real error (it could contain secrets).
+- **"Cannot reach the data right now (<step> failed: <ErrorName>)"** (shown
+  by the app): the page names the failed step and only the error's class name,
+  never the driver's text (it could contain the share URL or token). The step
+  tells you where to look:
+  - `reading secrets`: the app's Secrets box lacks `motherduck_token` or
+    `share_url`, or its TOML is malformed. Fix the two lines (step 4.4).
+  - `checking share_url`: `share_url` does not start with `md:_share/` or
+    contains a quote. Paste the line from step 2 again.
+  - `signing in to MotherDuck`: the token is wrong, expired or deleted.
+    Replace the token (below).
+  - `attaching the share`: signed in, but the share cannot be attached. Usual
+    causes: the grant vanished (re-run step 2) or the token is a Read Scaling
+    one (create a Read/Write token, step 1.2; the error is
+    `PermissionException`).
+  - `checking the attached share`: MotherDuck already has a *different*
+    database attached as `idx` for this account. Check `share_url` is the
+    share from step 2.
+
+  Redo step 3 in the Terminal; if it passes there, re-paste the two secrets
+  (app Settings, Secrets) and **Reboot app**.
 - **Sign-in loops or a blank page in Telegram**: Telegram's in-app browser
   often blocks Google sign-in. Open the link in **Safari or Chrome** (menu,
   "Open in browser"), sign in there once, then try the Telegram link again.
