@@ -17,7 +17,8 @@ day = data.run(queries.latest_digest_day)
 # (section code from queries.today_rows, heading, what the section means)
 SECTIONS = [
     ("new", "New entries", "Signalled on this day: buy at the next open."),
-    ("exit", "Exits", "Still held; an exit has been signalled: sell at the next open."),
+    # An exit can wait several days (limit down, no trade), so no "next open" here.
+    ("exit", "Exits", "Still held; an exit has been signalled: sell when possible."),
     ("open", "Open positions", "Held, no exit signalled yet."),
 ]
 
@@ -31,7 +32,9 @@ def show_row(row) -> None:
         label=f"**{row.ticker}** · {row.strategy}",
         query_params={"ticker": row.ticker, "strategy": row.strategy},
     )
-    details = [str(row.liquidity_label)]
+    details = []
+    if not common.is_missing(row.liquidity_label):
+        details.append(str(row.liquidity_label))
     if not common.is_missing(row.days_held):
         # Before fees: the fees are only known once the position is sold.
         details.append(

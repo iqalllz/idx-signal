@@ -119,6 +119,16 @@ def test_today_rows_link_to_the_stock_page(full_db, monkeypatch):
     assert "thin" in page
 
 
+def test_today_hides_a_missing_liquidity_label(full_db, monkeypatch):
+    con = duckdb.connect(str(full_db))
+    con.execute("UPDATE marts.fct_signal SET liquidity_label = NULL")
+    con.close()
+    at = open_page(full_db, monkeypatch, "today")
+    captions = " ".join(c.value for c in at.caption)
+    assert "None" not in captions and "<NA>" not in captions and "nan" not in captions
+    assert "record: 20 trades" in captions
+
+
 def test_today_without_digest(empty_signals_db, monkeypatch):
     at = open_page(empty_signals_db, monkeypatch, "today")
     assert "No digest yet" in texts(at)
@@ -148,8 +158,10 @@ def test_stock_strategy_from_the_link(full_db, monkeypatch):
     [strategy_box] = [box for box in at.selectbox if box.key == "strategy"]
     assert strategy_box.value == "donchian"
     assert strategy_box.options[0] == "All"
-    # Only the chosen strategy's verdict is listed.
-    assert "Qualified to signal" not in texts(at)
+    # Only the chosen strategy's verdict is listed (donchian has 8 trades).
+    page = texts(at)
+    assert "**donchian**: Not qualified: too few trades (<15)" in page
+    assert "Qualified to signal" not in page
 
 
 def test_stock_ignores_an_unknown_strategy(full_db, monkeypatch):
@@ -184,7 +196,36 @@ def test_stock_unknown_ticker_offers_a_search(full_db, monkeypatch, ticker):
 
 def test_stock_without_backtest_trades(full_db, monkeypatch):
     at = open_page(full_db, monkeypatch, "stock", ticker="A'B")
-    assert "No out-of-sample trades" in texts(at)
+    page = texts(at)
+    assert "No out-of-sample trades" in page
+    assert "No live signals for this stock yet." in page
+
+
+def test_stock_live_signals_carry_their_record(full_db, monkeypatch):
+    at = open_page(full_db, monkeypatch, "stock", ticker="AAAA")
+    page = texts(at)
+    assert "record when signalled: 20 trades, 60% wins, mean +2.0%" in page
+    assert "No live signals for this stock yet." not in page
+
+
+def test_stock_special_monitoring_never_qualifies(fixture_db, tmp_path, monkeypatch):
+    # BBBB is on special monitoring; make its numbers qualify anyway.
+    db = _copy(
+        fixture_db,
+        tmp_path,
+        "UPDATE marts.fct_strategy_performance"
+        " SET may_signal = true, board_history_unknown = true WHERE ticker = 'BBBB'",
+    )
+    at = open_page(db, monkeypatch, "stock", ticker="BBBB")
+    page = texts(at)
+    assert "**ma_cross**: Not qualified: special monitoring board" in page
+    assert "Qualified to signal" not in page
+    assert "Board history unknown" in page
+
+
+def test_stock_board_history_known_has_no_caption(full_db, monkeypatch):
+    at = open_page(full_db, monkeypatch, "stock", ticker="AAAA")
+    assert "Board history unknown" not in texts(at)
 
 
 # --- Live vs backtest --------------------------------------------------------
@@ -196,6 +237,24 @@ def test_live_flags_small_samples(full_db, monkeypatch):
     # ma_cross has 2 closed live trades in the fixture.
     assert "ma_cross: too few trades to judge (n < 10)" in page
     assert len(at.get("plotly_chart")) == 1
+
+
+def test_live_enough_trades_has_no_note(fixture_db, tmp_path, monkeypatch):
+    # Ten closed donchian trades: enough to judge.
+    rows = ", ".join(
+        "('donchian', 'AAAA', 'p2', '2026-10-01', 'closed', 0.01, 16, 0.5, 0.01)"
+        for _ in range(10)
+    )
+    db = _copy(
+        fixture_db,
+        tmp_path,
+        "INSERT INTO marts.fct_signal (strategy, ticker, params_key, signal_date,"
+        " status, net_return, oos_trades, win_rate, mean_net) VALUES " + rows,
+    )
+    at = open_page(db, monkeypatch, "live")
+    page = texts(at)
+    assert "donchian: too few trades" not in page
+    assert "ma_cross: too few trades to judge (n < 10)" in page
 
 
 def test_live_without_closed_trades(empty_signals_db, monkeypatch):
@@ -214,6 +273,18 @@ def test_strategies_cards_and_survivorship(full_db, monkeypatch):
     assert "4.0 by chance" in page  # mean of the ma_cross repeats 3 and 5
     assert "31 delisted" in page and "82" in page
     assert not any("different runs" in w.value for w in at.warning)
+
+
+def test_strategies_chance_wording(full_db, monkeypatch):
+    page = texts(open_page(full_db, monkeypatch, "strategies"))
+    assert "placed on random dates (20 repeats)" in page
+    assert "shuffled" not in page
+
+
+def test_strategies_without_results(fixture_db, tmp_path, monkeypatch):
+    db = _copy(fixture_db, tmp_path, "DELETE FROM marts.fct_strategy_performance")
+    at = open_page(db, monkeypatch, "strategies")
+    assert "No backtest results yet." in texts(at)
 
 
 def test_strategies_warns_on_mixed_runs(fixture_db, tmp_path, monkeypatch):

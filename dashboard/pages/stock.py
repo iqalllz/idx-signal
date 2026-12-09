@@ -60,7 +60,8 @@ if any(common.is_true(v) for v in stats["board_history_unknown"]):
     # The warehouse knows only today's board, so the backtest could not tell
     # which board the stock was on in the past (see fct_strategy_performance).
     st.caption(
-        "Board history unknown: the backtest used today's board for every past day."
+        "Board history unknown: the stock is on a special board now and may have"
+        " traded under other rules before, so its backtest is less certain."
     )
 
 # --- strategy choice ---------------------------------------------------------
@@ -115,11 +116,11 @@ def status_label(row) -> str:
     # may_signal is the one flag the signal engine reads. A special
     # monitoring stock never signals, even when its numbers would qualify.
     special = common.is_true(company["is_special_monitoring"])
-    if common.is_true(row["may_signal"]) and not special:
+    if common.is_true(row.may_signal) and not special:
         return "Qualified to signal"
-    if common.is_true(row["may_signal"]):
+    if common.is_true(row.may_signal):
         return "Not qualified: special monitoring board"
-    return f"Not qualified: {row['qualification_reason']}"
+    return f"Not qualified: {row.qualification_reason}"
 
 
 if not chosen.empty:
@@ -147,11 +148,12 @@ if not chosen.empty:
     # The verdict is the line people read first; as a table column it would be
     # cut off on a phone, so each strategy gets its own line instead.
     for row in chosen.itertuples():
-        st.markdown(f"**{row.strategy}**: {status_label(row._asdict())}")
+        st.markdown(f"**{row.strategy}**: {status_label(row)}")
     st.caption(
         f"A pair qualifies with at least {queries.MIN_PAIR_TRADES} out-of-sample"
-        " trades and a mean net return above 0, when the strategy as a whole is"
-        " profitable. Mean net = average return per trade after fees."
+        " trades and a mean net return above 0, and only if the strategy's mean"
+        " over all its closed out-of-sample trades is above 0 too."
+        " Mean net = average return per trade after fees."
     )
     with st.expander("More numbers"):
         for row in chosen.itertuples():

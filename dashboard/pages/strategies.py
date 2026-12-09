@@ -25,11 +25,14 @@ if not data.run(queries.runs_consistent):
 
 st.caption(
     "Qualifying = stocks this strategy may signal on. By chance = how many"
-    " qualified on average when the same test ran on shuffled prices: a"
-    " strategy is only interesting if it clearly beats chance."
+    " pairs qualified on average when the same trades were placed on random"
+    " dates (20 repeats): a strategy is only interesting if it clearly beats"
+    " chance."
 )
 
 summary = data.run(queries.strategy_summary)
+if summary.empty:
+    st.info("No backtest results yet.")
 for row in summary.itertuples():
     with st.container(border=True):
         st.subheader(row.strategy)
@@ -39,7 +42,7 @@ for row in summary.itertuples():
         grid = "n/a" if common.is_missing(row.grid_size) else str(int(row.grid_size))
         st.markdown(
             f"Mean per trade: **{common.pct(row.pooled_mean_net, signed=True)}**"
-            f" (all out-of-sample trades, after fees)  \n"
+            f" (closed out-of-sample trades, after fees)  \n"
             f"Stocks tested: {row.pairs_tested}  \n"
             f"Qualifying: **{row.pairs_qualifying}** vs {chance} by chance  \n"
             f"Parameter sets tried per tuning: {grid}"
