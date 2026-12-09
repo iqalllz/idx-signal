@@ -411,8 +411,10 @@ cost is compute, which is tiny here, and the need to freeze what was announced.
 Entry and exit flags of days with a sent digest come from an append-only log of
 what the digest announced, not from recomputed indicators. Yahoo rewrites
 adjusted prices after dividends, so recomputed flags could differ. Fills and
-returns are still computed by the engine. A test alters past prices and checks
-a logged entry survives, and the run counts any logged entry that vanished.
+returns are still computed by the engine. Time stops are the exception: they
+count rows, which no price rewrite can move, so the engine re-derives them and
+they are not logged. A test alters past prices and checks a logged entry
+survives, and the run counts any logged entry that vanished.
 
 **3. Why does a signal on day t use the snapshot with `data_end` < t?**
 The monthly backtest runs after the daily digest on the same evening and its
