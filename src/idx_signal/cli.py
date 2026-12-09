@@ -16,7 +16,7 @@ from typing import Annotated
 import duckdb
 import typer
 
-from idx_signal import cloud, config, warehouse
+from idx_signal import cloud, config, dashboard_access, warehouse
 from idx_signal.backtest import report
 from idx_signal.backtest.baseline import chance_baseline
 from idx_signal.backtest.data import load_companies, load_ihsg, load_prices
@@ -687,3 +687,66 @@ def alert(
         typer.echo(f"Alert not sent: {error}")
         return
     typer.echo("Alert sent.")
+
+
+def _yes(flag: bool) -> str:
+    return "yes" if flag else "no"
+
+
+@app.command("dashboard-share")
+def dashboard_share(
+    grantee: Annotated[
+        str,
+        typer.Option(help="Username of the dashboard's MotherDuck service account."),
+    ],
+) -> None:
+    """Create the read-only dashboard share and print its URL.
+
+    Run with the OWNER's token in MOTHERDUCK_TOKEN. Prints only the URL (it
+    is not a password, but keep it out of the repo); see docs/setup/dashboard.md.
+    """
+    try:
+        con = dashboard_access.connect_with_token()
+    except RuntimeError as error:
+        typer.echo(str(error))
+        raise typer.Exit(code=1) from None
+    try:
+        url = dashboard_access.create_share(con, grantee)
+    except ValueError as error:
+        typer.echo(str(error))
+        raise typer.Exit(code=1) from None
+    except (RuntimeError, duckdb.Error) as error:
+        # Class name only: a cloud driver's text is not echoed (see cloud.connect).
+        typer.echo(f"Creating the share failed ({type(error).__name__}).")
+        raise typer.Exit(code=1) from None
+    finally:
+        con.close()
+    typer.echo(url)
+
+
+@app.command("dashboard-check")
+def dashboard_check(
+    share_url: Annotated[str, typer.Option(help="The URL printed by dashboard-share.")],
+) -> None:
+    """Check the app's token: it can read the share and cannot write.
+
+    Run with the APP's (service account) token in MOTHERDUCK_TOKEN. Prints
+    dates and yes/no only. Exit 1 unless it can read and writing is refused.
+    """
+    try:
+        con = dashboard_access.connect_with_token()
+    except RuntimeError as error:
+        typer.echo(str(error))
+        raise typer.Exit(code=1) from None
+    try:
+        report = dashboard_access.check_access(con, share_url)
+    finally:
+        con.close()
+    typer.echo(f"Can read: {_yes(report.can_read)}")
+    if report.error:
+        typer.echo(f"Attach or read failed ({report.error}).")
+    typer.echo(f"Latest price date: {report.latest_price_date or 'none'}")
+    typer.echo(f"Latest digest date: {report.latest_digest_date or 'none'}")
+    typer.echo(f"Write blocked: {_yes(report.write_blocked)}")
+    if not (report.can_read and report.write_blocked):
+        raise typer.Exit(code=1)
