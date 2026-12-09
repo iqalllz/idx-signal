@@ -653,7 +653,7 @@ def signals(
         # driver's text in its message: the class name only, on a public log.
         typer.echo(
             f"idx signals failed ({type(error).__name__}); "
-            "see the traceback-free log above."
+            "details hidden (they may contain data)."
         )
         raise typer.Exit(code=1) from None
     _public_line(summary_line(result))

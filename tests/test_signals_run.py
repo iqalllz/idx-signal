@@ -603,7 +603,7 @@ def test_cli_unexpected_error_hides_its_text(dev_wh, monkeypatch):
     result = runner.invoke(cli.app, ["signals"])
     assert result.exit_code == 1
     assert result.output.strip() == (
-        "idx signals failed (ValueError); see the traceback-free log above."
+        "idx signals failed (ValueError); details hidden (they may contain data)."
     )
     assert "AAAA" not in result.output
 
@@ -665,3 +665,12 @@ def test_cli_quiet_day_needs_no_telegram_secrets(dev_wh):
         result = runner.invoke(cli.app, ["signals", "--send", "--date", day])
         assert result.exit_code == 0, result.output
         assert "no digest tonight" in result.output
+
+
+def test_summary_line_says_digest_or_digests():
+    one = run_module.RunSummary(status="sent", digests_sent=1)
+    assert summary_line(one).startswith("Signals: 1 digest sent, ")
+    two = run_module.RunSummary(status="sent", digests_sent=2)
+    assert summary_line(two).startswith("Signals: 2 digests sent, ")
+    printed = run_module.RunSummary(status="printed", digests_printed=1)
+    assert summary_line(printed).startswith("Signals: 1 digest printed (not sent), ")

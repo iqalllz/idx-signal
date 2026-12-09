@@ -262,9 +262,9 @@ def summary_line(summary: RunSummary) -> str:
     if summary.status in ("quiet", "already_sent"):
         return f"Signals: no digest tonight ({summary.note})."
     if summary.status == "sent":
-        line = f"Signals: {summary.digests_sent} digests sent"
+        line = f"Signals: {_digests(summary.digests_sent)} sent"
     else:
-        line = f"Signals: {summary.digests_printed} digests printed (not sent)"
+        line = f"Signals: {_digests(summary.digests_printed)} printed (not sent)"
     line += (
         f", {summary.new_entries} new entries, {summary.exits} exits, "
         f"{summary.open_positions} open positions."
@@ -278,6 +278,10 @@ def summary_line(summary: RunSummary) -> str:
 
 
 # --- helpers ----------------------------------------------------------------
+
+
+def _digests(count: int) -> str:
+    return f"{count} digest" if count == 1 else f"{count} digests"
 
 
 def _read_inputs(con_factory, today: date) -> _Inputs:
