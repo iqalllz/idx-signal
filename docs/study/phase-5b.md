@@ -313,7 +313,10 @@ equal.
   trades, with the same holding lengths, placed on random entry dates, 20 times, from
   the fewest to the most stocks that qualified that way. The blue dot is the real
   count. Both sides use the same pair rule (at least 15 trades and a mean above 0), as
-  in phase 4's report. Settings per year and the survivorship warning follow. Before
+  in phase 4's report. Each card also shows the **average per year**, because one
+  pooled average can hide that the profit came from a single year. Below the cards,
+  "Does a good record carry over?" tests how signals are picked (next section).
+  Settings per year and the survivorship warning follow. Before
   the first monthly backtest the page says "No backtest results yet."
 
 ### The digest link (`src/idx_signal/signals/digest.py`, `daily.yml`)
@@ -416,6 +419,42 @@ not with the latest backtest.
 What the page cannot tell you: with a few months of live record the gap between
 live and quoted is mostly noise. It is the first out-of-sample evidence there is,
 and it needs time.
+
+## Does a good record carry over?
+
+Signals go to stocks where a rule did well before. That only makes sense if a good
+record says something about the future, so the Strategies page tests it
+(`queries.record_check`):
+
+1. For each year, judge every stock on the trades that were **already sold before
+   1 January**. At least 5 trades; a good record is a mean above zero.
+2. Compare the trades both groups made **in that year**.
+3. Count a year only if both groups made at least 30 trades.
+
+The judgement never sees the year it is tested on. On the data up to 4 Dec 2026:
+
+| Rule | Made money in | Good record did better in |
+|---|---|---|
+| Volume spike | 1 of 4 years | 1 of 3 years |
+| Breakout | 2 of 4 | 2 of 2 |
+| Band bounce | 3 of 4 | 2 of 2 |
+| Oversold bounce | 4 of 4 | too few trades to tell |
+| Trend cross | 2 of 4 | 0 of 1 |
+
+What this says, and does not say:
+
+- **The rule behind nearly all signals is the least steady one.** Volume spike earned
+  +7.6% per trade in 2025 and lost in the other three years.
+- **The qualification rule favours busy rules.** It needs 15 trades on one stock. The
+  volume rule fires often enough; Oversold bounce made money every year but never
+  reaches 15 on any stock, so it sends nothing.
+- **It is a rough check.** Two or three years is very little, trades in the same weeks
+  move together, and the answer depends on the minimum: at 15 earlier trades instead
+  of 5, the good group wins 2025 for volume spike. And missing delisted stocks flatter
+  rules that buy after a fall, so Oversold bounce is not proven either.
+
+The check changes nothing in the pipeline. It is the argument for revisiting the
+qualification rule, as a change of its own with the pass mark written down first.
 
 ## Testing with AppTest
 
@@ -593,3 +632,11 @@ The first drawings were SVG. All tests passed and the page showed nothing, becau
 Streamlit strips SVG from HTML. AppTest sees what the app sends, not what the browser
 keeps. I found it by looking at the page, switched to plain HTML, and added a test
 that allows only the tags that survive.
+
+**14. Did you test whether your own selection rule works?**
+Yes, and it is weak. I judged each stock on trades finished before a year began and
+compared the good and the poor group in that year. For the volume rule, which sends
+nearly all signals, the good group did better in only 1 of 3 years, and the rule
+itself made money in 1 of 4. I put that on the dashboard instead of hiding it. The
+sample is small and the result shifts with the minimum number of trades, so I call it
+a reason to redesign the rule, not proof.

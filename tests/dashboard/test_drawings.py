@@ -35,6 +35,7 @@ ALL = {
     "luck_band": drawings.luck_band(5, 4, 7),
     "promise_gap": drawings.promise_gap(0.01, 0.02),
     "progress": drawings.progress(1, 10),
+    "year_bars": drawings.year_bars([(2024, 0.01), (2025, -0.02)]),
 }
 
 
@@ -126,3 +127,28 @@ def test_promise_gap_shows_both_numbers_in_order(live, promised):
 def test_progress_never_overflows(done, width):
     [bar] = marks(parse(drawings.progress(done, 20)), "done")
     assert bar["width"] == width
+
+
+def test_year_bars_point_left_for_a_loss_and_right_for_a_gain():
+    root = parse(drawings.year_bars([(2023, -0.01), (2024, 0.08), (2025, 0.04)]))
+    [zero] = marks(root, "zero")
+    [loss], wins = marks(root, "loss"), marks(root, "win")
+
+    def width(mark):
+        return float(mark["width"].removesuffix("%"))
+
+    assert left(loss) + width(loss) == pytest.approx(left(zero), abs=0.02)
+    assert all(left(w) == pytest.approx(left(zero), abs=0.02) for w in wins)
+    # Lengths are to scale: 8% is twice as long as 4%.
+    assert width(wins[0]) == pytest.approx(2 * width(wins[1]), abs=0.02)
+
+
+def test_year_bars_name_every_year_and_value():
+    root = parse(drawings.year_bars([(2023, -0.009), (2024, 0.076)]))
+    assert words(root).split() == ["2023", "-0.9%", "2024", "+7.6%"]
+    assert root.get("aria-label") == "Average per trade: 2023 -0.9%, 2024 +7.6%."
+
+
+def test_year_bars_survive_only_zeros_and_no_years():
+    assert parse(drawings.year_bars([(2024, 0.0)])) is not None
+    assert drawings.year_bars([]) == ""

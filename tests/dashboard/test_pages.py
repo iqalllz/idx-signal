@@ -711,11 +711,42 @@ def test_strategies_typical_next_to_average(full_db, monkeypatch):
     assert "3 trades, 67% won. Typical **+3.0%**, average +3.7%" in page
 
 
+def test_strategies_show_each_year(full_db, monkeypatch):
+    at = open_page(full_db, monkeypatch, "strategies")
+    # ma_cross: three closed trades, all in 2025.
+    assert "Made money in **1 of 1** years" in texts(at)
+    assert "Average per trade: 2025 +3.7%." in drawings_on(at)
+
+
+def test_strategies_good_record_next_year(full_db, monkeypatch):
+    con = duckdb.connect(str(full_db))
+    for ticker, earlier, later in (("GOOD", 0.1, -0.04), ("POOR", -0.1, 0.02)):
+        for year, value, count in ((2025, earlier, 5), (2026, later, 30)):
+            con.execute(
+                "INSERT INTO marts.fct_backtest_trade (strategy, ticker, entry_date,"
+                " exit_date, exit_reason, net_return) SELECT 'ma_cross', ?,"
+                " make_date(?, 6, 1), make_date(?, 6, 20), 'signal', ? FROM range(?)",
+                [ticker, year, year, value, count],
+            )
+    con.close()
+    page = texts(open_page(full_db, monkeypatch, "strategies"))
+    assert "Does a good record carry over?" in page
+    assert "**Trend cross:** yes in 0 of 1 years" in page
+    # donchian has no year with enough trades on both sides.
+    assert "**Breakout:** too few trades to tell" in page
+
+
+def test_stock_record_points_to_the_carry_over_check(full_db, monkeypatch):
+    at = open_page(full_db, monkeypatch, "stock", ticker="AAAA", strategy="ma_cross")
+    assert "does not have to carry over" in texts(at)
+
+
 def test_strategies_survivorship_and_parameters(full_db, monkeypatch):
     at = open_page(full_db, monkeypatch, "strategies")
     page = texts(at)
     assert "Delisted stocks included: 31." in page
     assert "no prices: 82 delisted stocks" in page
+    assert "most of all for rules that buy after a fall" in page
     assert "Settings chosen each year" in page
     assert not any("different runs" in w.value for w in at.warning)
 

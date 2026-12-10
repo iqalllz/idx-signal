@@ -302,6 +302,7 @@ with right:
         st.caption(
             "Every past trade of this rule on this stock, after fees, in years the"
             " rule was not tuned on. The triangle marks the typical (median) trade."
+            " A good record does not have to carry over: the Strategies page tests it."
         )
         mine = stats[stats["strategy"] == strategy]
         pair = None if mine.empty else next(mine.itertuples())
