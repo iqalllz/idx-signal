@@ -24,6 +24,14 @@ INDEX_TICKER = "IHSG"
 # Below this many closed live trades a strategy is "too few trades to judge".
 LIVE_MIN_TRADES = 10
 
+# record_check: a stock's record counts as known once it has this many earlier
+# trades. Fewer than MIN_PAIR_TRADES on purpose: at 15, only the last two years
+# have enough stocks to compare.
+MIN_RECORD_TRADES = 5
+
+# record_check: below this many trades in either group, a year is not compared.
+MIN_GROUP_TRADES = 30
+
 # Columns of marts.fct_signal: the replay's position columns, then the ones the
 # mart adds. Used to return a correctly shaped empty table when the mart does
 # not exist yet (a fresh share has no live signals).
@@ -656,6 +664,84 @@ def strategy_summary(cur) -> pd.DataFrame:
         ORDER BY pairs.strategy
         """,
         [MIN_PAIR_TRADES],
+    )
+
+
+def yearly_results(cur) -> pd.DataFrame:
+    """Per strategy and year of buying: closed trades and their mean return.
+
+    One pooled average can hide that all the profit came from a single year.
+    """
+    if not _backtest_ready(cur):
+        return pd.DataFrame(columns=["strategy", "year", "trades", "mean_net"])
+    return _frame(
+        cur,
+        """
+        SELECT strategy, year(entry_date) AS year, count(*) AS trades,
+            avg(net_return) AS mean_net
+        FROM idx.marts.fct_backtest_trade
+        WHERE exit_reason <> 'open_at_end'
+        GROUP BY strategy, year(entry_date)
+        ORDER BY strategy, year
+        """,
+    )
+
+
+def record_check(cur) -> pd.DataFrame:
+    """Do stocks with a good record do better in the year that follows?
+
+    For each year, every stock is judged on its trades that were already sold
+    before 1 January: a good record is a mean above 0, a poor one is not. Then
+    the two groups' trades bought in that year are compared. This is how the
+    signals pick their stocks, tested on years the judgement could not see.
+
+    One row per strategy and year: how many trades each group made, and their
+    mean return (missing when a group made none).
+    """
+    if not _backtest_ready(cur):
+        return pd.DataFrame(
+            columns=[
+                "strategy",
+                "year",
+                "good_trades",
+                "good_mean",
+                "poor_trades",
+                "poor_mean",
+            ]
+        )
+    return _frame(
+        cur,
+        """
+        WITH trades AS (
+            SELECT strategy, ticker, exit_date, net_return,
+                year(entry_date) AS year
+            FROM idx.marts.fct_backtest_trade
+            WHERE exit_reason <> 'open_at_end'
+        ),
+        years AS (
+            SELECT DISTINCT year FROM trades
+        ),
+        judged AS (
+            SELECT years.year, trades.strategy, trades.ticker,
+                avg(trades.net_return) > 0 AS good
+            FROM years
+            INNER JOIN trades ON trades.exit_date < make_date(years.year, 1, 1)
+            GROUP BY years.year, trades.strategy, trades.ticker
+            HAVING count(*) >= ?
+        )
+        SELECT
+            strategy,
+            year,
+            count(*) FILTER (WHERE good) AS good_trades,
+            avg(net_return) FILTER (WHERE good) AS good_mean,
+            count(*) FILTER (WHERE NOT good) AS poor_trades,
+            avg(net_return) FILTER (WHERE NOT good) AS poor_mean
+        FROM judged
+        INNER JOIN trades USING (strategy, ticker, year)
+        GROUP BY strategy, year
+        ORDER BY strategy, year
+        """,
+        [MIN_RECORD_TRADES],
     )
 
 

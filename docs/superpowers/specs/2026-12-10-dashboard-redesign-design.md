@@ -85,3 +85,12 @@ No ranking of signals (that would read as advice). No business profiles
 As in phase 5b (fixture queries, pure functions, AppTest pages), plus the
 comparison with the real strategy classes. Then every page is looked at at
 phone and desktop width, light and dark, on a thin and a fuller live record.
+
+## Addition, later on 2026-12-10
+
+The owner asked for two more things on Strategies, after a check of the signal itself:
+the average return **per year**, and **whether a good record carries over** to the next
+year. The app answers the second per rule from the data, with no fixed verdict in the
+text, because the answer differs per rule and can change each month. Fixed choices: at
+least 5 earlier trades to judge a stock, at least 30 trades per group to count a year.
+Changing the qualification rule itself is out of scope here.

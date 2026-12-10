@@ -19,6 +19,7 @@ data_end = data.run(queries.data_end)
 st.title("Do the rules beat luck?")
 
 summary = data.run(queries.strategy_summary)
+yearly = data.run(queries.yearly_results)
 if summary.empty:
     # Before the first monthly backtest the tables do not exist yet.
     st.info("No backtest results yet.")
@@ -85,6 +86,15 @@ def show_strategy(row) -> None:
                 f" Typical **{common.pct(row.median_net, signed=True)}**,"
                 f" average {common.pct(row.pooled_mean_net, signed=True)}"
             )
+        mine = yearly[yearly["strategy"] == row.strategy]
+        if not mine.empty:
+            good_years = int((mine["mean_net"] > 0).sum())
+            st.markdown(f"Made money in **{good_years} of {len(mine)}** years:")
+            st.html(
+                drawings.year_bars(
+                    list(zip(mine["year"], mine["mean_net"], strict=True))
+                )
+            )
         st.caption(f"{row.strategy} in the digest. Tried on {row.pairs_tested} stocks.")
 
 
@@ -101,6 +111,50 @@ st.markdown(
     "When the average is far above the typical trade, a few large wins carry the"
     " result and most trades do worse than the average suggests."
 )
+
+# --- does a good record carry over? ---------------------------------------------
+
+st.header("Does a good record carry over?", anchor=False)
+st.caption(
+    "Signals go to stocks where the rule did well before. This tests that idea: each"
+    " year, stocks are split by their record up to 1 January (at least"
+    f" {queries.MIN_RECORD_TRADES} trades; good = average above zero). 'Yes' means the"
+    " good group then did better than the rest that year. A year counts only if both"
+    f" groups made {queries.MIN_GROUP_TRADES} trades or more. It is a rough check: a"
+    " few years cannot settle it."
+)
+carried = data.run(queries.record_check)
+enough = carried[
+    (carried["good_trades"] >= queries.MIN_GROUP_TRADES)
+    & (carried["poor_trades"] >= queries.MIN_GROUP_TRADES)
+]
+for row in cards:
+    years = enough[enough["strategy"] == row.strategy]
+    if years.empty:
+        answer = "too few trades to tell"
+    else:
+        yes = int((years["good_mean"] > years["poor_mean"]).sum())
+        answer = f"yes in {yes} of {len(years)} years"
+    st.markdown(f"**{rules.name(row.strategy)}:** {answer}")
+if not enough.empty:
+    with st.expander("The numbers"):
+        st.dataframe(
+            {
+                "rule": [rules.name(s) for s in enough["strategy"]],
+                "year": enough["year"].astype(str),
+                # Fractions shown as percent points: short on a narrow screen.
+                "good": enough["good_mean"] * 100,
+                "poor": enough["poor_mean"] * 100,
+            },
+            hide_index=True,
+            column_config={
+                "rule": st.column_config.TextColumn("Rule"),
+                "year": st.column_config.TextColumn("Year"),
+                "good": st.column_config.NumberColumn("Good", format="%+.1f%%"),
+                "poor": st.column_config.NumberColumn("Poor", format="%+.1f%%"),
+            },
+        )
+        st.caption("Average return per trade in that year, after fees.")
 
 # --- the details ----------------------------------------------------------------
 
@@ -130,7 +184,8 @@ if not coverage.empty:
         f" {common.format_data_date(run['data_end'])}. Delisted stocks included:"
         f" {run['delisted_included']}. Left out because they have no prices:"
         f" {run['delisted_without_prices']} delisted stocks, which can make results"
-        " look better than they were. Stocks with an unknown board history:"
+        " look better than they were, most of all for rules that buy after a fall."
+        " Stocks with an unknown board history:"
         f" {run['board_history_unknown']}."
     )
 

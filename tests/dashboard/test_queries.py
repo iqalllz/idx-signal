@@ -461,3 +461,65 @@ def test_new_queries_without_signal_tables(edited_db):
     assert queries.closed_trades(cur).empty
     assert queries.signal_counts(cur)["sent"] == 0
     assert not queries.digest_is_late(cur, day)
+
+
+# --- results per year, and whether a good record carries over -------------------
+
+
+def add_trades(run, ticker: str, year: int, returns: list[float], month: int = 1):
+    """Closed ma_cross trades of one stock, all bought and sold in `month`."""
+    for i, value in enumerate(returns):
+        run(
+            "INSERT INTO marts.fct_backtest_trade (strategy, ticker, entry_date,"
+            " exit_date, exit_reason, net_return) VALUES ('ma_cross',"
+            f" '{ticker}', '{year}-{month:02d}-{i + 1:02d}',"
+            f" '{year}-{month:02d}-{i + 8:02d}', 'signal', {value})"
+        )
+
+
+def test_yearly_results(cur):
+    frame = queries.yearly_results(cur)
+    ma = frame[frame["strategy"] == "ma_cross"]
+    # Closed trades only: the open_at_end one of 2026 has no result yet.
+    assert list(zip(ma["year"], ma["trades"])) == [(2025, 3)]
+    assert ma["mean_net"].iloc[0] == pytest.approx(0.11 / 3)
+
+
+def test_record_check_judges_on_earlier_years_only(edited_db):
+    path, run = edited_db
+    run("DELETE FROM marts.fct_backtest_trade")
+    add_trades(run, "GOOD", 2023, [0.10] * 5)
+    add_trades(run, "POOR", 2023, [-0.10] * 5)
+    add_trades(run, "FEW", 2023, [0.10] * 4)  # too few trades to judge
+    # The year after turns out the other way round.
+    add_trades(run, "GOOD", 2024, [-0.03, -0.05])
+    add_trades(run, "POOR", 2024, [0.02])
+    add_trades(run, "FEW", 2024, [0.50])
+    frame = queries.record_check(attach(path))
+    [row] = list(frame.itertuples())
+    assert (row.strategy, row.year) == ("ma_cross", 2024)
+    assert (row.good_trades, row.poor_trades) == (2, 1)
+    assert row.good_mean == pytest.approx(-0.04)
+    assert row.poor_mean == pytest.approx(0.02)
+
+
+def test_record_check_ignores_a_trade_still_open_at_new_year(edited_db):
+    path, run = edited_db
+    run("DELETE FROM marts.fct_backtest_trade")
+    add_trades(run, "EDGE", 2023, [0.10] * 4)
+    # Bought in 2023 but sold in 2024: on 1 January its result was not known.
+    run(
+        "INSERT INTO marts.fct_backtest_trade (strategy, ticker, entry_date,"
+        " exit_date, exit_reason, net_return) VALUES"
+        " ('ma_cross', 'EDGE', '2023-12-20', '2024-01-15', 'signal', 0.10)"
+    )
+    add_trades(run, "EDGE", 2024, [0.01], month=2)
+    assert queries.record_check(attach(path)).empty
+
+
+def test_yearly_queries_without_backtest_tables(edited_db):
+    path, run = edited_db
+    run("DROP TABLE backtest.runs")
+    cur = attach(path)
+    assert queries.yearly_results(cur).empty
+    assert queries.record_check(cur).empty

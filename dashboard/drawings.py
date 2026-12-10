@@ -213,3 +213,45 @@ def progress(done: float, total: float) -> str:
         _mark("done", f"{shape}width:{share:.1%};background:{ACCENT}"),
     ]
     return _box(5, f"{done:.0f} of {total:.0f}", parts)
+
+
+def year_bars(years: list[tuple[int, float]]) -> str:
+    """One bar per year: average return per trade, left of zero for a loss.
+
+    `years` holds (year, mean return), oldest first. The bars share one scale
+    within a drawing, not between drawings: the numbers beside them compare.
+    """
+    if not years:
+        return ""
+    low = min(0, *(value for _, value in years))
+    high = max(0, *(value for _, value in years))
+
+    def across(value: float) -> float:
+        # The first 14% is for the year, the last 16% for the number.
+        return 14 + 70 * (value - low) / ((high - low) or 1)
+
+    row = 20  # pixels per year
+    height = row * len(years)
+    zero = across(0)
+    parts = [
+        _mark(
+            "zero",
+            f"left:{zero:.2f}%;bottom:0px;width:1px;height:{height}px;"
+            f"background:{NEUTRAL}",
+        )
+    ]
+    for index, (year, value) in enumerate(years):
+        bottom = height - row * (index + 1) + 4
+        what, colour = ("win", WIN) if value > 0 else ("loss", LOSS)
+        start = min(zero, across(value))
+        parts.append(_text(str(year), bottom, 0))
+        parts.append(
+            _mark(
+                what,
+                f"left:{start:.2f}%;width:{abs(across(value) - zero):.2f}%;"
+                f"bottom:{bottom}px;height:11px;background:{colour}",
+            )
+        )
+        parts.append(_text(f"{value:+.1%}", bottom, 100, strong=True))
+    said = ", ".join(f"{year} {value:+.1%}" for year, value in years)
+    return _box(height, f"Average per trade: {said}.", parts)
