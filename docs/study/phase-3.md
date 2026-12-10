@@ -22,9 +22,10 @@ the production data in the cloud.
   describing a job as a graph of steps ("ops"). We use it only for the graph
   and a local web UI, not for scheduling.
 - **Two GitHub workflows** (`.github/workflows/`). `ci.yml` runs lint and tests
-  on every push. `daily.yml` runs the job at 11:00 UTC (18:00 in Jakarta, after
-  the IDX close) Monday to Friday. The schedule is a **cron** expression, the
-  classic compact way to say "when to run": `0 11 * * 1-5` reads as minute 0,
+  on every push. `daily.yml` asks for a run at 11:17 UTC (18:17 in Jakarta,
+  after the IDX close) Monday to Friday; GitHub may start it many hours late
+  (see "When the run starts late"). The schedule is a **cron** expression, the
+  classic compact way to say "when to run": `17 11 * * 1-5` reads as minute 17,
   hour 11, any day of month, any month, days of week 1 to 5 (Monday to Friday).
   GitHub cron uses UTC.
 - **A cheap, safe setup**: the free MotherDuck Lite plan with no card (it
@@ -54,7 +55,10 @@ the schedule.
 
 Read it top to bottom; the docstring is a good summary. Step by step:
 
-1. **Window.** `start = today - DAILY_WINDOW_DAYS` (10 days). If the caller
+1. **Window.** It ends on `last_day`, the last day that can have end-of-day
+   prices (`config.last_evening_jakarta()`: the Jakarta date from 17:00 on,
+   the day before until then). `start = last_day - DAILY_WINDOW_DAYS` (10
+   days). If the caller
    passes `since` (the newest IHSG date already loaded), the start becomes the
    earlier of that and `since + 1 day`, so after an outage longer than 10 days
    the window widens to cover the gap. Why: the staging models stitch new rows
@@ -63,14 +67,18 @@ Read it top to bottom; the docstring is a good summary. Step by step:
    2-second pause (`config.YF_BATCH_SIZE`, `YF_BATCH_PAUSE_S`), the same rules
    as the backfill. `_download_with_retry` tries again with 2, 4, 8 second
    waits and then re-raises, so a failure is loud, not silent.
-3. **Holiday check.** IHSG (the index, ticker `IHSG`, Yahoo symbol `^JKSE`)
-   trades on every IDX trading day and the job runs after the close. If IHSG
-   has no row for `today`, it is a weekend or holiday: return
-   `UpdateResult(no_new_data=True)` and write nothing. **Padding check:**
+3. **Which day is the newest?** IHSG (the index, ticker `IHSG`, Yahoo symbol
+   `^JKSE`) trades on every IDX trading day, so its newest real row is the
+   newest trading day (`_newest_trading_day`). **Padding check:**
    `_is_padded_row` catches the case where Yahoo does not omit a holiday but
-   repeats yesterday's close with zero volume; that is also "no new data".
+   repeats the previous close with zero volume; such a row does not count and
+   is not loaded. A row with no close at all counts only if stocks traded that
+   day (see "When the run starts late"). If the newest day is not newer than `since`, everything is
+   already loaded (a weekend or holiday): return
+   `UpdateResult(no_new_data=True)` and write nothing. If it is newer, load it,
+   even when it is not `last_day` itself: an earlier run missed it.
 4. **Blocking check.** If at least half (`BLOCKED_SHARE = 0.5`) of the stocks
-   that were recently active have no row for today although IHSG does, Yahoo is
+   that were recently active have no row for that newest day although IHSG does, Yahoo is
    probably blocking or failing us, not suspending half the exchange. We raise
    `FetchLooksBlocked` and the run fails loudly instead of loading a half-empty
    day. "Recently active" (`expected_active`) comes from MotherDuck
@@ -129,6 +137,8 @@ load" and are retried every day. It is cheap, and they simply come back empty.
 - Three small queries feed `update_prices`: `recently_active_tickers` (the
   blocking check), `tickers_with_full_load` (who needs a full history; missing
   `load_kind` counts as full) and `latest_ihsg_date` (where the window starts).
+  The last two take `before=load_date`, so a same-day re-run does not count
+  what an earlier run of the same day loaded (see "One transaction").
   They return empty/None if the tables do not exist yet, which is the
   first-run case.
 
@@ -144,7 +154,7 @@ without Dagster.
    for `dev` it reads the same facts from the local DuckDB files (no blocking
    check). Then it calls `update_prices`.
 3. `load_to_cloud_op`: `prod` only, and skipped when `no_new_data`. Pushes
-   today's raw files with `cloud.load_day`.
+   this run's raw files with `cloud.load_day`.
 4. `transform_op`: skipped when `no_new_data`. Runs `dbt build` for the chosen
    target (models and tests together; a failing test fails the run).
 5. `summary_op`: renders Markdown ("Rows written", "Full reloads", ...) and
@@ -251,6 +261,14 @@ insert inside a transaction is the equivalent. Locally, a ticker's file for a
 given `load_date` is simply overwritten. Staging's "newest load wins" rule is
 the second safety net.
 
+There is one trap. A run replaces its **whole** `load_date`, and one
+`load_date` can hold several trading days (a catch-up). Suppose the first run
+of the day catches up a month. If the second run took "the newest date loaded"
+as its starting point, it would fetch only the normal 10 days, replace the
+partition with them and delete the rest of the month. So `latest_ihsg_date`
+and `tickers_with_full_load` ignore the current `load_date`: the second run
+starts from the same facts as the first and fetches at least the same days.
+
 ### Stateless full reload on actions, and the adjustment basis
 
 Yahoo's `adj_close` is adjusted **backwards from the day you download**. After
@@ -276,8 +294,9 @@ trading days). That is intended and cheap.
 ### The holiday and blocking checks
 
 The two checks catch two different failures that look the same ("lots of
-missing rows") but need opposite responses. If IHSG has earlier rows in the
-window but none for today, it is a holiday: succeed quietly and write nothing.
+missing rows") but need opposite responses. If IHSG has rows in the window
+but none newer than what is loaded, it is a holiday or weekend: succeed
+quietly and write nothing.
 If IHSG has no row anywhere in the window (Yahoo usually answers a throttled
 request with empty data, not an error), a holiday cannot explain it: the fetch
 looks blocked, so fail loudly. If IHSG has a row but half the
@@ -285,13 +304,51 @@ stocks do not, something is wrong with the fetch: fail loudly so you hear about
 it, and do not load a half-empty day. Never working around blocking (no
 rotating proxies, no spoofing) is also a project rule from Phase 1.
 
+### When the run starts late
+
+GitHub does not promise when a scheduled run starts. In December 2026 the
+18:00 run started at 05:11 and 07:14 Jakarta time, every night. The first
+version of the job asked Yahoo for "today", the Jakarta date. After midnight
+that is a day whose market has not opened, so IHSG had no row for it, the job
+called it a holiday, and it threw away the finished day it had just
+downloaded. With every run late, no day would ever have been loaded.
+
+The fix separates two dates that used to be one:
+
+- **`load_date`**: the day we fetched. It names the raw folder and partition.
+- **`last_evening_jakarta()`**: the last day that can have end-of-day prices.
+  Before 17:00 that is yesterday.
+
+| Run starts (Jakarta) | `load_date` | Prices up to |
+|---|---|---|
+| Tue 8 Dec 18:17 (on time) | 8 Dec | 8 Dec |
+| Wed 9 Dec 05:11 | 9 Dec | 8 Dec |
+| Wed 9 Dec 11:00 | 9 Dec | 8 Dec |
+| Sat 12 Dec 05:00 (Friday's run) | 12 Dec | Fri 11 Dec |
+
+The 11:00 row matters: the market is open then, and Yahoo already serves a
+half-finished bar for the 9th. Asking only up to the 8th keeps it out.
+
+**A quirk that only shows up in late runs.** On the morning after a trading
+day, Yahoo can have the index's open, high and low but not its close (seen for
+9 Dec 2026 at 07:30 on the 10th), while all the stocks are complete. From the
+index we mostly need the *date* (it is the trading calendar), so the day is
+loaded if stocks traded on it, with the close left empty (`NULL`), as Yahoo
+sent it. The `not_null` test on `close` therefore covers stocks only. The next
+run downloads the same days again and its newer row fills the gap.
+
+Two things this does not solve. If Yahoo restates a stock's history for a
+split before the split day's own bar is in our window, that stock's new daily
+rows sit on the new basis until the next run sees the split and reloads it in
+full. And the data still arrives late: only the result is right, not the hour.
+
 ### GitHub cron versus a Dagster daemon
 
 A Dagster schedule needs an always-on "daemon" process, which means a server
 that runs 24/7. For a job that takes minutes once a day, that is wasteful and
 costs money. GitHub Actions runs the job on a fresh machine, for free within
 its monthly allowance, and then the machine disappears. The trade-offs we
-accept: GitHub cron can start a few minutes late, and GitHub may pause
+accept: GitHub cron can start many hours late, and GitHub may pause
 scheduled workflows in a repository with no activity for 60 days. Dagster
 stays as a graph and a local UI.
 
@@ -340,7 +397,7 @@ DuckDB files to see which stocks lack a full load and where the newest IHSG
 date is; calls Yahoo for the window (so it needs the network); skips the
 cloud step; runs `dbt build` on DuckDB; prints a summary. It ends with
 "Daily run succeeded." or a one-line failure message. Run it after a weekday
-close to get new rows, or on a weekend to see the "no new trading data" path.
+close (from 17:00 Jakarta time) to get that day's rows, or on a weekend to see the "no new trading data" path.
 On a machine with no local data it first does a full-history download of every
 stock, like `idx backfill-prices`, so expect it to take a while. Do not run it
 twice at once: DuckDB allows one process on the file.
@@ -435,9 +492,9 @@ workflow cannot run before it is merged there)
    local files are overwritten
    per `load_date`; staging keeps the newest load for each date.
 
-5. **How do you tell a holiday from Yahoo blocking you?** If IHSG has no row
-   for today (or a padded zero-volume repeat) but has earlier rows in the
-   window, it is a holiday: succeed with no new data. If IHSG has no rows in the
+5. **How do you tell a holiday from Yahoo blocking you?** If IHSG has rows in the
+   window but none newer than what is loaded (a padded zero-volume repeat does
+   not count), it is a holiday: succeed with no new data. If IHSG has no rows in the
    whole window, raise `FetchLooksBlocked` too.
    If IHSG has a row but at least half the recently active stocks do not, raise
    `FetchLooksBlocked`, which fails the run so nothing half-empty is loaded.
@@ -445,7 +502,8 @@ workflow cannot run before it is merged there)
 6. **Why GitHub Actions cron instead of a Dagster schedule?** A Dagster schedule
    needs an always-on daemon, which costs money for a job that takes minutes a
    day. GitHub starts a fresh machine, runs the job and throws it away, free
-   within the monthly allowance. Cost: cron can start a little late and
+   within the monthly allowance. Cost: cron can start many hours late (the code
+   works for "the last evening", not for the calendar date) and
    inactive repositories can have schedules paused.
 
 7. **How does the pipeline authenticate to MotherDuck, and where could it be

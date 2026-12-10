@@ -1,7 +1,9 @@
 # Monthly backtest: runs `idx backtest` against production (MotherDuck).
 #
-# Schedule: 13:00 UTC on the 1st = 20:00 WIB, well after the daily run
-# (11:00 UTC on weekdays) so it sees the latest prices. Manual runs: Actions
+# Schedule: 13:00 UTC on the 1st = 20:00 WIB, planned after the daily run
+# (11:17 UTC on weekdays) so it sees the latest prices. GitHub can start either
+# one hours late; if the daily run comes second, this backtest simply ends on
+# the last day that was loaded. Manual runs: Actions
 # tab -> "Monthly backtest" -> "Run workflow" (or
 # `gh workflow run monthly-backtest.yml`). Schedule and button only work once
 # this file is on the default branch (main).
@@ -26,7 +28,7 @@ permissions:
 # Same group as daily.yml: the two jobs write to the same MotherDuck database,
 # so one waits for the other instead of running at the same time.
 # GitHub keeps only ONE pending run per group: a newer queued run replaces an
-# older pending one (unlikely here: daily is 11:00 UTC, the backtest 13:00 UTC).
+# older pending one. If a late daily run replaces this one, start it by hand.
 concurrency:
   group: motherduck-writes
   cancel-in-progress: false

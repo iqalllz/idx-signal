@@ -134,11 +134,21 @@ def tickers_with_full_load(
     return {r[0] for r in con.execute(sql, params).fetchall()}
 
 
-def latest_ihsg_date(con: duckdb.DuckDBPyConnection) -> date | None:
-    """Newest IHSG date in raw.prices, or None if nothing is loaded yet."""
+def latest_ihsg_date(
+    con: duckdb.DuckDBPyConnection, before: date | None = None
+) -> date | None:
+    """Newest IHSG date in raw.prices, or None if nothing is loaded yet.
+
+    `before`: only look at loads with load_date earlier than this. A same-day
+    re-run passes its own load_date, because it replaces that whole load: it
+    must fetch again every day the first run caught up, not just what came
+    after them.
+    """
     if not _view_exists(con, "prices"):
         return None
-    row = con.execute(
-        "SELECT max(CAST(date AS DATE)) FROM raw.prices WHERE ticker = 'IHSG'"
-    ).fetchone()
-    return row[0]
+    sql = "SELECT max(CAST(date AS DATE)) FROM raw.prices WHERE ticker = 'IHSG'"
+    params = []
+    if before is not None:
+        sql += " AND CAST(load_date AS DATE) < ?"
+        params.append(before)
+    return con.execute(sql, params).fetchone()[0]

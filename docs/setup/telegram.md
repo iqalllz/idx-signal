@@ -20,7 +20,7 @@ finish, tick the checklist at the bottom. The last steps start the signals
 
 Why the timing of step 7 matters: the first run sends one digest for
 **every trading day after the snapshot's date**, oldest first, each marked
-LATE except today's. The snapshot's date is the last price day of the
+LATE except the newest. The snapshot's date is the last price day of the
 stored backtest, which can be weeks old. Step 7 says how to check the date
 and how to reset it while no digest has been sent yet.
 
@@ -232,12 +232,13 @@ what the digests knew, and they stay.
 
 **What to expect.** Signals start on the first trading day after that date.
 The first digest arrives in the evening of the daily run that follows that
-trading day (about 18:00 Jakarta time, after the workflow runs). On the first
+trading day. The run is scheduled for 18:17 Jakarta time, but GitHub can start
+it many hours late, so the digest may arrive the next morning. On the first
 evening only, the run says "first digest comes after the next trading day"
 and sends nothing; that is correct. If several trading days have already
 passed since the backtest's last data day, the first run sends one digest per
-missed day, oldest first, each marked **LATE (for <date>)**; that is the
-catch-up working, not a bug.
+missed day, oldest first, all but the newest marked **LATE (for <date>)**;
+that is the catch-up working, not a bug.
 
 The daily workflow (`.github/workflows/daily.yml`) must be on the default
 branch (`main`) before it runs by itself or from "Run workflow".
@@ -251,7 +252,7 @@ uv run idx signals --target dev
 On `dev` this **prints** the digest(s) instead of sending them, and still
 rebuilds the local `signals.*` tables. It needs the local warehouse from
 `idx backtest --target dev` and a snapshot (`uv run idx signals-snapshot
---target dev`). `--date YYYY-MM-DD` runs it as if today were that day.
+--target dev`). `--date YYYY-MM-DD` runs it as on the evening of that day.
 
 To send a stored digest again (for example the group was muted and missed
 it):
@@ -283,23 +284,23 @@ recompute anything. Without `--send` on `dev` it prints the stored text.
   Telegram itself is unreachable, the alert cannot arrive either, but the run
   still fails and GitHub emails you. Weekends and IDX holidays send nothing on
   purpose; the run summary says so.
-- **The evening run failed, and re-running it the next morning fails too**
-  ("no prices for <date>"). The run treats "today" as the Jakarta date, and
-  the next morning has no prices yet, so it reports stale data. Either
-  re-run the workflow the **same evening** (Actions tab -> "Daily pipeline"
-  -> "Run workflow"), or send the missed day from your laptop, naming it:
-
-  ```bash
-  TELEGRAM_BOT_TOKEN="$(security find-generic-password -s idx-signal-telegram-token -w)" \
-  TELEGRAM_CHAT_ID="$(security find-generic-password -s idx-signal-telegram-chat -w)" \
-  MOTHERDUCK_TOKEN="$(security find-generic-password -s idx-signal-motherduck -w)" \
-  uv run idx signals --target prod --date <MISSED_DAY>
-  ```
-
-  (`<MISSED_DAY>` as YYYY-MM-DD.) Run this **before 09:00 Jakarta time**:
-  with `--date` the digest is not marked LATE, so after the open its "buy at
-  the next open" lines would already be stale. Or do nothing: the next
-  trading evening catches the missed day up as a LATE digest.
+- **The digest arrives in the night or the next morning.** GitHub starts
+  scheduled runs when it has room, sometimes many hours late. Until 17:00
+  Jakarta time a run still works for the evening before, so the digest is the
+  right one and is not marked LATE. If the run starts after the next market
+  open (09:00), each new entry says "entry open already passed".
+- **The evening run failed.** Re-run it when you like (Actions tab -> "Daily
+  pipeline" -> "Run workflow", or `gh workflow run daily.yml`). It loads the
+  prices that are missing and sends every digest not sent yet, oldest first;
+  all but the newest are marked LATE. Before 17:00 Jakarta time it covers the
+  previous trading day, from 17:00 on the day itself. Or do nothing: the next
+  scheduled run does the same.
+- **The signal step says "no prices for <date>; latest is <date>".** The
+  first date is the trading day the run had to cover, and its prices are not in
+  MotherDuck. Either Yahoo had not published them yet (re-run an hour or two
+  later) or IDX was closed and the holiday list does not know it (see "A
+  holiday was treated as a failure" below). Nothing is lost: the next run with
+  prices sends the missing digests.
 - **Telegram rejected the messages with HTTP 400 after working before.** A
   group that Telegram upgrades to a "supergroup" (it can happen when you
   change some group settings, or as it grows) gets a **new chat id**, and

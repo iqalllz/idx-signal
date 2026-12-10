@@ -210,8 +210,9 @@ duplicated.
 
 - `ci.yml` runs on every push and pull request: format check, lint and tests.
   It needs no secret and never touches MotherDuck.
-- `daily.yml` runs `idx daily --target prod` at 11:00 UTC (18:00 WIB) Monday to
-  Friday, and on demand from the Actions tab ("Run workflow", or
+- `daily.yml` runs `idx daily --target prod` at 11:17 UTC (18:17 WIB) Monday to
+  Friday (GitHub may start it many hours late; until 17:00 WIB a run still
+  covers the evening before, and it loads any day an earlier run missed), and on demand from the Actions tab ("Run workflow", or
   `gh workflow run daily.yml`). The button, that command and the schedule only
   work once `daily.yml` is on the default branch (`main`). Two runs never
   overlap. A holiday run succeeds with "no new trading data". When a scheduled

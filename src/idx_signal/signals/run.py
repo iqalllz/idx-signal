@@ -3,13 +3,13 @@
 One run does, in order:
   1. Read everything it needs (prices, snapshots, the signals log), then
      close the connection: sending can take a while.
-  2. Check today's prices are there. Weekend or holiday: nothing to do.
-     A weekday with no prices: fail, so the alert step fires.
+  2. Check the prices of the newest trading day are there. If not: fail, so
+     the alert step fires.
   3. Work out the pending days: trading days after the first snapshot run
-     (signals.snapshot_runs) and after the last sent digest. Normally that is just today; after a missed
-     evening it is every day since, oldest first.
-     A missed weekday run is caught up on the next trading day (weekend
-     runs are quiet), with that digest marked LATE.
+     (signals.snapshot_runs) and after the last sent digest. Normally that is
+     just the newest trading day; after a missed evening it is every day
+     since, oldest first, and all but the newest are marked LATE.
+     Nothing pending on a weekend or holiday: a quiet run.
   4. For each pending day d, replay "as of d" (prices cut at d), build the
      digest, send it, and only then log it. Send first, log second: a crash
      in between can at worst send a day twice; the other order could log a
@@ -26,7 +26,7 @@ Actions log of this repository is public.
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 
 import duckdb
 import pandas as pd
@@ -35,7 +35,11 @@ from idx_signal.backtest.data import load_companies, load_ihsg, load_prices
 from idx_signal.backtest.rules import Rules
 from idx_signal.backtest.walkforward import as_date
 from idx_signal.signals import store
-from idx_signal.signals.calendar import check_freshness, load_holidays
+from idx_signal.signals.calendar import (
+    check_freshness,
+    load_holidays,
+    next_open_passed,
+)
 from idx_signal.signals.digest import (
     build_digest,
     decisions_for_day,
@@ -102,21 +106,25 @@ def run_signals(
     target: str,
     dbt: Callable[[list[str], str], bool] = build_with_packages,
     dashboard_url: str | None = None,
+    now: datetime | None = None,
 ) -> RunSummary:
     """Send (or, with send=False, print) every pending digest; see the module doc.
 
-    `today` caps the data: rows after it are ignored, so `--date D` behaves
-    as if the run happened on the evening of D. `dbt` is injectable so tests
-    can skip the real build. `dashboard_url` adds `chart` links to the digests.
+    `today` is the evening the run works for (config.last_evening_jakarta, so
+    a run at 05:00 gets the day before). It caps the data: rows after it are
+    ignored, so `--date D` behaves as if the run happened on the evening of D.
+    `now` (Jakarta time) is only used to warn when the next market open has
+    already passed; None means "right on that evening". `dbt` is injectable so
+    tests can skip the real build. `dashboard_url` adds `chart` links to the
+    digests.
     """
     if send and sender is None:
         raise ValueError("send=True needs a sender")
     data = _read_inputs(con_factory, today)
 
     latest = data.trading_days[-1] if data.trading_days else None
-    freshness = check_freshness(today, latest, load_holidays())
-    if freshness.status in ("weekend", "holiday"):
-        return RunSummary(status="quiet", note=freshness.note)
+    holidays = load_holidays()
+    freshness = check_freshness(today, latest, holidays)
     if freshness.status == "stale":
         raise SignalsFailed(freshness.note)
     if not data.snapshot_ends:
@@ -129,6 +137,10 @@ def run_signals(
         for d in data.trading_days
         if d > first_snapshot and (last_sent is None or d > last_sent)
     ]
+    # Closed today is only quiet when nothing is waiting: Friday's run can
+    # start on Saturday, and Friday's digest must still go out.
+    if not pending and freshness.status in ("weekend", "holiday"):
+        return RunSummary(status="quiet", note=freshness.note)
 
     rules = Rules.load()
     decisions = data.decisions
@@ -151,9 +163,11 @@ def run_signals(
             day,
             snapshot_ends=ends_d,
         )
-        # Older than the newest trading day: tonight's run is catching up, so
-        # the next open (when the entry was meant to be bought) has passed.
+        # Older than the newest trading day: this run is catching up, so the
+        # next open (when the entry was meant to be bought) has passed. For
+        # the newest day it has passed only if the run started very late.
         late = day < latest
+        open_passed = late or (now is not None and next_open_passed(day, now, holidays))
         messages = build_digest(
             day,
             positions,
@@ -161,7 +175,7 @@ def run_signals(
             since=since,
             snapshot_date=ends_d[-1],
             late=late,
-            entry_open_passed=late,
+            entry_open_passed=open_passed,
             dashboard_url=dashboard_url,
         )
         announced = decisions_for_day(positions, day)
@@ -287,7 +301,10 @@ def _digests(count: int) -> str:
 
 
 def _read_inputs(con_factory, today: date) -> _Inputs:
-    """Read prices and the signals log; data after `today` is left out."""
+    """Read prices and the signals log; data after `today` is left out.
+
+    `today` is the evening the run works for, as in run_signals.
+    """
     con = con_factory()
     try:
         store.ensure_tables(con)  # a first run may find no signals tables yet

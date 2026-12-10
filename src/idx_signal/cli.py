@@ -624,7 +624,8 @@ def signals(
         str | None,
         typer.Option(
             "--date",
-            help="Run as if today were this day, YYYY-MM-DD; default today.",
+            help="Run as on the evening of this day, YYYY-MM-DD; default: the "
+            "last evening (before 17:00 Jakarta that is yesterday's).",
         ),
     ] = None,
 ) -> None:
@@ -633,7 +634,12 @@ def signals(
         raise typer.BadParameter("--target must be dev or prod")
     if resend and date_text is None:
         raise typer.BadParameter("--resend needs --date (the digest's trading day)")
-    today = _parse_date("--date", date_text) if date_text else _today()
+    if date_text:
+        # As if it were that evening: the real clock says nothing about it.
+        now, evening = None, _parse_date("--date", date_text)
+    else:
+        now = config.now_jakarta()
+        evening = config.last_evening_jakarta(now)
     if send is None:
         send = target == "prod"
 
@@ -652,15 +658,18 @@ def signals(
             return _connect_target(target)
 
         if resend:
-            count = resend_digest(connect, today, sender or _print_messages)
+            count = resend_digest(connect, evening, sender or _print_messages)
             if send:
-                typer.echo(f"Resent the digest for {today}: {count} messages.")
+                typer.echo(f"Resent the digest for {evening}: {count} messages.")
             else:
-                typer.echo(f"Printed the stored digest for {today} ({count} messages)")
+                typer.echo(
+                    f"Printed the stored digest for {evening} ({count} messages)"
+                )
             return
         result = run_signals(
             connect,
-            today=today,
+            today=evening,
+            now=now,
             send=send,
             sender=sender,
             target=target,

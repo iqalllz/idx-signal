@@ -20,6 +20,8 @@ FIELDS = [
 ]
 TODAY = date(2026, 12, 4)  # a Friday
 LOAD_DATE = date(2026, 12, 4)
+THURSDAY = date(2026, 12, 3)  # the trading day before TODAY
+TUESDAY = date(2026, 12, 1)
 
 
 @pytest.fixture(autouse=True)
@@ -147,7 +149,7 @@ def test_needs_full_forces_full_reload():
 def test_padded_holiday_row_returns_no_new_data():
     # Yahoo repeats the previous close with zero volume instead of omitting.
     download = FakeDownload(zero_volume={("^JKSE", TODAY)})
-    result = run(download, expected_active={"AAAA", "BBBB"})
+    result = run(download, expected_active={"AAAA", "BBBB"}, since=THURSDAY)
     assert result.no_new_data
     assert not (config.raw_dir() / "prices").exists()
 
@@ -182,10 +184,97 @@ def test_holiday_returns_no_new_data_without_block_check():
     download = FakeDownload(
         missing={s: [TODAY] for s in ("AAAA.JK", "BBBB.JK", "^JKSE")}
     )
-    result = run(download, expected_active={"AAAA", "BBBB"})
+    result = run(download, expected_active={"AAAA", "BBBB"}, since=THURSDAY)
     assert result.no_new_data
     assert result.rows_written == 0
     assert not (config.raw_dir() / "prices").exists()
+
+
+def _no_rows_today(tickers=("AAAA", "BBBB")):
+    """Yahoo before the market opens (or on a holiday): nobody has a row today."""
+    return {s: [TODAY] for s in [*(f"{t}.JK" for t in tickers), "^JKSE"]}
+
+
+def test_missed_days_are_loaded_when_the_last_day_has_no_row():
+    # Wednesday and Thursday were never loaded; Friday has no IHSG row.
+    result = run(FakeDownload(missing=_no_rows_today()), since=TUESDAY)
+    assert not result.no_new_data
+    assert result.latest_day == THURSDAY
+    for t in ("AAAA", "IHSG"):
+        assert read("prices", t)["date"].max() == THURSDAY
+
+
+def test_missed_days_are_loaded_without_the_padded_holiday():
+    # Yahoo pads the holiday for every symbol. Loading that row would turn the
+    # holiday into a trading day (dim_date is built from IHSG's rows).
+    padded = {(s, TODAY) for s in ("AAAA.JK", "BBBB.JK", "^JKSE")}
+    result = run(FakeDownload(zero_volume=padded), since=TUESDAY)
+    assert result.latest_day == THURSDAY
+    for t in ("AAAA", "IHSG"):
+        assert read("prices", t)["date"].max() == THURSDAY
+
+
+def test_blocked_check_uses_the_newest_day_loaded():
+    tickers = [f"T{i:03d}" for i in range(40)]
+    missing = _no_rows_today(tickers)
+    for t in tickers[:30]:
+        missing[f"{t}.JK"] = [THURSDAY, TODAY]
+    with pytest.raises(prices.FetchLooksBlocked, match="30 of 40.*2026-12-03"):
+        run(
+            FakeDownload(missing=missing),
+            tickers=tickers,
+            expected_active=set(tickers),
+            since=TUESDAY,
+        )
+    assert not (config.raw_dir() / "prices").exists()
+
+
+def test_missed_day_with_an_action_still_triggers_a_full_reload():
+    download = FakeDownload(
+        splits={"BBBB.JK": {THURSDAY: 2.0}}, missing=_no_rows_today()
+    )
+    result = run(download, since=TUESDAY)
+    assert result.full_tickers == ["BBBB"]
+    assert set(read("prices", "BBBB")["load_kind"]) == {"full"}
+    assert read("actions", "BBBB")["date"].tolist() == [THURSDAY]
+
+
+def test_full_reload_ends_on_the_newest_real_day():
+    # The history download must not bring the padded holiday back in.
+    padded = {(s, TODAY) for s in ("AAAA.JK", "BBBB.JK", "^JKSE")}
+    run(FakeDownload(zero_volume=padded), since=TUESDAY, needs_full={"BBBB"})
+    assert read("prices", "BBBB")["date"].max() == THURSDAY
+
+
+class NoIndexClose(FakeDownload):
+    """Yahoo on the morning after: the index has a row for TODAY but no close."""
+
+    def __call__(self, symbols, start, end, **kwargs):
+        df = super().__call__(symbols, start, end, **kwargs)
+        if "^JKSE" in symbols:
+            row = pd.Timestamp(TODAY, tz="Asia/Jakarta")
+            df.loc[row, ("^JKSE", ["Close", "Adj Close"])] = np.nan
+            df.loc[row, ("^JKSE", "Volume")] = 0.0
+        return df
+
+
+def test_index_without_a_close_counts_when_stocks_traded():
+    result = run(NoIndexClose(), since=THURSDAY)
+    assert result.latest_day == TODAY
+    assert read("prices", "AAAA")["date"].max() == TODAY
+    assert read("prices", "IHSG")["close"].isna().tolist()[-1]  # as Yahoo sent it
+
+
+def test_index_without_a_close_is_a_holiday_when_no_stock_traded():
+    padded = {(s, TODAY) for s in ("AAAA.JK", "BBBB.JK")}
+    result = run(NoIndexClose(zero_volume=padded), since=THURSDAY)
+    assert result.no_new_data
+
+
+def test_empty_warehouse_loads_even_on_a_holiday():
+    # since=None: nothing is loaded yet, so every day in the window is new.
+    result = run(FakeDownload(missing=_no_rows_today()))
+    assert result.latest_day == THURSDAY
 
 
 def _window_days():

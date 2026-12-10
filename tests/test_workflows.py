@@ -53,7 +53,8 @@ def test_ci_runs_lint_and_tests():
 
 def test_daily_schedule_and_dispatch():
     on = triggers(load("daily.yml"))
-    assert on["schedule"] == [{"cron": "0 11 * * 1-5"}]
+    # Not minute 0: GitHub says the start of every hour is its busiest time.
+    assert on["schedule"] == [{"cron": "17 11 * * 1-5"}]
     assert "workflow_dispatch" in on
 
 

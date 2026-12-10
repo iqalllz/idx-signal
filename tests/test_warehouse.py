@@ -172,6 +172,10 @@ def test_full_load_and_ihsg_helpers_read_prices(con):
     warehouse.create_raw_views(con)
     assert warehouse.tickers_with_full_load(con) == {"BBCA", "IHSG"}
     assert str(warehouse.latest_ihsg_date(con)) == "2026-12-03"
+    # `before` leaves out loads made on that day or later.
+    assert warehouse.latest_ihsg_date(con, before=date(2026, 12, 4)) is None
+    latest = warehouse.latest_ihsg_date(con, before=date(2026, 12, 5))
+    assert str(latest) == "2026-12-03"
 
 
 def test_full_load_before_ignores_same_day_loads(con):

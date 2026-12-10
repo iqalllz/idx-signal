@@ -15,7 +15,8 @@ calls.
 import functools
 import json
 import re
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 import duckdb
 import pandas as pd
@@ -183,7 +184,9 @@ def factory(path):
     return lambda: duckdb.connect(str(path))
 
 
-def run(path, *, today=DAYS[-1], send=True, sender=None, dbt=None, target="dev"):
+def run(
+    path, *, today=DAYS[-1], send=True, sender=None, dbt=None, target="dev", now=None
+):
     return run_signals(
         factory(path),
         today=today,
@@ -191,6 +194,7 @@ def run(path, *, today=DAYS[-1], send=True, sender=None, dbt=None, target="dev")
         sender=sender,
         target=target,
         dbt=dbt or FakeDbt(),
+        now=now,
     )
 
 
@@ -304,16 +308,59 @@ def test_telegram_failure_midway_keeps_earlier_days_and_leaves_rest_pending(wh):
     assert "LATE (for" in sender.calls[0][0]
 
 
-def test_holiday_is_quiet_and_stale_raises(wh):  # [RF 5]
+SATURDAY = date(2026, 11, 28)  # the day after DAYS[-1], a Friday
+
+
+def test_closed_day_is_quiet_once_everything_was_sent(wh, monkeypatch):  # [RF 5]
+    run(wh, sender=FakeSender())  # Friday's digest (and the earlier ones) went out
     sender, dbt = FakeSender(), FakeDbt()
-    r = run(wh, today=date(2026, 12, 25), sender=sender, dbt=dbt)  # Christmas
-    assert r.status == "quiet" and "holiday" in r.note.lower()
-    r = run(wh, today=date(2026, 11, 28), sender=sender, dbt=dbt)  # Saturday
+    r = run(wh, today=SATURDAY, sender=sender, dbt=dbt)
     assert r.status == "quiet" and "weekend" in r.note
+    monkeypatch.setattr(
+        run_module, "load_holidays", lambda: {date(2026, 11, 30): "Libur"}
+    )
+    r = run(wh, today=date(2026, 11, 30), sender=sender, dbt=dbt)  # a Monday
+    assert r.status == "quiet" and "holiday" in r.note.lower()
+    assert sender.calls == [] and dbt.calls == []
+
+
+def test_weekend_run_sends_fridays_digest_when_it_was_never_sent(wh):
+    run(wh, today=DAYS[28], sender=FakeSender())  # up to Thursday went out
+    sender = FakeSender()
+    r = run(wh, today=SATURDAY, sender=sender)
+    assert r.status == "sent" and r.digests_sent == 1
+    # Friday is the newest trading day, so its digest is not late.
+    assert not sender.calls[0][0].startswith("LATE")
+    assert "Fri 27 Nov 2026" in sender.calls[0][0]
+    assert digests(wh)["late"].tolist()[-1] is False
+
+
+def test_missing_prices_raise_on_weekdays_and_weekends(wh):  # [RF 5]
+    sender, dbt = FakeSender(), FakeDbt()
     with pytest.raises(SignalsFailed, match="no prices for 2026-11-30"):
         run(wh, today=date(2026, 11, 30), sender=sender, dbt=dbt)  # a Monday
+    with pytest.raises(SignalsFailed, match="no prices for 2026-12-04"):
+        run(wh, today=date(2026, 12, 5), sender=sender, dbt=dbt)  # next Saturday
     assert sender.calls == [] and dbt.calls == []
     assert digests(wh).empty
+
+
+def test_latest_digest_sent_after_the_next_open_says_so(wh):
+    # The entry of Thursday (day 28), in a run so late that Friday's market
+    # is already open: not LATE (no newer day has closed), but too late to buy.
+    run(wh, today=DAYS[27], sender=FakeSender())
+    sender = FakeSender()
+    run(wh, today=DAYS[28], sender=sender, now=datetime(2026, 11, 27, 9, 30))
+    text = "\n".join(sender.calls[0])
+    assert not text.startswith("LATE")
+    assert "entry open already passed" in text
+
+
+def test_latest_digest_sent_before_the_next_open_has_no_such_note(wh):
+    run(wh, today=DAYS[27], sender=FakeSender())
+    sender = FakeSender()
+    run(wh, today=DAYS[28], sender=sender, now=datetime(2026, 11, 27, 7, 19))
+    assert "entry open already passed" not in "\n".join(sender.calls[0])
 
 
 def test_no_snapshot_raises(tmp_path):
@@ -408,6 +455,13 @@ def test_resend_splits_long_stored_text_like_the_original(wh):
 # --- CLI --------------------------------------------------------------------
 
 
+JAKARTA = ZoneInfo(config.TZ)
+
+
+def _set_clock(monkeypatch, now):
+    monkeypatch.setattr(cli.config, "now_jakarta", lambda: now)
+
+
 @pytest.fixture
 def dev_wh(tmp_path, monkeypatch):
     """The fixture warehouse at the dev path, and dbt faked out."""
@@ -419,7 +473,8 @@ def dev_wh(tmp_path, monkeypatch):
     build_warehouse(config.warehouse_path())
     dbt = FakeDbt()
     monkeypatch.setattr(cli, "run_signals", functools.partial(run_signals, dbt=dbt))
-    monkeypatch.setattr(cli, "_today", lambda: DAYS[-1])
+    # The evening of the last fixture day, 18:17 in Jakarta.
+    _set_clock(monkeypatch, datetime(2026, 11, 27, 18, 17, tzinfo=JAKARTA))
     return config.warehouse_path()
 
 
@@ -493,10 +548,41 @@ def test_cli_signals_stale_exits_1_with_note(dev_wh):
     assert "Traceback" not in result.output
 
 
+def test_cli_late_run_after_midnight_covers_the_previous_evening(dev_wh, monkeypatch):
+    # The bug: at 05:11 "today" was the new date, which has no prices yet.
+    sent = _fake_telegram(monkeypatch)
+    _set_clock(monkeypatch, datetime(2026, 11, 28, 5, 11, tzinfo=JAKARTA))
+    result = runner.invoke(cli.app, ["signals", "--send"])
+    assert result.exit_code == 0, result.output
+    assert "Fri 27 Nov 2026" in sent[-1][0]
+    assert not sent[-1][0].startswith("LATE")
+    assert sent[-2][0].startswith("LATE (for Thu 26 Nov 2026)")
+
+
+def test_cli_passes_the_clock_unless_a_date_is_given(dev_wh, monkeypatch):
+    seen = []
+
+    def fake_run(connect, **kwargs):
+        seen.append((kwargs["today"], kwargs["now"]))
+        return run_module.RunSummary(status="quiet", note="x")
+
+    monkeypatch.setattr(cli, "run_signals", fake_run)
+    now = datetime(2026, 11, 28, 5, 11, tzinfo=JAKARTA)
+    _set_clock(monkeypatch, now)
+    runner.invoke(cli.app, ["signals"])
+    runner.invoke(cli.app, ["signals", "--date", "2026-11-26"])
+    assert seen == [(DAYS[-1], now), (DAYS[28], None)]
+
+
 def test_cli_signals_holiday_is_quiet(dev_wh, monkeypatch, tmp_path):
+    _fake_telegram(monkeypatch)
+    assert runner.invoke(cli.app, ["signals", "--send"]).exit_code == 0
+    monkeypatch.setattr(
+        run_module, "load_holidays", lambda: {date(2026, 11, 30): "Libur"}
+    )
     summary = tmp_path / "summary.md"
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
-    result = runner.invoke(cli.app, ["signals", "--date", "2026-12-25"])
+    result = runner.invoke(cli.app, ["signals", "--date", "2026-11-30"])
     assert result.exit_code == 0, result.output
     assert "IDX holiday" in result.output
     assert "IDX holiday" in summary.read_text()
@@ -661,13 +747,16 @@ def test_delisted_as_of_keeps_only_stocks_that_had_stopped_trading():
     assert run_module._delisted_as_of(frames, delisted, DAYS[25]) == {"GONE", "LIVE"}
 
 
-def test_cli_quiet_day_needs_no_telegram_secrets(dev_wh):
-    # Saturday and Christmas: nothing to send, so missing secrets do not fail
-    # the run (they are read only when a digest actually goes out).
-    for day in ("2026-11-28", "2026-12-25"):
-        result = runner.invoke(cli.app, ["signals", "--send", "--date", day])
-        assert result.exit_code == 0, result.output
-        assert "no digest tonight" in result.output
+def test_cli_quiet_day_needs_no_telegram_secrets(dev_wh, monkeypatch):
+    # A Saturday with every digest already sent: nothing to send, so missing
+    # secrets do not fail the run (they are read only when one goes out).
+    _fake_telegram(monkeypatch)
+    assert runner.invoke(cli.app, ["signals", "--send"]).exit_code == 0
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN")
+    monkeypatch.delenv("TELEGRAM_CHAT_ID")
+    result = runner.invoke(cli.app, ["signals", "--send", "--date", "2026-11-28"])
+    assert result.exit_code == 0, result.output
+    assert "no digest tonight" in result.output
 
 
 def test_summary_line_says_digest_or_digests():

@@ -23,14 +23,19 @@ def calls(tmp_path, monkeypatch):
     monkeypatch.setenv("DAGSTER_HOME", str(tmp_path / "dagster"))
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     log: list = []
-    state = {"result": UpdateResult(no_new_data=False, rows_written=7)}
+    state = {
+        "result": UpdateResult(
+            no_new_data=False, rows_written=7, latest_day=date(2026, 12, 3)
+        )
+    }
 
     def fake_universe(load_date):
         log.append(("universe", load_date))
         return pd.DataFrame({"ticker": ["BBCA", "GOTO"]})
 
-    def fake_prices(tickers, today, load_date, **kwargs):
+    def fake_prices(tickers, last_day, load_date, **kwargs):
         log.append(("prices", list(tickers), load_date, kwargs))
+        state["last_day"] = last_day
         return state["result"]
 
     class FakeCon:
@@ -49,7 +54,14 @@ def calls(tmp_path, monkeypatch):
         lambda con, before=None: log.append(("full_before", before)) or {"BBCA"},
     )
     monkeypatch.setattr(
-        pipeline.cloud, "latest_ihsg_date", lambda con: date(2026, 12, 3)
+        pipeline.cloud,
+        "latest_ihsg_date",
+        lambda con, before=None: (
+            log.append(("since_before", before)) or date(2026, 12, 3)
+        ),
+    )
+    monkeypatch.setattr(
+        pipeline.config, "last_evening_jakarta", lambda: date(2026, 12, 3)
     )
     monkeypatch.setattr(
         pipeline.cloud,
@@ -87,6 +99,7 @@ def test_daily_job_prod_loads_then_transforms(calls):
     assert [c[0] for c in calls.log] == [
         "universe",
         "full_before",
+        "since_before",
         "close",
         "prices",
         "load_day",
@@ -96,10 +109,90 @@ def test_daily_job_prod_loads_then_transforms(calls):
     assert calls.log[-1][1:] == (DAILY_BUILD, "prod")
     # Today's own full loads are ignored, so a same-day re-run redoes them.
     assert calls.log[1] == ("full_before", LOAD)
-    kwargs = calls.log[3][3]
+    assert calls.log[2] == ("since_before", LOAD)
+    kwargs = calls.log[4][3]
     assert kwargs["expected_active"] == {"BBCA"}
     assert kwargs["needs_full"] == {"GOTO"}  # universe minus already fully loaded
     assert kwargs["since"] == date(2026, 12, 3)
+
+
+@pytest.mark.parametrize("target", ["dev", "prod"])
+def test_prices_stop_at_the_last_evening_not_at_the_load_date(calls, target):
+    # A run at 05:00 on the 4th saves under load_date 4 but asks for prices up
+    # to the 3rd: the 4th has no end-of-day data yet.
+    assert _run(target).success
+    assert calls.state["last_day"] == date(2026, 12, 3)
+    assert next(c for c in calls.log if c[0] == "prices")[2] == LOAD
+
+
+def _fake_yahoo(symbols, start, end, **kwargs):
+    """Every weekday in [start, end) for each symbol, in yfinance's shape."""
+    index = pd.bdate_range(start, end, inclusive="left", tz="Asia/Jakarta")
+    fields = ["Open", "High", "Low", "Close", "Adj Close", "Volume"]
+    columns = pd.MultiIndex.from_product([list(symbols), fields])
+    return pd.DataFrame(100.0, index=index, columns=columns)
+
+
+def test_same_day_rerun_after_a_long_outage_keeps_the_caught_up_days(
+    tmp_path, monkeypatch
+):
+    """The real ops on a local "cloud" file; only Yahoo, universe and dbt are fake.
+
+    The re-run replaces the whole load_date, so its window must reach back as
+    far as the first run's did. If it started from the days the first run had
+    just loaded, replacing the partition would delete the older ones.
+    """
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("DAGSTER_HOME", str(tmp_path / "dagster"))
+    monkeypatch.setenv("IDX_CLOUD_PATH", str(tmp_path / "cloud.duckdb"))
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    monkeypatch.setattr(
+        pipeline.universe,
+        "refresh_universe",
+        lambda load_date: pd.DataFrame({"ticker": ["BBCA"]}),
+    )
+    monkeypatch.setattr(pipeline.transform, "ensure_packages", lambda: None)
+    monkeypatch.setattr(pipeline.transform, "run_dbt", lambda args, target: True)
+    monkeypatch.setattr(pipeline.prices.time, "sleep", lambda s: None)
+    real_update = pipeline.prices.update_prices
+    monkeypatch.setattr(
+        pipeline.prices,
+        "update_prices",
+        lambda *a, **kw: real_update(
+            *a, **kw, download=_fake_yahoo, sleep=lambda s: None
+        ),
+    )
+
+    def run_on(load_date, last_evening):
+        monkeypatch.setattr(
+            pipeline.config, "last_evening_jakarta", lambda: last_evening
+        )
+        cfg = pipeline.run_config("prod", load_date)
+        assert pipeline.daily_job.execute_in_process(run_config=cfg).success
+
+    def loaded_days():
+        con = duckdb.connect(str(tmp_path / "cloud.duckdb"))
+        try:
+            return con.execute(
+                "SELECT ticker, date, count(*) FROM raw.prices "
+                "WHERE load_date = '2026-12-04' GROUP BY ALL ORDER BY ALL"
+            ).fetchall()
+        finally:
+            con.close()
+
+    run_on(date(2026, 11, 3), date(2026, 11, 2))
+    # A month later, at 05:00 on 4 December: catches up 3 Nov to 3 Dec.
+    run_on(date(2026, 12, 4), date(2026, 12, 3))
+    first = loaded_days()
+    assert min(d for _, d, _ in first) == date(2026, 11, 3)
+    assert max(d for _, d, _ in first) == date(2026, 12, 3)
+    run_on(date(2026, 12, 4), date(2026, 12, 3))
+    assert loaded_days() == first
+    # The same evening the 4th has closed: its row joins the same partition.
+    run_on(date(2026, 12, 4), date(2026, 12, 4))
+    later = loaded_days()
+    assert set(first) < set(later)
+    assert max(d for _, d, _ in later) == date(2026, 12, 4)
 
 
 def test_no_new_data_skips_load_and_transform(calls, tmp_path, monkeypatch):
@@ -107,7 +200,13 @@ def test_no_new_data_skips_load_and_transform(calls, tmp_path, monkeypatch):
     summary = tmp_path / "summary.md"
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
     assert _run("prod").success
-    assert [c[0] for c in calls.log] == ["universe", "full_before", "close", "prices"]
+    assert [c[0] for c in calls.log] == [
+        "universe",
+        "full_before",
+        "since_before",
+        "close",
+        "prices",
+    ]
     assert "no new trading data" in summary.read_text()
 
 
@@ -116,6 +215,7 @@ def test_summary_written_to_github_step_summary(calls, tmp_path, monkeypatch):
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
     assert _run("dev").success
     assert "Rows written" in summary.read_text()
+    assert "Latest trading day: 2026-12-03" in summary.read_text()
 
 
 def test_cli_daily_failure_exit_code(calls, monkeypatch):
