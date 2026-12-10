@@ -7,6 +7,10 @@ Date: 2026-12-09. Parent spec:
 `2026-12-08-phase-5a-signals-design.md`. Where this document is silent, those
 rule.
 
+*Superseded in part on 2026-12-10 by
+`2026-12-10-dashboard-redesign-design.md` (page layouts, chart behaviour, and the
+"no new computations" non-goal).*
+
 ## Intent
 
 The Telegram digest says *what* fired. The dashboard lets the owner and a few
