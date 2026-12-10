@@ -5,3 +5,36 @@
 # An unexpected error shows only its type on the page, never its message or
 # stack trace: a database driver's message can contain the share URL.
 showErrorDetails = "type"
+
+[theme]
+# Streamlit's own font; only sizes and spacing change. A phone shows little, so
+# headings are smaller and the page starts higher than by default.
+baseRadius = "0.6rem"
+paddingTop = "0.5rem"
+paddingBottom = "3rem"
+headingFontSizes = ["1.75rem", "1.25rem", "1.1rem"]
+headingFontWeights = [700, 650, 650]
+metricValueFontSize = "1.5rem"
+metricValueFontWeight = 600
+showWidgetBorder = true
+
+# The same blue as drawings.ACCENT. Green and red are for outcomes only.
+[theme.light]
+primaryColor = "#2f62d9"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f3f6f9"
+textColor = "#18212d"
+borderColor = "#dde3ea"
+greenTextColor = "#067258"
+redTextColor = "#b3302a"
+orangeTextColor = "#8a5a00"
+
+[theme.dark]
+primaryColor = "#6a90f0"
+backgroundColor = "#151a21"
+secondaryBackgroundColor = "#1d242d"
+textColor = "#e8ecf1"
+borderColor = "#2b333e"
+greenTextColor = "#3fcbaf"
+redTextColor = "#ef7d73"
+orangeTextColor = "#f0c261"

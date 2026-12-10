@@ -311,3 +311,153 @@ def test_missing_backtest_tables_give_empty_frames(edited_db, table):
 def test_dates_are_python_dates(cur):
     value = queries.backtest_trades(cur, "AAAA")["entry_date"].iloc[0]
     assert type(value) is date
+
+
+# --- the redesign: why it fired, every past trade, what became of each signal --
+
+
+def test_digest_is_late(edited_db):
+    path, run = edited_db
+    run(
+        "INSERT INTO signals.digests VALUES"
+        " ('2026-12-03', NULL, 1, true, 'a'), ('2026-12-04', NULL, 1, false, 'b')"
+    )
+    cur = attach(path)
+    assert queries.digest_is_late(cur, date(2026, 12, 3))
+    assert not queries.digest_is_late(cur, date(2026, 12, 4))
+
+
+def test_index_move(cur):
+    move = queries.index_move(cur)
+    assert (move["date"], move["close"]) == (date(2026, 12, 4), 7090)
+    assert move["change"] == pytest.approx(7090 / 7040 - 1)
+
+
+def test_index_move_skips_a_missing_newest_close(edited_db):
+    # The newest IHSG row can have no close until a later run fills it.
+    path, run = edited_db
+    run(
+        "UPDATE marts.fct_daily_price SET close_traded = NULL"
+        " WHERE ticker = 'IHSG' AND date = '2026-12-04'"
+    )
+    cur = attach(path)
+    move = queries.index_move(cur)
+    assert (move["date"], move["close"]) == (date(2026, 12, 1), 7040)
+    assert move["change"] is None  # nothing earlier to compare with
+    assert queries.data_end(cur) == date(2026, 12, 4)  # the day itself still counts
+
+
+def test_index_move_without_any_close(edited_db):
+    path, run = edited_db
+    run("DELETE FROM marts.fct_daily_price WHERE ticker = 'IHSG'")
+    assert queries.index_move(attach(path)) is None
+
+
+def test_today_rows_carry_what_the_cards_show(cur):
+    row = queries.today_rows(cur, date(2026, 12, 4)).iloc[0]
+    assert row["company_name"] == "Alpha Tbk"
+    assert row["params_json"] == '{"fast": 5, "slow": 20}'
+
+
+def test_signal_prices_only_for_the_day_and_never_later(edited_db):
+    path, run = edited_db
+    run(
+        "INSERT INTO marts.fct_signal (strategy, ticker, signal_date, status)"
+        " VALUES ('donchian', 'AAAA', '2026-12-01', 'signalled')"
+    )
+    frame = queries.signal_prices(attach(path), date(2026, 12, 1))
+    # AAAA has bars on 1, 2 and 3 Dec; only those up to the signal day count.
+    assert list(zip(frame["ticker"], frame["date"])) == [("AAAA", date(2026, 12, 1))]
+    assert {"volume", "adj_high", "adj_close", "close_traded", "return_1d"} <= set(
+        frame.columns
+    )
+    # On 4 Dec only AAAA is new; BBBB (exit) has no prices to load.
+    assert set(queries.signal_prices(attach(path), date(2026, 12, 4))["ticker"]) == {
+        "AAAA"
+    }
+
+
+def test_past_returns_cover_todays_pairs_closed_trades_only(cur):
+    frame = queries.past_returns(cur)
+    got = sorted(zip(frame["strategy"], frame["ticker"], frame["net_return"]))
+    # The open_at_end trade (0.50) has no real exit, and ma_cross on BBBB has
+    # only a closed live signal, so neither is here.
+    assert got == [
+        ("donchian", "AAAA", 0.05),
+        ("ma_cross", "AAAA", -0.02),
+        ("ma_cross", "AAAA", 0.10),
+    ]
+
+
+def test_recent_results(edited_db):
+    path, run = edited_db
+    run(
+        "INSERT INTO marts.fct_signal (strategy, ticker, signal_date, status,"
+        " not_filled_reason, exit_date, net_return) VALUES"
+        " ('ma_cross', 'NEW', '2026-11-05', 'closed', NULL, '2026-12-03', 0.07),"
+        " ('ma_cross', 'OLD', '2026-10-05', 'closed', NULL, '2026-11-02', 0.01),"
+        " ('ma_cross', 'ARA', '2026-12-02', 'not_filled', 'ara_no_fill', NULL, NULL),"
+        " ('ma_cross', 'EST', '2026-12-02', 'not_filled', 'liquidity_estimate',"
+        "  NULL, NULL)"
+    )
+    frame = queries.recent_results(attach(path), date(2026, 12, 4))
+    # Newest first; EST was never sent, OLD closed more than two weeks ago.
+    assert list(frame["ticker"]) == ["NEW", "ARA"]
+
+
+def test_prices_carry_volume_and_adjusted_prices(cur):
+    frame = queries.prices(cur, "AAAA", None)
+    assert frame["volume"].iloc[0] == 1000
+    assert {"adj_close", "adj_high", "return_1d"} <= set(frame.columns)
+
+
+def test_signal_counts(edited_db):
+    path, run = edited_db
+    run(
+        "INSERT INTO marts.fct_signal (strategy, ticker, status, not_filled_reason)"
+        " VALUES ('ma_cross', 'ARA', 'not_filled', 'ara_no_fill'),"
+        " ('ma_cross', 'EST', 'not_filled', 'zero_lots_estimate')"
+    )
+    counts = queries.signal_counts(attach(path))
+    # EST was never sent, so it is not counted at all.
+    assert counts == {
+        "sent": 7,
+        "waiting": 2,
+        "not_filled": 1,
+        "held": 2,
+        "closed": 2,
+    }
+
+
+def test_held_positions_and_closed_trades(cur):
+    held = queries.held_positions(cur)
+    assert list(held["ticker"]) == ["AAAA", "BBBB"]
+    assert {"params_json", "days_held", "return_to_date"} <= set(held.columns)
+    closed = queries.closed_trades(cur)
+    assert list(closed["net_return"]) == [0.10, -0.05]  # newest exit first
+    assert list(closed["mean_net"]) == [0.02, 0.04]
+
+
+def test_strategy_summary_spread_and_luck_range(cur):
+    frame = queries.strategy_summary(cur).set_index("strategy")
+    ma = frame.loc["ma_cross"]
+    assert ma["trades"] == 3  # closed ones only
+    assert ma["win_rate"] == pytest.approx(2 / 3)
+    assert ma["median_net"] == pytest.approx(0.03)
+    assert (ma["luck_low"], ma["luck_high"], ma["luck_repeats"]) == (3, 5, 2)
+    assert ma["pairs_enough_trades"] == 2
+    assert frame.loc["donchian"]["pairs_enough_trades"] == 0
+
+
+def test_new_queries_without_signal_tables(edited_db):
+    path, run = edited_db
+    run("DROP TABLE marts.fct_signal", "DROP TABLE signals.digests")
+    cur = attach(path)
+    day = date(2026, 12, 4)
+    assert queries.past_returns(cur).empty
+    assert queries.signal_prices(cur, day).empty
+    assert queries.recent_results(cur, day).empty
+    assert queries.held_positions(cur).empty
+    assert queries.closed_trades(cur).empty
+    assert queries.signal_counts(cur)["sent"] == 0
+    assert not queries.digest_is_late(cur, day)

@@ -62,7 +62,11 @@ SIGNAL_COLUMNS = [
 TODAY_COLUMNS = [
     "ticker",
     "strategy",
-    "params_key",
+    "company_name",
+    "params_json",
+    "signal_date",
+    "exit_reason",
+    "last_close",
     "days_held",
     "return_to_date",
     "liquidity_label",
@@ -85,14 +89,43 @@ LIVE_VS_BACKTEST_COLUMNS = [
 
 SUMMARY_COLUMNS = [
     "strategy",
+    "trades",
+    "win_rate",
+    "median_net",
     "pooled_mean_net",
     "pairs_tested",
+    "pairs_enough_trades",
     "pairs_qualified",
     "pairs_may_signal",
     "strategy_qualified",
     "chance_pairs",
+    "luck_low",
+    "luck_high",
+    "luck_repeats",
     "grid_size",
 ]
+
+# One daily bar, as the chart and rules.why() need it. The *_traded prices are
+# what printed on the exchange; the adj_* ones are corrected for splits and
+# dividends, and are what the strategies look at.
+PRICE_COLUMNS = (
+    "date, open_traded, high_traded, low_traded, close_traded, has_trade,"
+    " volume, adj_high, adj_close, return_1d"
+)
+
+# An entry that the liquidity estimate rejected was never sent in a digest, so
+# it must not show up here as a signal either (the same rule as digest.py).
+WAS_SENT = (
+    "(not_filled_reason IS NULL OR"
+    " not_filled_reason NOT IN ('liquidity_estimate', 'zero_lots_estimate'))"
+)
+
+# The longest look-back of any rule is 55 trading days. 120 calendar days holds
+# that many, long holidays included.
+SIGNAL_LOOKBACK_DAYS = 120
+
+# "Recently" on the Today page: two weeks before the digest's day.
+RECENT_DAYS = 14
 
 # Every table the Strategies page reads. They are all written by the monthly
 # backtest, so a share from before the first backtest has none of them.
@@ -178,6 +211,38 @@ def latest_digest_day(cur) -> date | None:
     ]
 
 
+def digest_is_late(cur, day: date) -> bool:
+    """Whether the digest for `day` went out after a later day's prices were in."""
+    if not _table_exists(cur, "signals", "digests"):
+        return False
+    row = cur.execute(
+        "SELECT bool_or(late) FROM idx.signals.digests WHERE trading_date = ?", [day]
+    ).fetchone()
+    return bool(row[0])
+
+
+def index_move(cur) -> dict | None:
+    """The newest known IHSG close, its date, and the change from the one before.
+
+    The newest index row can have no close for some hours (a later run fills
+    it in), so rows without one are skipped: the page shows the last known
+    close with its own date. `change` is None when there is nothing earlier.
+    """
+    rows = cur.execute(
+        """
+        SELECT date, close_traded FROM idx.marts.fct_daily_price
+        WHERE ticker = ? AND close_traded IS NOT NULL
+        ORDER BY date DESC LIMIT 2
+        """,
+        [INDEX_TICKER],
+    ).fetchall()
+    if not rows:
+        return None
+    day, close = rows[0]
+    change = close / rows[1][1] - 1 if len(rows) == 2 else None
+    return {"date": day, "close": close, "change": change}
+
+
 def companies(cur) -> pd.DataFrame:
     """Every listed stock (the IHSG index is not a company), by ticker."""
     # dim_company is built from the IDX company list, which has no IHSG row,
@@ -210,7 +275,8 @@ def today_rows(cur, day: date) -> pd.DataFrame:
         cur,
         """
         SELECT
-            ticker, strategy, params_key, days_held, return_to_date,
+            ticker, strategy, company_name, params_json, signal_date,
+            exit_reason, last_close, days_held, return_to_date,
             liquidity_label, oos_trades, win_rate, mean_net,
             CASE
                 WHEN status = 'signalled' THEN 'new'
@@ -225,18 +291,145 @@ def today_rows(cur, day: date) -> pd.DataFrame:
             ticker, strategy
         """,
         [day],
+        ["signal_date"],
     )
 
 
-def live_signals(cur, ticker: str) -> pd.DataFrame:
-    """Every live signal of one stock, newest first."""
+def signal_prices(cur, day: date) -> pd.DataFrame:
+    """Daily bars up to `day` of every stock with a new signal on `day`.
+
+    rules.why() measures from these what made the rule fire. All stocks come in
+    one query, so a day with many signals costs no more than a quiet one.
+    """
+    if not _table_exists(cur, "marts", "fct_signal"):
+        return pd.DataFrame()
+    return _frame(
+        cur,
+        f"""
+        SELECT ticker, {PRICE_COLUMNS}
+        FROM idx.marts.fct_daily_price
+        WHERE ticker IN (
+                SELECT ticker FROM idx.marts.fct_signal
+                WHERE status = 'signalled' AND signal_date = CAST(? AS DATE)
+            )
+            AND date BETWEEN CAST(? AS DATE) - {SIGNAL_LOOKBACK_DAYS}
+                AND CAST(? AS DATE)
+        ORDER BY ticker, date
+        """,
+        [day, day, day],
+        ["date"],
+    )
+
+
+def past_returns(cur) -> pd.DataFrame:
+    """Every closed out-of-sample trade of the pairs on the Today page.
+
+    One row per trade (strategy, ticker, net_return), for the pairs that are
+    waiting to be bought or are held. The cards draw one dot per row.
+    """
+    if not _table_exists(cur, "marts", "fct_signal") or not _table_exists(
+        cur, "marts", "fct_backtest_trade"
+    ):
+        return pd.DataFrame(columns=["strategy", "ticker", "net_return"])
+    return _frame(
+        cur,
+        """
+        SELECT strategy, ticker, net_return
+        FROM idx.marts.fct_backtest_trade
+        WHERE exit_reason <> 'open_at_end'
+            AND (strategy, ticker) IN (
+                SELECT (strategy, ticker) FROM idx.marts.fct_signal
+                WHERE status IN ('signalled', 'open', 'exit_signalled')
+            )
+        ORDER BY strategy, ticker, entry_date
+        """,
+    )
+
+
+def recent_results(cur, day: date) -> pd.DataFrame:
+    """Signals that ended in the two weeks up to `day`, newest first.
+
+    Either the position was closed, or the buy never happened (not_filled).
+    Without this, a finished trade would simply vanish from the Today page.
+    """
+    if not _table_exists(cur, "marts", "fct_signal"):
+        return pd.DataFrame(columns=SIGNAL_COLUMNS)
+    return _frame(
+        cur,
+        f"""
+        SELECT ticker, strategy, status, not_filled_reason, exit_reason,
+            net_return, coalesce(exit_date, signal_date) AS ended
+        FROM idx.marts.fct_signal
+        WHERE status IN ('closed', 'not_filled') AND {WAS_SENT}
+            AND coalesce(exit_date, signal_date)
+                BETWEEN CAST(? AS DATE) - {RECENT_DAYS} AND CAST(? AS DATE)
+        ORDER BY ended DESC, ticker, strategy
+        """,
+        [day, day],
+        ["ended"],
+    )
+
+
+def signal_counts(cur) -> dict:
+    """What became of every signal that was sent, as plain counts."""
+    names = ["sent", "waiting", "not_filled", "held", "closed"]
+    if not _table_exists(cur, "marts", "fct_signal"):
+        return dict.fromkeys(names, 0)
+    row = cur.execute(
+        f"""
+        SELECT
+            count(*),
+            count(*) FILTER (WHERE status = 'signalled'),
+            count(*) FILTER (WHERE status = 'not_filled'),
+            count(*) FILTER (WHERE status IN ('open', 'exit_signalled')),
+            count(*) FILTER (WHERE status = 'closed')
+        FROM idx.marts.fct_signal
+        WHERE {WAS_SENT}
+        """
+    ).fetchone()
+    return dict(zip(names, row, strict=True))
+
+
+def held_positions(cur) -> pd.DataFrame:
+    """Every position still held, by ticker."""
     if not _table_exists(cur, "marts", "fct_signal"):
         return pd.DataFrame(columns=SIGNAL_COLUMNS)
     return _frame(
         cur,
         """
+        SELECT ticker, strategy, status, params_json, days_held, return_to_date
+        FROM idx.marts.fct_signal
+        WHERE status IN ('open', 'exit_signalled')
+        ORDER BY ticker, strategy
+        """,
+    )
+
+
+def closed_trades(cur) -> pd.DataFrame:
+    """Every closed live trade, newest exit first, with the mean it was promised."""
+    if not _table_exists(cur, "marts", "fct_signal"):
+        return pd.DataFrame(columns=SIGNAL_COLUMNS)
+    return _frame(
+        cur,
+        """
+        SELECT ticker, strategy, exit_date, net_return, mean_net
+        FROM idx.marts.fct_signal
+        WHERE status = 'closed'
+        ORDER BY exit_date DESC, ticker, strategy
+        """,
+        date_columns=["exit_date"],
+    )
+
+
+def live_signals(cur, ticker: str) -> pd.DataFrame:
+    """Every live signal of one stock that was sent in a digest, newest first."""
+    if not _table_exists(cur, "marts", "fct_signal"):
+        return pd.DataFrame(columns=SIGNAL_COLUMNS)
+    return _frame(
+        cur,
+        f"""
         SELECT * FROM idx.marts.fct_signal
-        WHERE ticker = ?
+        WHERE ticker = ? AND {WAS_SENT}
         ORDER BY signal_date DESC, strategy
         """,
         [ticker],
@@ -289,8 +482,8 @@ def prices(cur, ticker: str, start: date | None) -> pd.DataFrame:
     """
     return _frame(
         cur,
-        """
-        SELECT date, open_traded, high_traded, low_traded, close_traded, has_trade
+        f"""
+        SELECT {PRICE_COLUMNS}
         FROM idx.marts.fct_daily_price
         WHERE ticker = ? AND NOT is_index
             AND (CAST(? AS DATE) IS NULL OR date >= CAST(? AS DATE))
@@ -370,9 +563,11 @@ def runs_consistent(cur) -> bool:
 def strategy_summary(cur) -> pd.DataFrame:
     """Per strategy: pooled out-of-sample result next to what chance gives.
 
-    pooled_mean_net    - mean net return of all closed trades (open_at_end
-                         trades have no real exit yet, so they are left out)
+    trades, win_rate, median_net, pooled_mean_net
+                       - over all closed trades (open_at_end trades have no real
+                         exit yet, so they are left out)
     pairs_tested       - stocks tried
+    pairs_enough_trades - stocks with enough trades to be judged at all
     pairs_qualified    - pairs passing the pair rule (enough trades, mean
                          above 0): the same rule chance_pairs counts
     pairs_may_signal   - pairs that also belong to a strategy that is
@@ -381,6 +576,9 @@ def strategy_summary(cur) -> pd.DataFrame:
     chance_pairs       - pairs passing the pair rule on average when the same
                          trades, with the same holding lengths, are placed on
                          random entry dates (20 repeats; backtest.chance_baseline)
+    luck_low, luck_high, luck_repeats
+                       - the fewest and the most in one repeat, and how many
+                         repeats there were
     grid_size          - parameter sets tried per tuning (backtest.runs.grid_sizes)
     """
     if not _backtest_ready(cur):
@@ -396,7 +594,12 @@ def strategy_summary(cur) -> pd.DataFrame:
         + """
         ),
         pooled AS (
-            SELECT strategy, avg(net_return) AS pooled_mean_net
+            SELECT
+                strategy,
+                count(*) AS trades,
+                avg(CAST(net_return > 0 AS DOUBLE)) AS win_rate,
+                median(net_return) AS median_net,
+                avg(net_return) AS pooled_mean_net
             FROM idx.marts.fct_backtest_trade
             WHERE exit_reason <> 'open_at_end'
             GROUP BY strategy
@@ -405,6 +608,7 @@ def strategy_summary(cur) -> pd.DataFrame:
             SELECT
                 strategy,
                 count(*) AS pairs_tested,
+                count(*) FILTER (WHERE trades >= ?) AS pairs_enough_trades,
                 count(*) FILTER (WHERE pair_qualified) AS pairs_qualified,
                 count(*) FILTER (WHERE may_signal) AS pairs_may_signal,
                 -- The same value on every row of a strategy.
@@ -413,7 +617,12 @@ def strategy_summary(cur) -> pd.DataFrame:
             GROUP BY strategy
         ),
         chance AS (
-            SELECT strategy, avg(pairs_qualified) AS chance_pairs
+            SELECT
+                strategy,
+                avg(pairs_qualified) AS chance_pairs,
+                min(pairs_qualified) AS luck_low,
+                max(pairs_qualified) AS luck_high,
+                count(*) AS luck_repeats
             FROM idx.backtest.chance_baseline
             WHERE run_id = """
         + MARTS_RUN
@@ -422,12 +631,19 @@ def strategy_summary(cur) -> pd.DataFrame:
         )
         SELECT
             pairs.strategy,
+            coalesce(pooled.trades, 0) AS trades,
+            pooled.win_rate,
+            pooled.median_net,
             pooled.pooled_mean_net,
             pairs.pairs_tested,
+            pairs.pairs_enough_trades,
             pairs.pairs_qualified,
             pairs.pairs_may_signal,
             pairs.strategy_qualified,
             chance.chance_pairs,
+            chance.luck_low,
+            chance.luck_high,
+            chance.luck_repeats,
             CAST(
                 json_extract_string(
                     (SELECT grid_sizes FROM latest_run),
@@ -439,6 +655,7 @@ def strategy_summary(cur) -> pd.DataFrame:
         LEFT JOIN chance USING (strategy)
         ORDER BY pairs.strategy
         """,
+        [MIN_PAIR_TRADES],
     )
 
 

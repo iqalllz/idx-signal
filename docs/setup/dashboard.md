@@ -143,6 +143,11 @@ not that the share is wrong.
    > change the branch in the app's settings (or delete and re-create the app)
    > and **Reboot app**.
 
+   **After any later merge that changes `dashboard/`**, also use **Reboot app** once
+   (app menu, three dots). Streamlit picks up new code by itself, but can keep an old
+   copy of a helper file in memory; the page then shows an error such as
+   `AttributeError`.
+
    Community Cloud installs `dashboard/requirements.txt` (the file next to the
    entry point), not the root `uv.lock`. If you change the app's libraries,
    change that file.
@@ -227,7 +232,10 @@ each line.
       page directly now? Result: ______________________
 - [ ] F. Does Today load in about 3 seconds once warm?
       Result: ______________________
-- [ ] G. Can you read every table without sideways scrolling?
+- [ ] G. Can you read every page without sideways scrolling, and scroll past the
+      price chart with your thumb on it?
+      Result: ______________________
+- [ ] H. Is everything readable in your phone's dark mode too?
       Result: ______________________
 
 If A to D fail in Telegram's browser, the fallback is: sign in once in
@@ -286,6 +294,12 @@ takes a minute. That is normal, not broken.
   "Open in browser"), sign in there once, then try the Telegram link again.
 - **"You do not have access to this app"**: your email is not on the
   Sharing list (step 5), or you signed in with a different account.
+- **An error that names only a type (like `AttributeError`) right after a merge**:
+  **Reboot app** (step 4.2). If it stays, share the name with Claude in the chat.
+- **Today says "IHSG for this day is not in yet"**: normal on the newest day. The
+  index can arrive hours after the stocks; a later run fills it in.
+- **Today says "its digest is not"**: prices arrived before the digest was sent, or
+  the digest failed. If it is still there the next day, check the daily run.
 - **Data looks a day old**: the share updates within about 5 minutes of the
   evening job, and the app checks for a new trading day every 15 minutes
   (then every page reloads its data). Wait, or **Reboot app** in its

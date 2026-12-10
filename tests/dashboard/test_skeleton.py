@@ -265,6 +265,20 @@ def test_streamlit_config_hides_error_details():
     assert config["client"]["showErrorDetails"] == "type"
 
 
+def test_both_config_files_are_the_same():
+    # Which of the two Community Cloud reads is not certain; a colour changed in
+    # one only would show in the preview and not in the real app.
+    import tomllib
+
+    here, root = (
+        tomllib.loads((folder / ".streamlit" / "config.toml").read_text())
+        for folder in (DASHBOARD, ROOT)
+    )
+    assert here == root
+    assert here["theme"]["light"]["primaryColor"]
+    assert here["theme"]["dark"]["primaryColor"]
+
+
 def test_app_sets_error_details_to_type_in_code():
     # Community Cloud may not read dashboard/.streamlit/config.toml, so the
     # app sets the option itself.

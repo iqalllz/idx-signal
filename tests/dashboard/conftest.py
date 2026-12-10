@@ -27,7 +27,7 @@ TABLES = {
         " open DOUBLE, high DOUBLE, low DOUBLE, close DOUBLE, volume BIGINT,"
         " value_traded DOUBLE, has_trade BOOLEAN, open_traded DOUBLE,"
         " high_traded DOUBLE, low_traded DOUBLE, close_traded DOUBLE,"
-        " adj_close DOUBLE, return_1d DOUBLE"
+        " adj_high DOUBLE, adj_low DOUBLE, adj_close DOUBLE, return_1d DOUBLE"
     ),
     "marts.fct_signal": (
         "signal_id VARCHAR, strategy VARCHAR, ticker VARCHAR, params_key VARCHAR,"
@@ -109,6 +109,15 @@ ROWS = [
          'liquid', 0.10, 5, 0.10, 20, 0.6, 0.02),
         ('ma_cross', 'BBBB', 'p1', '2026-10-01', 'closed', NULL,
          'thin', -0.05, 4, -0.05, 30, 0.5, 0.04)""",
+    # The parameters travel with each signal; the pages explain the rule from them.
+    """UPDATE marts.fct_signal SET
+        company_name = CASE ticker WHEN 'AAAA' THEN 'Alpha Tbk' ELSE 'Beta Tbk' END,
+        params_json = CASE strategy WHEN 'ma_cross' THEN '{"fast": 5, "slow": 20}'
+            ELSE '{"n": 20, "m": 5}' END""",
+    """UPDATE marts.fct_daily_price SET volume = 1000, adj_close = close_traded,
+        adj_high = high_traded WHERE has_trade""",
+    """UPDATE marts.fct_signal SET exit_date = signal_date + 15,
+        exit_reason = 'time_stop' WHERE status = 'closed'""",
     # AAAA: one pair per verdict. BBBB: ma_cross 30 trades, may not signal.
     """INSERT INTO marts.fct_strategy_performance
         (run_id, strategy, ticker, trades, win_rate, mean_net, pair_qualified,
