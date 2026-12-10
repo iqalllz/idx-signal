@@ -5,6 +5,7 @@ and switches to the page the way a link would. The app is always started from
 app.py, so st.navigation and st.page_link behave as in the browser.
 """
 
+import re
 import shutil
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -76,13 +77,30 @@ def texts(at: AppTest) -> str:
         *(e.value for e in at.caption),
         *(e.value for e in at.info),
         *(e.value for e in at.warning),
-        *(e.value for e in at.page_link),
+        *(e.proto.label for e in at.page_link),
+        *(f"{e.label} {e.value}" for e in at.metric),
         # Tables as text, so a test can look for a cell's words.
         *(e.value.to_string() for e in at.dataframe),
     ]
     for expander in at.expander:
         parts.append(expander.label)
-    return "\n".join(str(p) for p in parts)
+    text = "\n".join(str(p) for p in parts)
+    # ":red[-5.0%]" and ":orange-badge[Thin]" are colour only: keep the words.
+    return re.sub(r":[a-z]+(?:-badge)?\[([^\]]*)\]", r"\1", text)
+
+
+def drawings_on(at: AppTest) -> list[str]:
+    """The text a screen reader gets for each drawing (st.html) on the page."""
+    found = []
+    for element in at.get("html"):
+        found += re.findall(r'aria-label="([^"]*)"', element.proto.body)
+    return found
+
+
+def stock_links(at: AppTest) -> list[tuple]:
+    """(ticker, strategy) of every link to a stock; the page menu has none."""
+    links = [parse_qs(e.proto.query_string) for e in at.page_link]
+    return [(q["ticker"][0], q["strategy"][0]) for q in links if "ticker" in q]
 
 
 @pytest.mark.parametrize("page", PAGES)
@@ -98,81 +116,342 @@ def test_page_renders_without_signals(empty_signals_db, monkeypatch, page):
     assert common.DISCLAIMER in texts(at)
 
 
+@pytest.mark.parametrize("page", PAGES)
+def test_page_renders_before_the_first_backtest(full_db, monkeypatch, page):
+    con = duckdb.connect(str(full_db))
+    for table in ("runs", "fold_params", "chance_baseline"):
+        con.execute(f"DROP TABLE backtest.{table}")
+    con.execute("DELETE FROM marts.fct_backtest_trade")
+    con.execute("DELETE FROM marts.fct_strategy_performance")
+    con.close()
+    at = open_page(full_db, monkeypatch, page, ticker="AAAA")
+    assert common.DISCLAIMER in texts(at)
+
+
+# --- the menu and the addresses ----------------------------------------------
+
+
+def test_the_menu_shows_every_page(full_db, monkeypatch):
+    # Only checked on Today: after switch_page, AppTest runs the page's script
+    # alone, without app.py (which draws the menu before every page).
+    at = open_page(full_db, monkeypatch, "today")
+    labels = [e.proto.label for e in at.page_link if not e.proto.query_string]
+    assert labels == ["Today", "Stock", "Live", "Strategies"]
+
+
+def test_every_address_exists(full_db, monkeypatch):
+    # Streamlit ignores the url_path of the default page, so /today needs a page
+    # of its own: without it, the address opens with "Page not found".
+    import streamlit as st
+
+    seen = []
+    real = st.navigation
+
+    def recording(pages, **options):
+        seen.extend(pages)
+        return real(pages, **options)
+
+    monkeypatch.setattr(st, "navigation", recording)
+    open_page(full_db, monkeypatch, "today")
+    assert [p.url_path for p in seen] == ["", *PAGES]
+
+
 # --- Today -------------------------------------------------------------------
 
 
-def test_today_rows_link_to_the_stock_page(full_db, monkeypatch):
+def test_today_links_every_signal_to_its_stock_page(full_db, monkeypatch):
+    at = open_page(full_db, monkeypatch, "today")
+    assert at.title[0].value == "Friday 4 December"
+    # One new entry, one exit, one held position, then the trade that closed
+    # within two weeks (none here; see conftest ROWS).
+    assert stock_links(at) == [
+        ("AAAA", "ma_cross"),
+        ("BBBB", "donchian"),
+        ("AAAA", "donchian"),
+    ]
+
+
+def test_today_counts(full_db, monkeypatch):
+    at = open_page(full_db, monkeypatch, "today")
+    assert [(m.label, m.value) for m in at.metric] == [
+        ("New", "1"),
+        ("To sell", "1"),
+        ("Held", "1"),
+    ]
+
+
+def test_today_card_explains_the_signal_and_shows_every_past_trade(
+    full_db, monkeypatch
+):
     at = open_page(full_db, monkeypatch, "today")
     page = texts(at)
-    assert "Signals for Fri 4 Dec 2026" in page
-    links = [
-        (link.proto.page, parse_qs(link.proto.query_string)) for link in at.page_link
-    ]
-    # One new entry, one exit, one open position (see conftest ROWS).
-    assert links == [
-        ("stock", {"ticker": ["AAAA"], "strategy": ["ma_cross"]}),
-        ("stock", {"ticker": ["BBBB"], "strategy": ["donchian"]}),
-        ("stock", {"ticker": ["AAAA"], "strategy": ["donchian"]}),
-    ]
-    # Each signal carries its out-of-sample record and liquidity label.
-    assert "20 trades, 60% wins, mean +2.0%" in page
-    assert "thin" in page
+    assert "Alpha Tbk" in page
+    assert "The 5-day average price rose above the 20-day average." in page
+    # AAAA ma_cross has two closed past trades: +10% and -2%.
+    assert "2 trades: 1 won, 1 did not. Typical +4.0%." in drawings_on(at)
+    assert "2 past trades, **1 won**. Typical **+4.0%**, average +4.0%" in page
+    # The digest quoted another backtest run; say so instead of hiding it.
+    assert "The digest quoted 20 trades, 60% wins, mean +2.0%" in page
 
 
-def test_today_hides_a_missing_liquidity_label(full_db, monkeypatch):
+def test_today_warns_when_one_trade_carries_the_record(full_db, monkeypatch):
     con = duckdb.connect(str(full_db))
-    con.execute("UPDATE marts.fct_signal SET liquidity_label = NULL")
+    con.execute(
+        "UPDATE marts.fct_backtest_trade SET net_return = -0.02"
+        " WHERE ticker = 'AAAA' AND strategy = 'donchian'"
+    )
+    con.execute(
+        "INSERT INTO marts.fct_backtest_trade (strategy, ticker, entry_date,"
+        " entry_price, exit_date, exit_price, exit_reason, net_return) VALUES"
+        " ('ma_cross', 'AAAA', '2025-05-05', 100, '2025-05-12', 95, 'signal', -0.05)"
+    )
+    con.close()
+    # ma_cross: +10%, -2%, -5% averages +1%, but -3.5% without the +10%.
+    page = texts(open_page(full_db, monkeypatch, "today"))
+    assert "Without its best trade the average is -3.5%" in page
+
+
+def test_today_signal_without_past_trades_still_shows_the_quoted_record(
+    full_db, monkeypatch
+):
+    con = duckdb.connect(str(full_db))
+    con.execute("DELETE FROM marts.fct_backtest_trade")
     con.close()
     at = open_page(full_db, monkeypatch, "today")
-    captions = " ".join(c.value for c in at.caption)
-    assert "None" not in captions and "<NA>" not in captions and "nan" not in captions
-    assert "record: 20 trades" in captions
+    assert "20 trades, 60% wins, mean +2.0%" in texts(at)
+    assert not drawings_on(at)
+
+
+def test_today_marks_thinly_traded_stocks(full_db, monkeypatch):
+    con = duckdb.connect(str(full_db))
+    con.execute(
+        "UPDATE marts.fct_signal SET liquidity_label = 'thin'"
+        " WHERE status = 'signalled'"
+    )
+    con.close()
+    assert "Thinly traded" in texts(open_page(full_db, monkeypatch, "today"))
+
+
+def test_today_missing_values_never_print_as_none(full_db, monkeypatch):
+    con = duckdb.connect(str(full_db))
+    con.execute(
+        "UPDATE marts.fct_signal SET liquidity_label = NULL, company_name = NULL,"
+        " params_json = NULL, last_close = NULL, days_held = NULL,"
+        " return_to_date = NULL, oos_trades = NULL, win_rate = NULL, mean_net = NULL"
+    )
+    con.close()
+    page = texts(open_page(full_db, monkeypatch, "today"))
+    assert not re.search(r"\b(None|nan|NaN)\b|<NA>", page), page
+
+
+def test_today_held_position_says_how_long_is_left(full_db, monkeypatch):
+    page = texts(open_page(full_db, monkeypatch, "today"))
+    # 9 trading days after the entry day: the 10th day of at most 20.
+    assert "day 10 of 20" in page and "-2.0%" in page
+
+
+def test_today_long_lists_of_held_positions_are_folded(full_db, monkeypatch):
+    con = duckdb.connect(str(full_db))
+    con.execute(
+        "INSERT INTO marts.fct_signal (strategy, ticker, signal_date, status,"
+        " params_json, days_held, return_to_date) SELECT 'donchian',"
+        " 'T' || lpad(CAST(i AS VARCHAR), 3, '0'), '2026-12-01', 'open',"
+        ' \'{"n": 20, "m": 5}\', 2, 0.01 FROM range(30) t(i)'
+    )
+    con.close()
+    at = open_page(full_db, monkeypatch, "today")
+    assert [e.label for e in at.expander] == ["Show the other 23"]
+    # AAAA (day 10) is sold first, so it comes before the younger ones.
+    assert stock_links(at)[2] == ("AAAA", "donchian")
+
+
+def test_today_shows_trades_that_just_ended(full_db, monkeypatch):
+    con = duckdb.connect(str(full_db))
+    con.execute(
+        "INSERT INTO marts.fct_signal (strategy, ticker, signal_date, status,"
+        " not_filled_reason, exit_date, exit_reason, net_return) VALUES"
+        " ('donchian', 'BBBB', '2026-11-05', 'closed', NULL, '2026-12-03',"
+        "  'time_stop', 0.07),"
+        " ('ma_cross', 'BBBB', '2026-12-02', 'not_filled', 'ara_no_fill', NULL,"
+        "  NULL, NULL)"
+    )
+    con.close()
+    page = texts(open_page(full_db, monkeypatch, "today"))
+    assert "Finished in the last two weeks" in page
+    assert "+7.0%" in page and "limit up, no fill" in page
+
+
+def test_today_index_line(full_db, monkeypatch):
+    page = texts(open_page(full_db, monkeypatch, "today"))
+    assert "IHSG 7,090, +0.7%" in page
+
+
+def test_today_says_when_the_index_is_not_in_yet(full_db, monkeypatch):
+    con = duckdb.connect(str(full_db))
+    con.execute(
+        "UPDATE marts.fct_daily_price SET close_traded = NULL"
+        " WHERE ticker = 'IHSG' AND date = '2026-12-04'"
+    )
+    con.close()
+    page = texts(open_page(full_db, monkeypatch, "today"))
+    assert (
+        "IHSG for this day is not in yet. On Tue 1 Dec 2026 it closed at 7,040" in page
+    )
+
+
+def test_today_says_when_a_digest_was_late_or_a_newer_day_waits(full_db, monkeypatch):
+    con = duckdb.connect(str(full_db))
+    con.execute("UPDATE signals.digests SET late = true")
+    con.execute(
+        "INSERT INTO marts.fct_daily_price (ticker, date, is_index, close_traded)"
+        " VALUES ('IHSG', '2026-12-07', true, 7100)"
+    )
+    con.close()
+    page = texts(open_page(full_db, monkeypatch, "today"))
+    assert "This digest went out late" in page
+    assert "Prices for Mon 7 Dec 2026 are in, but its digest is not" in page
 
 
 def test_today_without_digest(empty_signals_db, monkeypatch):
     at = open_page(empty_signals_db, monkeypatch, "today")
     assert "No digest yet" in texts(at)
-    assert not at.page_link
+    assert not stock_links(at)
 
 
 # --- Stock -------------------------------------------------------------------
 
 
+def search_box(at: AppTest):
+    [box] = [b for b in at.selectbox if b.label == "Search a stock"]
+    return box
+
+
+def rule_box(at: AppTest):
+    [box] = [b for b in at.selectbox if b.label == "Rule"]
+    return box
+
+
 def test_stock_shows_the_ticker(full_db, monkeypatch):
-    at = open_page(full_db, monkeypatch, "stock", ticker=" aaaa ")
+    at = open_page(full_db, monkeypatch, "stock", ticker=" aaaa ", strategy="ma_cross")
     page = texts(at)
-    assert "AAAA" in at.title[0].value
+    assert at.title[0].value == "AAAA"
     assert "Alpha Tbk" in page
-    assert not _has_search(at)
+    assert "Rp118" in page  # the last traded close (3 Dec)
+    assert "Last traded on Thu 3 Dec 2026" in page
     assert "Qualified to signal" in page
-    assert "Not qualified: too few trades (<15)" in page
     assert len(at.get("plotly_chart")) == 1
 
 
-def _has_search(at: AppTest) -> bool:
-    return any(box.key == "search" for box in at.selectbox)
-
-
-def test_stock_strategy_from_the_link(full_db, monkeypatch):
+def test_stock_can_always_be_changed(full_db, monkeypatch):
     at = open_page(full_db, monkeypatch, "stock", ticker="AAAA", strategy="donchian")
-    [strategy_box] = [box for box in at.selectbox if box.key == "strategy"]
-    assert strategy_box.value == "donchian"
-    assert strategy_box.options[0] == "All"
-    # Only the chosen strategy's verdict is listed (donchian has 8 trades).
+    search_box(at).select("BBBB").run()
+    assert not at.exception
+    assert at.title[0].value == "BBBB"
+    assert at.query_params["ticker"] == "BBBB"
+
+
+def test_stock_rule_from_the_link(full_db, monkeypatch):
+    at = open_page(full_db, monkeypatch, "stock", ticker="AAAA", strategy="donchian")
+    assert rule_box(at).value == "donchian"
+    assert "Breakout" in rule_box(at).options
     page = texts(at)
-    assert "**donchian**: Not qualified: too few trades (<15)" in page
-    assert "Qualified to signal" not in page
+    # Bold is the chosen rule's verdict; the other rules' are in the list below.
+    assert "**Not qualified: too few trades (<15)**" in page
+    assert "**Qualified to signal**" not in page
 
 
-def test_stock_ignores_an_unknown_strategy(full_db, monkeypatch):
-    at = open_page(full_db, monkeypatch, "stock", ticker="AAAA", strategy="nope")
-    [strategy_box] = [box for box in at.selectbox if box.key == "strategy"]
-    assert strategy_box.value == "All"
+@pytest.mark.parametrize("params", [{}, {"strategy": "nope"}])
+def test_stock_without_a_known_rule_picks_the_newest_signal(
+    full_db, monkeypatch, params
+):
+    at = open_page(full_db, monkeypatch, "stock", ticker="AAAA", **params)
+    assert rule_box(at).value == "ma_cross"  # signalled on 4 Dec
+
+
+def test_stock_changing_the_rule_changes_the_address(full_db, monkeypatch):
+    at = open_page(full_db, monkeypatch, "stock", ticker="AAAA", strategy="donchian")
+    rule_box(at).select("ma_cross").run()
+    assert not at.exception
+    assert at.query_params["strategy"] == "ma_cross"
+    assert "Qualified to signal" in texts(at)
+
+
+def test_stock_explains_a_new_signal(full_db, monkeypatch):
+    at = open_page(full_db, monkeypatch, "stock", ticker="AAAA", strategy="ma_cross")
+    page = texts(at)
+    assert "New signal, Fri 4 Dec 2026" in page
+    assert "The 5-day average price rose above the 20-day average." in page
+    assert "At the next open" in page
+    assert "Sell when the 5-day MA crosses below the 20-day MA" in page
+
+
+def test_stock_explains_a_held_position(full_db, monkeypatch):
+    at = open_page(full_db, monkeypatch, "stock", ticker="AAAA", strategy="donchian")
+    page = texts(at)
+    assert "Held, day 10 of 20" in page
+    assert "-2.0% so far, before fees" in page
+
+
+def test_stock_explains_a_position_to_be_sold(full_db, monkeypatch):
+    at = open_page(full_db, monkeypatch, "stock", ticker="BBBB", strategy="donchian")
+    assert "To be sold" in texts(at)
+
+
+def test_stock_explains_a_closed_trade(full_db, monkeypatch):
+    at = open_page(full_db, monkeypatch, "stock", ticker="BBBB", strategy="ma_cross")
+    page = texts(at)
+    assert "Closed on Fri 16 Oct 2026" in page and "-5.0% after fees" in page
+
+
+def test_stock_volume_rule_says_there_is_no_stop_loss(full_db, monkeypatch):
+    con = duckdb.connect(str(full_db))
+    con.execute(
+        "INSERT INTO marts.fct_signal (strategy, ticker, signal_date, status,"
+        " params_json) VALUES ('volume_spike', 'AAAA', '2026-12-04', 'signalled',"
+        ' \'{"x": 2, "h": 20}\')'
+    )
+    con.close()
+    at = open_page(
+        full_db, monkeypatch, "stock", ticker="AAAA", strategy="volume_spike"
+    )
+    page = texts(at)
+    assert "Sell after 20 trading days." in page
+    assert "no stop-loss" in page
+
+
+def test_stock_record_and_checks(full_db, monkeypatch):
+    con = duckdb.connect(str(full_db))
+    con.execute(
+        "UPDATE marts.fct_strategy_performance SET total_compounded = 0.08,"
+        " buy_and_hold_return = 0.50 WHERE ticker = 'AAAA' AND strategy = 'ma_cross'"
+    )
+    con.close()
+    at = open_page(full_db, monkeypatch, "stock", ticker="AAAA", strategy="ma_cross")
+    assert [(m.label, m.value) for m in at.metric] == [
+        ("Won", "1 of 2"),
+        ("Typical", "+4.0%"),
+        ("Average", "+4.0%"),
+        ("Worst", "-2.0%"),
+    ]
+    assert "2 trades: 1 won, 1 did not. Typical +4.0%." in drawings_on(at)
+    page = texts(at)
+    assert "**Yes.** Enough trades to judge: 20, at least 15 needed" in page
+    assert "**No.** Still positive without its best trade: -2.0%" in page
+    assert "**No.** Made more than holding the stock: +8.0% against +50.0%" in page
+
+
+def test_stock_lists_the_other_rules(full_db, monkeypatch):
+    at = open_page(full_db, monkeypatch, "stock", ticker="AAAA", strategy="ma_cross")
+    assert [s for t, s in stock_links(at)] == [
+        "bollinger",
+        "donchian",
+        "rsi_reversion",
+    ]
+    assert "Not qualified: mean return not above 0" in texts(at)
 
 
 def test_stock_flags_special_monitoring_and_delisted(full_db, monkeypatch):
-    at = open_page(full_db, monkeypatch, "stock", ticker="BBBB")
-    page = texts(at)
+    page = texts(open_page(full_db, monkeypatch, "stock", ticker="BBBB"))
     assert "Special monitoring board: never sends signals" in page
     assert "Delisted" in page
 
@@ -181,10 +460,9 @@ def test_stock_flags_special_monitoring_and_delisted(full_db, monkeypatch):
 def test_stock_unknown_ticker_offers_a_search(full_db, monkeypatch, ticker):
     at = open_page(full_db, monkeypatch, "stock", ticker=ticker)
     assert at.info, "expected a friendly message"
-    [search] = [box for box in at.selectbox if box.key == "search"]
+    search = search_box(at)
     assert search.value is None
-    # AppTest lists the options as shown, "TICKER — Name".
-    assert "AAAA — Alpha Tbk" in search.options
+    assert "AAAA, Alpha Tbk" in search.options
     assert not any(option.startswith("IHSG") for option in search.options)
     assert common.DISCLAIMER in texts(at)
 
@@ -194,18 +472,30 @@ def test_stock_unknown_ticker_offers_a_search(full_db, monkeypatch, ticker):
     assert "AAAA" in at.title[0].value
 
 
-def test_stock_without_backtest_trades(full_db, monkeypatch):
-    at = open_page(full_db, monkeypatch, "stock", ticker="A'B")
-    page = texts(at)
-    assert "No out-of-sample trades" in page
-    assert "No live signals for this stock yet." in page
+def test_stock_never_tested(full_db, monkeypatch):
+    page = texts(open_page(full_db, monkeypatch, "stock", ticker="A'B"))
+    assert "No rule has been tested on this stock" in page
+    assert "No prices for this stock" in page
 
 
 def test_stock_live_signals_carry_their_record(full_db, monkeypatch):
-    at = open_page(full_db, monkeypatch, "stock", ticker="AAAA")
+    at = open_page(full_db, monkeypatch, "stock", ticker="AAAA", strategy="ma_cross")
     page = texts(at)
     assert "record when signalled: 20 trades, 60% wins, mean +2.0%" in page
-    assert "No live signals for this stock yet." not in page
+
+
+def test_stock_hides_signals_that_were_never_sent(full_db, monkeypatch):
+    con = duckdb.connect(str(full_db))
+    con.execute(
+        "INSERT INTO marts.fct_signal (strategy, ticker, signal_date, status,"
+        " not_filled_reason) VALUES ('rsi_reversion', 'AAAA', '2026-12-04',"
+        " 'not_filled', 'liquidity_estimate')"
+    )
+    con.close()
+    at = open_page(
+        full_db, monkeypatch, "stock", ticker="AAAA", strategy="rsi_reversion"
+    )
+    assert "No live signal from this rule on this stock yet." in texts(at)
 
 
 def test_stock_special_monitoring_never_qualifies(fixture_db, tmp_path, monkeypatch):
@@ -216,9 +506,9 @@ def test_stock_special_monitoring_never_qualifies(fixture_db, tmp_path, monkeypa
         "UPDATE marts.fct_strategy_performance"
         " SET may_signal = true, board_history_unknown = true WHERE ticker = 'BBBB'",
     )
-    at = open_page(db, monkeypatch, "stock", ticker="BBBB")
+    at = open_page(db, monkeypatch, "stock", ticker="BBBB", strategy="ma_cross")
     page = texts(at)
-    assert "**ma_cross**: Not qualified: special monitoring board" in page
+    assert "Not qualified: special monitoring board" in page
     assert "Qualified to signal" not in page
     assert "Board history unknown" in page
 
@@ -229,15 +519,18 @@ def test_stock_without_a_board(fixture_db, tmp_path, monkeypatch):
         tmp_path,
         "UPDATE marts.dim_company SET board = NULL WHERE ticker = 'AAAA'",
     )
-    at = open_page(db, monkeypatch, "stock", ticker="AAAA")
-    # The header line is the company name alone, not "Alpha Tbk · None board".
-    assert at.caption[0].value == "Alpha Tbk"
+    page = texts(open_page(db, monkeypatch, "stock", ticker="AAAA"))
+    assert "Alpha Tbk" in page and "None" not in page
 
 
-def test_stock_chart_caption_explains_the_markers(full_db, monkeypatch):
-    page = texts(open_page(full_db, monkeypatch, "stock", ticker="AAAA"))
-    for words in ("entries", "exits", "Green", "red", "grey", "outline", "Live"):
-        assert words in page, words
+def test_stock_chart_range(full_db, monkeypatch):
+    at = open_page(full_db, monkeypatch, "stock", ticker="AAAA")
+    [ranges] = [b for b in at.segmented_control if b.label == "Range"]
+    assert ranges.options == ["3M", "6M", "1Y", "All"]
+    assert ranges.value == "3M"
+    ranges.set_value("All").run()
+    assert not at.exception
+    assert len(at.get("plotly_chart")) == 1
 
 
 def test_stock_board_history_known_has_no_caption(full_db, monkeypatch):
@@ -248,72 +541,144 @@ def test_stock_board_history_known_has_no_caption(full_db, monkeypatch):
 # --- Live vs backtest --------------------------------------------------------
 
 
-def test_live_flags_small_samples(full_db, monkeypatch):
+def test_live_too_early(full_db, monkeypatch):
+    con = duckdb.connect(str(full_db))
+    con.execute("DELETE FROM marts.fct_signal WHERE status = 'closed'")
+    con.close()
     at = open_page(full_db, monkeypatch, "live")
     page = texts(at)
-    # ma_cross has 2 closed live trades in the fixture.
-    assert "ma_cross: too few trades to judge (n < 10)" in page
-    assert len(at.get("plotly_chart")) == 1
+    assert "Too early to say" in page
+    assert "No live trade has closed yet" in page
+    # BBBB's exit has fired already, so the first result is close.
+    assert "1 held position is waiting to be sold" in page
+    assert "promised" not in " ".join(drawings_on(at))
 
 
-def test_live_enough_trades_has_no_note(fixture_db, tmp_path, monkeypatch):
-    # Ten closed donchian trades: enough to judge.
+def test_live_says_when_the_first_result_is_due(full_db, monkeypatch):
+    con = duckdb.connect(str(full_db))
+    con.execute(
+        "DELETE FROM marts.fct_signal WHERE status IN ('closed', 'exit_signalled')"
+    )
+    con.close()
+    page = texts(open_page(full_db, monkeypatch, "live"))
+    # Held 9 trading days of at most 20.
+    assert "sold within 11 trading days at the latest" in page
+
+
+def test_live_counts_what_became_of_each_signal(full_db, monkeypatch):
+    at = open_page(full_db, monkeypatch, "live")
+    assert [(m.label, m.value) for m in at.metric] == [
+        ("Sent", "6"),
+        ("Waiting", "2"),
+        ("Not bought", "0"),
+        ("Held", "2"),
+        ("Closed", "2"),
+    ]
+
+
+def test_live_small_samples_show_numbers_with_a_warning(full_db, monkeypatch):
+    at = open_page(full_db, monkeypatch, "live")
+    page = texts(at)
+    assert "Trend cross" in page
+    assert "**Too few trades to judge:** 2 of 10 closed" in page
+    assert "Live average +2.5%, promised +3.0%." in drawings_on(at)
+    assert "2 trades: 1 won, 1 did not. Typical +2.5%." in drawings_on(at)
+    assert "Won 50%, promised 55%" in page
+
+
+def test_live_enough_trades_has_no_warning(fixture_db, tmp_path, monkeypatch):
     rows = ", ".join(
-        "('donchian', 'AAAA', 'p2', '2026-10-01', 'closed', 0.01, 16, 0.5, 0.01)"
+        "('donchian', 'AAAA', 'p2', '2026-10-01', 'closed', '2026-10-30',"
+        " 0.01, 16, 0.5, 0.01)"
         for _ in range(10)
     )
     db = _copy(
         fixture_db,
         tmp_path,
         "INSERT INTO marts.fct_signal (strategy, ticker, params_key, signal_date,"
-        " status, net_return, oos_trades, win_rate, mean_net) VALUES " + rows,
+        " status, exit_date, net_return, oos_trades, win_rate, mean_net) VALUES "
+        + rows,
     )
-    at = open_page(db, monkeypatch, "live")
+    page = texts(open_page(db, monkeypatch, "live"))
+    assert "10 of 10 closed" not in page
+    assert "**Too few trades to judge:** 2 of 10 closed" in page  # ma_cross only
+
+
+def test_live_held_positions_are_not_mixed_with_results(full_db, monkeypatch):
+    at = open_page(full_db, monkeypatch, "live")
     page = texts(at)
-    assert "donchian: too few trades" not in page
-    assert "ma_cross: too few trades to judge (n < 10)" in page
+    assert "Before fees and not final" in page
+    assert "2 trades: 1 won, 1 did not. Typical +1.0%." in drawings_on(at)
 
 
-def test_live_caption_says_each_trade_counts_once(full_db, monkeypatch):
+def test_live_lists_the_closed_trades(full_db, monkeypatch):
+    at = open_page(full_db, monkeypatch, "live")
+    assert stock_links(at) == [("AAAA", "ma_cross"), ("BBBB", "ma_cross")]
+
+
+def test_live_says_what_promised_means(full_db, monkeypatch):
     page = texts(open_page(full_db, monkeypatch, "live"))
-    assert "weighted" not in page
-    assert "each closed live trade counts once" in page
+    assert "what the digest quoted when it sent those same signals" in page
 
 
-def test_live_without_closed_trades(empty_signals_db, monkeypatch):
+def test_live_without_signals(empty_signals_db, monkeypatch):
     at = open_page(empty_signals_db, monkeypatch, "live")
-    assert "No closed live trades yet" in texts(at)
-    assert not at.get("plotly_chart")
+    assert "No live trade has closed yet" in texts(at)
+    assert not drawings_on(at) or drawings_on(at) == ["0 of 10"]
 
 
 # --- Strategies --------------------------------------------------------------
 
 
-def test_strategies_cards_and_survivorship(full_db, monkeypatch):
+def test_strategies_compare_with_luck(full_db, monkeypatch):
     at = open_page(full_db, monkeypatch, "strategies")
     page = texts(at)
-    assert "ma_cross" in page and "donchian" in page
-    assert "4.0 by chance" in page  # mean of the ma_cross repeats 3 and 5
-    assert "31 delisted" in page and "82" in page
+    assert "Trend cross" in page and "Breakout" in page
+    assert "ma_cross" in page  # the digest's name for it
+    # ma_cross: 1 qualifying stock, the two repeats gave 3 and 5.
+    assert "1 stock passed; on random dates 3 to 5 would." in drawings_on(at)
+    assert "Below the luck range" in page
+
+
+def test_strategies_above_the_luck_range(fixture_db, tmp_path, monkeypatch):
+    db = _copy(
+        fixture_db,
+        tmp_path,
+        "UPDATE backtest.chance_baseline SET pairs_qualified = 0",
+    )
+    assert "Above the luck range" in texts(open_page(db, monkeypatch, "strategies"))
+
+
+def test_strategies_unprofitable_rule_sends_nothing(full_db, monkeypatch):
+    # bollinger's pair passes, but the strategy as a whole loses money.
+    page = texts(open_page(full_db, monkeypatch, "strategies"))
+    assert "loses money over all stocks together, so it sends no signals" in page
+
+
+def test_strategies_say_why_nothing_qualified(full_db, monkeypatch):
+    page = texts(open_page(full_db, monkeypatch, "strategies"))
+    # donchian: 8 trades on its only stock; rsi_reversion: 20, but mean below 0.
+    assert "No stock reached 15 trades" in page
+    assert "No stock had both 15 trades and an average above zero" in page
+
+
+def test_strategies_typical_next_to_average(full_db, monkeypatch):
+    page = texts(open_page(full_db, monkeypatch, "strategies"))
+    assert "3 trades, 67% won. Typical **+3.0%**, average +3.7%" in page
+
+
+def test_strategies_survivorship_and_parameters(full_db, monkeypatch):
+    at = open_page(full_db, monkeypatch, "strategies")
+    page = texts(at)
+    assert "Delisted stocks included: 31." in page
+    assert "no prices: 82 delisted stocks" in page
+    assert "Settings chosen each year" in page
     assert not any("different runs" in w.value for w in at.warning)
 
 
-def test_strategies_qualifying_uses_the_pair_rule(full_db, monkeypatch):
-    # Chance counts pairs passing the pair rule (phase 4 baseline.py), so the
-    # number set against it must count the same thing, not may_signal.
+def test_strategies_explain_the_luck_range(full_db, monkeypatch):
     page = texts(open_page(full_db, monkeypatch, "strategies"))
-    assert "Qualifying: **1** vs 4.0 by chance" in page  # ma_cross
-    assert "May signal: **1**" in page
-    # bollinger: its pair passes the pair rule, but the strategy as a whole is
-    # not profitable, so none of its pairs may signal.
-    assert "Qualifying: **1** vs n/a by chance" in page
-    assert "May signal: **0** (strategy not profitable overall)" in page
-
-
-def test_strategies_chance_wording(full_db, monkeypatch):
-    page = texts(open_page(full_db, monkeypatch, "strategies"))
-    assert "placed on random dates (20 repeats)" in page
-    assert "shuffled" not in page
+    assert "random dates" in page and "2 times" in page
 
 
 def test_strategies_without_results(fixture_db, tmp_path, monkeypatch):
@@ -350,3 +715,7 @@ def test_formatting_helpers_handle_missing_values():
     assert common.record_text(20, 0.6, 0.02) == "20 trades, 60% wins, mean +2.0%"
     assert common.record_text(None, None, None) == "no out-of-sample record"
     assert common.is_true(True) and not common.is_true(pd.NA)
+    assert common.pct(-0.0002, signed=True) == "0.0%"  # never "-0.0%"
+    assert common.money(1234.5) == "Rp1,234" and common.money(None) == "n/a"
+    assert common.read_params('{"x": 2}') == {"x": 2}
+    assert common.read_params(None) == common.read_params(pd.NA) == {}

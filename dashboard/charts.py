@@ -1,206 +1,186 @@
-"""Plotly figures for the dashboard.
+"""The price chart of one stock, as a Plotly figure.
 
-Pure functions: DataFrames in, a figure out. No Streamlit and no database, so
-the pages stay thin and the tests need no fixtures.
+A pure function: DataFrames in, a figure out. No Streamlit and no database, so
+the page stays thin and the tests need no fixtures. The smaller drawings are in
+drawings.py.
 """
 
 import pandas as pd
 import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 
-# Passed to st.plotly_chart(config=...). Pan and scroll-zoom work on a phone;
-# the toolbar only takes up room.
-CHART_CONFIG = {"displayModeBar": False, "scrollZoom": True}
+from drawings import ACCENT, LOSS, NEUTRAL, WIN
 
-# Green and red are what a trader expects; these two shades stay apart in the
-# common colour-blind types, and the caption under the chart names each
-# outcome in words.
-WIN = "#2ca02c"
-LOSS = "#d62728"
-OPEN = "#9e9e9e"
+# Passed to st.plotly_chart(config=...). No toolbar (too small to tap) and no
+# zooming: on a phone a chart that pans on touch traps the finger and the page
+# cannot be scrolled past it. The range buttons above the chart do that job.
+CHART_CONFIG = {"displayModeBar": False, "scrollZoom": False}
 
-# The outline tells backtest trades from live signals (there is no legend).
-BACKTEST_OUTLINE = "white"
-LIVE_OUTLINE = "#212121"
+# Up to this many months each day is a candle (open, high, low, close). Beyond
+# it a candle would be thinner than a pixel on a phone, so a line is drawn.
+MAX_CANDLE_MONTHS = 6
 
 
-def _outcome_colour(net_return, closed: bool) -> str:
-    """Grey while a position is open, otherwise green for a win and red for a loss."""
-    if not closed or pd.isna(net_return):
-        return OPEN
-    return WIN if net_return > 0 else LOSS
+def _last_months(prices: pd.DataFrame, months: int | None) -> pd.DataFrame:
+    """The traded days of the last `months` months (None = all of them).
 
-
-def _hover(what, day, price, strategy, net_return) -> str:
-    """The hover text: what the marker is, date, price, strategy, net return.
-
-    `what` is e.g. "Backtest entry"; the page already shows the ticker.
+    Counted back from the stock's own last traded day, so a stock that stopped
+    trading still shows something. Days without a trade carry no price.
     """
-    # A date and a Timestamp both become YYYY-MM-DD.
-    when = pd.Timestamp(day).strftime("%Y-%m-%d")
-    cost = "n/a" if pd.isna(price) else f"{price:,.0f}"
-    ret = "open" if pd.isna(net_return) else f"{net_return:+.1%}"
-    return f"{what}<br>{when}<br>price {cost}<br>{strategy}<br>net return {ret}"
+    if prices.empty or "has_trade" not in prices.columns:
+        return pd.DataFrame()
+    traded = prices[prices["has_trade"].fillna(False).astype(bool)]
+    if traded.empty or months is None:
+        return traded
+    start = pd.Timestamp(traded["date"].max()) - pd.DateOffset(months=months)
+    return traded[pd.to_datetime(traded["date"]) >= start]
 
 
-def _markers(
-    rows: list[tuple], name: str, what: str, symbol: str, colour: str, outline: str
-) -> go.Scatter:
-    """One marker trace; rows are (date, price, strategy, net_return)."""
-    return go.Scatter(
-        x=[r[0] for r in rows],
-        y=[r[1] for r in rows],
-        mode="markers",
-        name=name,
-        marker={
-            "symbol": symbol,
-            "size": 11,
-            "color": colour,
-            "line": {"width": 1.5, "color": outline},
-        },
-        text=[_hover(what, r[0], r[1], r[2], r[3]) for r in rows],
-        hoverinfo="text",
+def _hover(what: str, row, ending: str) -> str:
+    """The text of one trade: what it is, its dates and prices, how it ended."""
+    sold = "still held"
+    if not pd.isna(row.exit_date):
+        sold = f"sold {row.exit_date} at {row.exit_price:,.0f}"
+    return (
+        f"{what}<br>bought {row.entry_date} at {row.entry_price:,.0f}"
+        f"<br>{sold}<br>{ending}"
     )
 
 
-def _trade_rows(df: pd.DataFrame, strategy: str | None):
-    """Entry and exit rows for a table of trades or live signals.
+def _trade_lines(name: str, colour: str, lines: list[tuple], width: float):
+    """One trace holding many trades, each a line from entry to exit.
 
-    Backtest trades and live signals share the columns used here, so one
-    function serves both. A row is closed when it has an exit date and, for
-    live signals, status 'closed' (an exit_signalled position is still held).
-    Rows with no entry_date (signalled, not_filled) have nothing to mark.
+    `lines` holds (entry day, entry price, exit day, exit price, hover text).
+    A None after each trade lifts the pen, so separate trades do not connect.
     """
-    entries, exits = [], []
-    if df.empty:
-        return entries, exits
-    if strategy is not None:
-        df = df[df["strategy"] == strategy]
-    for row in df.itertuples():
-        if pd.isna(row.entry_date):
-            continue
-        status_closed = getattr(row, "status", "closed") == "closed"
-        closed = status_closed and not pd.isna(row.exit_date)
-        colour = _outcome_colour(row.net_return, closed)
-        entries.append(
-            (row.entry_date, row.entry_price, row.strategy, row.net_return, colour)
-        )
-        if closed:
-            exits.append(
-                (row.exit_date, row.exit_price, row.strategy, row.net_return, colour)
-            )
-    return entries, exits
+    x, y, text = [], [], []
+    for start, start_price, end, end_price, words in lines:
+        x += [start, end, None]
+        y += [start_price, end_price, None]
+        text += [words, words, None]
+    return go.Scatter(
+        x=x,
+        y=y,
+        text=text,
+        name=name,
+        mode="lines+markers",
+        line={"color": colour, "width": width},
+        marker={"size": 8, "color": colour},
+        hoverinfo="text",
+    )
 
 
 def price_chart(
     prices: pd.DataFrame,
     trades: pd.DataFrame,
     signals: pd.DataFrame,
-    strategy: str | None,
+    months: int | None,
 ) -> go.Figure:
-    """Candlesticks of traded prices with backtest and live entry/exit markers."""
-    # Days without a trade carry no price; drawing them would put flat fake candles.
-    if prices.empty or "has_trade" not in prices.columns:
-        return go.Figure().update_layout(height=380, dragmode="pan")
-    traded = prices[prices["has_trade"]]
-    fig = go.Figure(
-        go.Candlestick(
-            x=traded["date"],
-            open=traded["open_traded"],
-            high=traded["high_traded"],
-            low=traded["low_traded"],
-            close=traded["close_traded"],
-            name="Price",
-            showlegend=False,
-        )
+    """Price with past and live trades on top, traded volume underneath.
+
+    `trades` (backtest) and `signals` (live) must already be limited to the
+    strategy on the page. Only the last `months` months are drawn, so both
+    axes fit what is shown.
+    """
+    shown = _last_months(prices, months)
+    if shown.empty:
+        return go.Figure()
+    first, last = shown["date"].min(), shown["date"].max()
+    fig = make_subplots(
+        rows=2,
+        cols=1,
+        shared_xaxes=True,
+        row_heights=[0.78, 0.22],
+        vertical_spacing=0.03,
     )
 
-    for label, outline, source in (
-        ("Backtest", BACKTEST_OUTLINE, trades),
-        ("Live", LIVE_OUTLINE, signals),
-    ):
-        entries, exits = _trade_rows(source, strategy)
-        # One trace per kind and outcome, each with a single colour and a name
-        # that says what it is ("Backtest entry (win)"): simpler to read and to
-        # test than one trace with a colour per point.
-        for kind, rows, symbol in (
-            ("entry", entries, "triangle-up"),
-            ("exit", exits, "triangle-down"),
-        ):
-            for outcome, colour in (("win", WIN), ("loss", LOSS), ("open", OPEN)):
-                part = [r for r in rows if r[4] == colour]
-                if part:
-                    name = f"{label} {kind} ({outcome})"
-                    what = f"{label} {kind}"
-                    fig.add_trace(_markers(part, name, what, symbol, colour, outline))
+    # --- the price. Grey, so that colour is left for the trades. ---
+    if months is not None and months <= MAX_CANDLE_MONTHS:
+        # Hollow = closed higher than it opened, filled = closed lower.
+        price = go.Candlestick(
+            x=shown["date"],
+            open=shown["open_traded"],
+            high=shown["high_traded"],
+            low=shown["low_traded"],
+            close=shown["close_traded"],
+            name="Price",
+            increasing={"line": {"color": NEUTRAL}, "fillcolor": "rgba(0,0,0,0)"},
+            decreasing={"line": {"color": NEUTRAL}, "fillcolor": NEUTRAL},
+            line={"width": 1},
+        )
+    else:
+        price = go.Scatter(
+            x=shown["date"],
+            y=shown["close_traded"],
+            name="Price",
+            mode="lines",
+            line={"color": NEUTRAL, "width": 1.5},
+            hovertemplate="%{x|%d %b %Y}: %{y:,.0f}<extra></extra>",
+        )
+    fig.add_trace(price, row=1, col=1)
+
+    # --- volume, with the days a live signal fired picked out ---
+    signal_days = set() if signals.empty else set(signals["signal_date"])
+    fig.add_trace(
+        go.Bar(
+            x=shown["date"],
+            y=shown["volume"],
+            name="Volume",
+            marker={
+                "color": [
+                    ACCENT if d in signal_days else NEUTRAL for d in shown["date"]
+                ],
+                "line": {"width": 0},
+            },
+            hovertemplate="%{x|%d %b %Y}: %{y:,.0f} shares<extra></extra>",
+        ),
+        row=2,
+        col=1,
+    )
+
+    # --- past trades of the backtest: the slope says won or lost, like the colour ---
+    won, lost = [], []
+    for row in trades.itertuples():
+        # A trade still open when the backtest ended has no real exit.
+        if pd.isna(row.exit_date) or row.entry_date < first or row.exit_date > last:
+            continue
+        words = _hover("Past trade", row, f"{row.net_return:+.1%} after fees")
+        line = (row.entry_date, row.entry_price, row.exit_date, row.exit_price, words)
+        (won if row.net_return > 0 else lost).append(line)
+    if won:
+        fig.add_trace(_trade_lines("Past trade, won", WIN, won, 2), row=1, col=1)
+    if lost:
+        fig.add_trace(_trade_lines("Past trade, lost", LOSS, lost, 2), row=1, col=1)
+
+    # --- live trades: one colour whatever the outcome, so they stand apart ---
+    live = []
+    for row in signals.itertuples():
+        # No entry yet (signalled), never bought, or older than the range.
+        if pd.isna(row.entry_date) or not first <= row.entry_date <= last:
+            continue
+        if pd.isna(row.exit_date):
+            # Still held: the line runs to the last close.
+            end, end_price, ending = last, shown["close_traded"].iloc[-1], ""
+        else:
+            end, end_price = row.exit_date, row.exit_price
+            ending = f"{row.net_return:+.1%} after fees"
+        words = _hover("Live trade", row, ending)
+        live.append((row.entry_date, row.entry_price, end, end_price, words))
+    if live:
+        fig.add_trace(_trade_lines("Live trade", ACCENT, live, 3.5), row=1, col=1)
 
     fig.update_layout(
-        height=380,
-        dragmode="pan",
-        margin={"l": 10, "r": 10, "t": 30, "b": 10},
-        # A legend with up to 12 entries would take a third of a phone
-        # screen; the caption under the chart explains the markers instead.
+        height=360,
+        dragmode=False,
+        margin={"l": 0, "r": 0, "t": 10, "b": 10},
+        # The caption under the chart explains the colours in one sentence; a
+        # legend would take a fifth of a phone screen.
         showlegend=False,
+        bargap=0.25,
         xaxis_rangeslider_visible=False,
     )
-    xaxis = {
-        # Hide weekends only; holidays differ by year and show as small gaps.
-        "rangebreaks": [{"bounds": ["sat", "mon"]}],
-        "rangeselector": {
-            "buttons": [
-                {"count": 3, "label": "3M", "step": "month", "stepmode": "backward"},
-                {"count": 1, "label": "1Y", "step": "year", "stepmode": "backward"},
-                {"label": "All", "step": "all"},
-            ]
-        },
-    }
-    if not traded.empty:
-        # Start on the last 12 months; the buttons and panning reach the rest.
-        end = pd.Timestamp(traded["date"].max())
-        start = end - pd.DateOffset(years=1)
-        xaxis["range"] = [start, end]
-        _fit_y(fig, traded, start, end)
-    fig.update_xaxes(**xaxis)
-    return fig
-
-
-def _fit_y(fig: go.Figure, traded: pd.DataFrame, start, end) -> None:
-    """Fit the y-axis to the first view: the 12-month window plus ~5% padding.
-
-    A fixed y range means the 3M/1Y/All buttons do not rescale y. That is
-    accepted on a phone: users pan or pinch, and a double-tap resets. Without
-    it an old, much higher price would squash the visible candles.
-    """
-    day = pd.to_datetime(traded["date"])
-    inside = traded[(day >= start) & (day <= end)]
-    lows = list(inside["low_traded"].dropna())
-    highs = list(inside["high_traded"].dropna())
-    for trace in fig.data:
-        if isinstance(trace, go.Scatter):
-            for x, y in zip(trace.x, trace.y):
-                if pd.notna(y) and start <= pd.Timestamp(x) <= end:
-                    lows.append(y)
-                    highs.append(y)
-    if not lows:
-        return
-    low, high = min(lows), max(highs)
-    pad = (high - low) * 0.05 or high * 0.05
-    fig.update_yaxes(range=[low - pad, high + pad])
-
-
-def live_vs_backtest_chart(df: pd.DataFrame) -> go.Figure:
-    """Grouped bars: live mean net return against the quoted backtest mean."""
-    fig = go.Figure(
-        [
-            go.Bar(name="Live", x=df["strategy"], y=df["live_mean_net"]),
-            go.Bar(name="Backtest (quoted)", x=df["strategy"], y=df["quoted_mean_net"]),
-        ]
-    )
-    fig.update_layout(
-        height=300,
-        barmode="group",
-        dragmode="pan",
-        margin={"l": 10, "r": 10, "t": 10, "b": 10},
-        legend={"orientation": "h", "y": -0.25},
-        yaxis={"tickformat": ".1%", "title": "Mean net return per trade"},
-    )
+    # Hide weekends only; holidays differ by year and show as small gaps.
+    fig.update_xaxes(fixedrange=True, rangebreaks=[{"bounds": ["sat", "mon"]}])
+    fig.update_yaxes(fixedrange=True, side="right", nticks=5)
+    fig.update_yaxes(showticklabels=False, showgrid=False, row=2, col=1)
     return fig

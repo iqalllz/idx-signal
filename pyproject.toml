@@ -45,4 +45,4 @@ extend-include = ["dashboard/**/*.py"]
 
 [tool.ruff.lint.isort]
 # Dashboard modules import each other as top-level names (see dashboard/README).
-known-first-party = ["common", "data", "queries", "charts"]
+known-first-party = ["common", "data", "queries", "charts", "drawings", "records", "rules"]
