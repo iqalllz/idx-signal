@@ -281,6 +281,31 @@ def test_today_shows_trades_that_just_ended(full_db, monkeypatch):
     assert "+7.0%" in page and "limit up, no fill" in page
 
 
+def test_link_labels_fit_on_a_phone(full_db, monkeypatch):
+    # Streamlit cuts a link's label off at the edge; about 44 characters fit.
+    con = duckdb.connect(str(full_db))
+    con.execute(
+        "INSERT INTO marts.fct_signal (strategy, ticker, signal_date, status,"
+        " exit_date, net_return, not_filled_reason) SELECT 'rsi_reversion', 'BBBB',"
+        " '2026-11-05', 'closed', '2026-11-30', -0.123, NULL FROM range(12)"
+    )
+    con.execute(
+        "INSERT INTO marts.fct_signal (strategy, ticker, signal_date, status,"
+        " not_filled_reason) VALUES ('rsi_reversion', 'BBBB', '2026-11-30',"
+        " 'not_filled', 'zero_lots')"
+    )
+    con.close()
+    for page in ("today", "live"):
+        at = open_page(full_db, monkeypatch, page)
+        labels = [
+            re.sub(r":[a-z]+\[([^\]]*)\]|\*\*", r"\1", e.proto.label)
+            for e in at.page_link
+        ]
+        assert max(map(len, labels)) <= 44, max(labels, key=len)
+        if page == "today":
+            assert "Show the other 5" in [e.label for e in at.expander]
+
+
 def test_today_index_line(full_db, monkeypatch):
     page = texts(open_page(full_db, monkeypatch, "today"))
     assert "IHSG 7,090, +0.7%" in page
@@ -382,6 +407,7 @@ def test_stock_explains_a_new_signal(full_db, monkeypatch):
     assert "New signal, Fri 4 Dec 2026" in page
     assert "The 5-day average price rose above the 20-day average." in page
     assert "At the next open" in page
+    assert "Sell: Sell" not in page.replace("*", "")
     assert "Sell when the 5-day MA crosses below the 20-day MA" in page
 
 
@@ -442,12 +468,13 @@ def test_stock_record_and_checks(full_db, monkeypatch):
 
 def test_stock_lists_the_other_rules(full_db, monkeypatch):
     at = open_page(full_db, monkeypatch, "stock", ticker="AAAA", strategy="ma_cross")
-    assert [s for t, s in stock_links(at)] == [
-        "bollinger",
-        "donchian",
-        "rsi_reversion",
-    ]
-    assert "Not qualified: mean return not above 0" in texts(at)
+    page = texts(at)
+    assert "**Breakout:** 8 trades, average +5.0%" in page
+    assert "Not qualified: mean return not above 0" in page
+    # No links: Streamlit does not change the address for a link to the page it
+    # is on, so a copied address would open the wrong rule. The Rule box does.
+    assert stock_links(at) == []
+    assert "Pick one in the Rule box above" in page
 
 
 def test_stock_flags_special_monitoring_and_delisted(full_db, monkeypatch):
@@ -521,6 +548,23 @@ def test_stock_without_a_board(fixture_db, tmp_path, monkeypatch):
     )
     page = texts(open_page(db, monkeypatch, "stock", ticker="AAAA"))
     assert "Alpha Tbk" in page and "None" not in page
+
+
+def test_stock_chart_leaves_out_a_trade_the_backtest_never_closed(full_db, monkeypatch):
+    # The backtest values a trade that is still open on its last day, and gives it
+    # that day as exit_date. It was not sold, so it is not a won or lost trade.
+    con = duckdb.connect(str(full_db))
+    con.execute("DELETE FROM marts.fct_backtest_trade")
+    con.execute(
+        "INSERT INTO marts.fct_backtest_trade (strategy, ticker, entry_date,"
+        " entry_price, exit_date, exit_price, exit_reason, net_return) VALUES"
+        " ('ma_cross', 'AAAA', '2026-12-01', 100, '2026-12-03', 118,"
+        "  'open_at_end', 0.18)"
+    )
+    con.close()
+    at = open_page(full_db, monkeypatch, "stock", ticker="AAAA", strategy="ma_cross")
+    [chart] = at.get("plotly_chart")
+    assert "Past trade" not in chart.proto.spec
 
 
 def test_stock_chart_range(full_db, monkeypatch):

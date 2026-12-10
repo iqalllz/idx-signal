@@ -14,8 +14,8 @@ import queries
 import records
 import rules
 
-# Held positions shown before the rest is folded away (there can be a hundred).
-HELD_SHOWN = 8
+# Rows shown before the rest is folded away (a hundred positions can be held).
+ROWS_SHOWN = 8
 
 data.connect()  # fail early with a clear message if the data is unreachable
 data_end = data.run(queries.data_end)
@@ -50,6 +50,8 @@ def stock_link(row, label: str) -> None:
     st.page_link(
         "pages/stock.py",
         label=label,
+        icon=":material/chevron_right:",
+        icon_position="right",
         query_params={"ticker": row.ticker, "strategy": row.strategy},
     )
 
@@ -115,6 +117,20 @@ def show_held(row) -> None:
         record = records.summarise(returns_of(row))
         quoted = common.record_text(row.oos_trades, row.win_rate, row.mean_net)
         st.caption(record_line(record) if record else f"Record: {quoted}")
+
+
+def show_finished(row) -> None:
+    """One signal that ended: sold, or never bought."""
+    name = f"**{row.ticker}** {rules.name(row.strategy)}"
+    when = common.short_date(row.ended)
+    # A link's label is cut off at the edge of a phone, so it has to stay short.
+    if row.status == "closed":
+        stock_link(row, f"{name}, {common.coloured(row.net_return)}, sold {when}")
+        return
+    with st.container(gap=None):
+        stock_link(row, f"{name}, not bought")
+        why_not = rules.NOT_FILLED.get(row.not_filled_reason, "not filled")
+        st.caption(f"Signalled {when}: {why_not}")
 
 
 def days_left(row) -> float:
@@ -183,7 +199,7 @@ else:
         show_held(row)
         reason = rules.EXIT_REASONS.get(row.exit_reason)
         if reason:
-            st.caption(f"Sold because {reason}.")
+            st.caption(f"To be sold because {reason}.")
 
 st.header("Held")
 if held.empty:
@@ -193,23 +209,22 @@ else:
         "Change so far, before fees. The ones that must be sold first are on top."
     )
     waiting = sorted(held.itertuples(), key=lambda r: (days_left(r), r.ticker))
-    for row in waiting[:HELD_SHOWN]:
+    for row in waiting[:ROWS_SHOWN]:
         show_held(row)
-    if len(waiting) > HELD_SHOWN:
-        with st.expander(f"Show the other {len(waiting) - HELD_SHOWN}"):
-            for row in waiting[HELD_SHOWN:]:
+    if len(waiting) > ROWS_SHOWN:
+        with st.expander(f"Show the other {len(waiting) - ROWS_SHOWN}"):
+            for row in waiting[ROWS_SHOWN:]:
                 show_held(row)
 
-finished = data.run(queries.recent_results, day)
-if not finished.empty:
+finished = list(data.run(queries.recent_results, day).itertuples())
+if finished:
     st.header("Finished in the last two weeks")
-    for row in finished.itertuples():
-        when = common.format_data_date(row.ended)
-        if row.status == "closed":
-            result = f"{common.coloured(row.net_return)} after fees, sold {when}"
-        else:
-            why_not = rules.NOT_FILLED.get(row.not_filled_reason, "not filled")
-            result = f"not bought ({why_not}), signalled {when}"
-        stock_link(row, f"**{row.ticker}** {rules.name(row.strategy)}, {result}")
+    st.caption("Results after fees.")
+    for row in finished[:ROWS_SHOWN]:
+        show_finished(row)
+    if len(finished) > ROWS_SHOWN:
+        with st.expander(f"Show the other {len(finished) - ROWS_SHOWN}"):
+            for row in finished[ROWS_SHOWN:]:
+                show_finished(row)
 
 common.footer(data_end)

@@ -2,7 +2,7 @@
 
 Written for you, the owner, to read before an interview. Jargon is explained
 the first time it appears. Everything here was checked against the code as of
-the Phase 5b commits; the file names tell you where to look. Only aggregate
+the dashboard redesign (10 Dec 2026); the file names tell you where to look. Only aggregate
 numbers appear here, never per-stock results or signals: the repo may go
 public, and signals live only in the private group, the warehouse and the
 private app. The one ticker that appears (`BBCA`) is the illustrative link
@@ -12,16 +12,16 @@ already used in the setup guide.
 
 The Telegram digest says what fired. The dashboard lets you, and a few invited
 friends, tap a digest line on a phone and see why that signal might deserve
-trust: the stock's chart with past backtest trades marked, the pair's
-out-of-sample record (out-of-sample = tested on data the strategy was not tuned
-on), whether the pair qualified, and how live signals are doing against what
-was promised. The sentence to be able to say: "a private phone app that only
+trust: why it fired, what the rule does next, every past trade of that rule on
+that stock (out-of-sample = on data the strategy was not tuned on), whether the
+pair qualified, and how live signals are doing against what was promised. The sentence to be able to say: "a private phone app that only
 reads, through a share that cannot be written to, and that checks the live
 record against what friends were actually told."
 
 - **A private Streamlit app** (`dashboard/`) on Streamlit Community Cloud,
   viewers invited by email.
-- **Four pages:** Today, Stock, Live vs backtest, Strategies.
+- **Four pages:** Today, Stock, Live vs backtest, Strategies, redesigned once
+  after the first version ("The redesign" below says why).
 - **A read-only way in:** a restricted MotherDuck share of `idx_signal`, granted
   to a service account (`idx_dashboard`) whose token is the app's only
   credential.
@@ -41,9 +41,37 @@ daily.yml: idx daily -> MotherDuck idx_signal ----> restricted share (updates it
                                      queries.py -> pages/*.py (+ charts.py)
 ```
 
-What it cannot do: it changes nothing (no notes, watchlists or alerts), computes
-nothing new (it reads marts and backtest tables that already exist), and shows
-no business profiles yet (phase 6).
+What it cannot do: it changes nothing (no notes, watchlists or alerts), decides
+nothing (fills, fees, returns and qualification all come from the pipeline), and
+shows no business profiles yet (phase 6). It does *derive* a few facts for
+display from tables that already exist: why a signal fired, the typical trade,
+and the average without the best trade.
+
+## The redesign: what the first version hid
+
+The first version was correct but hard to learn from. It quoted each pair's
+**mean** past return, as the digest does. Looking at the backtest behind it (up to
+4 Dec 2026), of the 211 pairs that may signal:
+
+- **143 have a losing typical trade.** The *typical* trade is the median: line up
+  all trades from worst to best and take the middle one. A mean can be positive
+  while most trades lose, if a few wins are very large.
+- **103 have no profit left without their single best trade.** One lucky trade
+  carries the whole record.
+
+A reader who sees only "mean +7.0%" expects to gain about 7%. So the redesign
+draws **every past trade as a dot**, prints the typical result next to the
+average, and warns when one trade carries the record. The other changes follow
+from the same question, "what does someone need to understand this signal?":
+
+| Page | Before | Now |
+|---|---|---|
+| Today | Near-identical grey lines; a trade that closed vanished | A card per signal: why it fired, the dots, a warning; days left for held positions; finished trades |
+| Stock | No volume on the chart, though nearly every live pair uses a volume rule; a year of candles too thin for a phone; dragging the chart blocked scrolling | A box with why, buy, exit and size; a volume panel; range buttons that refit the price axis; plain yes/no checks; search always there |
+| Live vs backtest | A table of "n/a" until trades close | "Too early to say", when the first result is due, what became of each signal; promised against live once trades close |
+| Strategies | Definitions, then text | Each rule drawn against the range that luck alone gives |
+
+The design is in `docs/superpowers/specs/2026-12-10-dashboard-redesign-design.md`.
 
 ## What the owner checkpoint found
 
@@ -110,10 +138,18 @@ on your laptop with the owner token, not in the app.
 
 ### `dashboard/app.py`
 
-The entry point Community Cloud runs. `st.set_page_config(layout="centered")`
-(a single narrow column) and `st.navigation` with four pages, each with a short
-URL path (`today`, `stock`, `live`, `strategies`) so a link like
-`/stock?ticker=BBCA` is stable.
+The entry point Community Cloud runs. It draws the menu and runs the page the
+address asks for.
+
+- **Fixed addresses:** four pages with the paths `today`, `stock`, `live` and
+  `strategies`, so a link like `/stock?ticker=BBCA` is stable. Streamlit serves
+  its default page at `/` and *ignores that page's path*, so `/today` used to open
+  with a "Page not found" box. Now a hidden default page at `/` runs the same
+  script as `/today`.
+- **Our own menu:** four `st.page_link`s in a row. Streamlit's built-in menu folds
+  away behind an icon on a phone, where nobody finds it.
+- **Width:** the layout is "wide", inside a centred container of at most 1080
+  pixels. A phone uses its full width; a monitor does not stretch the text.
 
 ### `dashboard/data.py` (the connection and the cache)
 
@@ -163,40 +199,89 @@ DuckDB file. They select only the columns a page needs and filter by ticker
 where they can (the Stock page never loads all stocks' prices). Highlights:
 
 - `today_rows`: the latest digest's entries, exits and open positions from
-  `marts.fct_signal`.
+  `marts.fct_signal`. `signal_prices` and `past_returns` fetch, in one query each,
+  what all of that day's cards need, so a busy day costs no more than a quiet one.
+- `recent_results` and `signal_counts`: what became of the signals. Both leave out
+  entries the liquidity estimate rejected (`WAS_SENT`): those were never in a
+  digest, so they must not appear as signals here.
+- `index_move`: the newest IHSG close **that exists**. The newest index row can have
+  no close for some hours, so rows without one are skipped and the page names the
+  date it shows.
 - `live_vs_backtest`: the honesty query (below).
 - `prices`: daily bars **as traded**, not split-adjusted, because the markers sit
   at real fill prices.
 - `pair_stats`: per strategy for one stock, with the qualification verdict in
   words (too few trades, mean at or below zero, strategy not profitable overall).
 - `strategy_summary`, `fold_params`, `coverage`, `runs_consistent`: the Strategies
-  page. `strategy_summary` counts qualifying pairs by the **pair rule**
+  page. `strategy_summary` also gives the median, the win rate and the
+  luck range (fewest and most qualifying stocks over the random repeats). It counts
+  qualifying pairs by the **pair rule**
   (`pair_qualified`), because that is what the chance baseline counts, and
   the pairs that may signal separately. `runs_consistent` checks that
   `backtest.runs` holds the run the marts were built from; if not (say,
   mid-update) the page warns instead of mixing two runs.
 - Missing tables return empty frames, so a fresh share does not crash a page.
 
-### `dashboard/charts.py` (Plotly, no Streamlit)
+### `dashboard/rules.py` (the strategies in words)
 
-- `price_chart`: candlesticks plus entry/exit markers for out-of-sample backtest
-  trades and live signals. Green = won, red = lost, grey = still open; backtest
-  markers have a white outline, live ones a dark outline. There is no legend
-  (up to 12 entries would fill a phone screen); the caption under the chart
-  explains the markers, and tapping one names it ("Backtest entry").
-- `live_vs_backtest_chart`: grouped bars, live mean against quoted mean.
-- `_fit_y`: the chart opens on the last 12 months with the y-axis fitted to that
-  window plus about 5% padding. The 3M / 1Y / All buttons change the x range
-  only; they do not rescale y. We accepted this for phones: buttons that rescale
-  y need extra Plotly machinery, and the fitted opening view is the one nearly
-  everyone sees.
-- `CHART_CONFIG` hides the hover toolbar (hard to tap on a phone) and keeps
-  scroll and touch zoom.
+`why()` says what made a rule fire, with the measured number for the two rules that
+send signals ("Volume was 4.2 times its 20-day average"); `exit_rule()` says when it
+sells; `max_days()` how long it holds at most.
+
+These are **copies** of what the strategy classes in the pipeline know. Importing
+those would pull dbt and Dagster into the cloud install. Copies can drift apart, so
+`test_rules.py` compares them with the real classes: the exit sentence and holding
+time for every one of the 60 parameter sets, and the two measured numbers day by day
+on made-up prices: `volume_ratio` is above the threshold, on an up day, *exactly* on
+the days the real rule fires. If a later price correction means the numbers no longer
+show the event, `why()` states the condition without a number.
+
+### `dashboard/records.py` (arithmetic on past trades)
+
+`summarise()` turns a list of returns into trades, wins, typical (median), average,
+worst, and the average without the best trade. `luck_verdict()` places a count of
+qualifying stocks above, inside or below the luck range; a count on the edge is
+"inside", because luck did reach it.
+
+### `dashboard/drawings.py` (small drawings)
+
+The dots (`dot_strip`), the luck range (`luck_band`), live against promised
+(`promise_gap`) and the progress bar. They are plain HTML boxes placed with CSS:
+
+- **Not Plotly:** Today shows one drawing per signal, and a dozen Plotly charts make
+  a phone wait.
+- **Not SVG:** the first try was SVG and every test passed, but nothing appeared in
+  the browser. `st.html` keeps plain HTML only and silently drops the rest. A test
+  now checks that only `div` and `span` are used.
+- **One set of colours for light and dark.** Streamlit cannot say reliably which theme
+  is on when a page first loads. The green, red and blue were chosen with a checker:
+  at least 3:1 contrast on both backgrounds, and distinct for common colour
+  blindness. Colour is also never the only sign: losses lie left of the zero line and
+  wins right of it.
+- **A fixed scale** from -40% to +60%, so two stocks can be compared by eye. Trades
+  beyond it are drawn at the edge, which the scale says ("+60% or more").
+
+### `dashboard/charts.py` (the one Plotly chart)
+
+`price_chart` draws the price in grey with trades on top and volume underneath.
+
+- **A trade is one line from buy to sell:** green won, red lost, blue is live. The
+  slope says the same as the colour.
+- **Candles up to 6 months, a line beyond.** A year of candles is thinner than a
+  phone's pixels.
+- **Only the chosen range is drawn**, so the price axis always fits it. The range
+  buttons are Streamlit controls; the whole history is cached, so switching costs no
+  query.
+- **The chart does not react to dragging.** A chart that pans on touch traps the
+  finger, and the page cannot be scrolled past it.
+- **Trades the backtest never closed are left out.** The backtest values a position
+  that is still open on its last day (`open_at_end`) and gives it that day as exit
+  date. Drawn, it would look like a sale that never happened.
 
 ### `dashboard/common.py`
 
 The disclaimer, the footer ("Data up to Mon 8 Dec 2026"), and small formatters
-(`pct`, `record_text`, `is_missing`). `is_missing` exists because pandas turns a
+(`pct`, `money`, `record_text`, `is_missing`). `is_missing` exists because pandas turns a
 SQL NULL into `None`, `NaN` or `pd.NA` depending on the column type, and a
 formatter must treat all three the same. `DISCLAIMER` is **copied** from
 `signals/digest.py` rather than imported, because importing the package would
@@ -205,27 +290,31 @@ equal.
 
 ### `dashboard/pages/`
 
-- **Today:** the latest digest day, then three sections (new entries, exits, open
-  positions). Each row is one `st.page_link` (a big tappable button that carries
-  `ticker` and `strategy` as query parameters) plus one caption line: liquidity,
-  days held and return so far *before fees*, and the pair's out-of-sample record.
-- **Stock:** `?ticker=` selects a stock; without a known one it shows a search
-  box (ticker and company name), and the choice is written back into the URL so
-  the page stays shareable. Header flags (special monitoring, delisted, board
-  history unknown), the chart, the out-of-sample record per strategy with a
-  **Qualified / Not qualified: reason** label, and the stock's live signals.
+- **Today:** the IHSG, three counts, then new entries, exits, held positions and
+  what finished in the last two weeks. A card says why the signal fired, draws the
+  record, and warns when one trade carries it. Signals keep the digest's order (by
+  ticker) and are **never ranked**: a ranking would read as advice. Held positions
+  are sorted by days left, and long lists are folded. The page says so when a digest
+  went out late, when the IHSG is not in yet, or when prices are newer than the
+  digest.
+- **The dots can differ from the digest.** The digest quoted the record of its own
+  snapshot; the dots come from the latest monthly backtest. When they differ, the
+  card also prints what the digest quoted.
+- **Stock:** `?ticker=` selects a stock and `&strategy=` a rule; without a rule the
+  page picks the one with the newest live signal. The search and rule boxes only
+  change the address, and the address decides what is shown, so the browser's Back
+  button and copied links work. The box on top explains the newest signal; below
+  are the chart, the past trades, and five yes/no checks. The first three decide
+  whether the pair may signal. The other two ("still positive without its best
+  trade", "made more than holding the stock") change nothing in the pipeline; they
+  are there to make the reader think.
 - **Live vs backtest:** the honesty check, below.
-- **Strategies:** the phase 4 report on a phone: pooled out-of-sample mean per
-  strategy, pairs tested, **qualifying pairs versus how many qualify by
-  chance** (the chance baseline: the same trades, with the same holding
-  lengths, placed on random entry dates, 20 repeats), then a separate **May
-  signal** line (qualifying pairs of a strategy that is also profitable
-  overall; "0 (strategy not profitable overall)" otherwise), the parameter set
-  chosen each year and the live one, grid sizes, and the survivorship warning.
-  Both sides of "versus chance" use the same pair rule (at least 15 trades and
-  a mean above 0), as in phase 4's report; comparing may-signal pairs with
-  chance would set a stricter count against a looser one. Before the first
-  monthly backtest the page says "No backtest results yet."
+- **Strategies:** one card per rule. The grey band is the **luck range**: the same
+  trades, with the same holding lengths, placed on random entry dates, 20 times, from
+  the fewest to the most stocks that qualified that way. The blue dot is the real
+  count. Both sides use the same pair rule (at least 15 trades and a mean above 0), as
+  in phase 4's report. Settings per year and the survivorship warning follow. Before
+  the first monthly backtest the page says "No backtest results yet."
 
 ### The digest link (`src/idx_signal/signals/digest.py`, `daily.yml`)
 
@@ -287,20 +376,18 @@ places, so a version bump must touch both.
 
 Most viewers arrive from a Telegram digest on a phone, so:
 
-- **One narrow column** (`layout="centered"`), short tables, big tappable
-  `page_link` rows instead of inline text links.
-- **Percent columns shown as percentage points** with a printf format
-  (`+2.0%`), which is shorter than a fraction with many decimals.
+- **One column on a phone**, two on a desktop. Cards are placed row by row, so their
+  order stays right when the columns end up under each other.
+- **Big tappable `page_link` rows**, with labels of at most 44 characters: Streamlit
+  cuts longer ones off at the edge of a phone.
 - **Deep links** with the stock and strategy in the URL, and the URL kept in step
   with the choices, so a copied link opens the same view.
-- **Touch charts:** pan and zoom by touch, no toolbar, a fixed y-range
-  fitted to the last 12 months. No legend: with backtest and live, entries and
-  exits and three outcomes it would have up to 12 entries, so a caption under
-  the chart explains the markers instead.
+- **The page always scrolls:** the chart ignores dragging; a tap shows details.
+- **The menu is always visible** instead of folded behind an icon.
 - **Warm-load target:** about 3 seconds once the cache is warm.
 - **Every signal carries its record and the disclaimer**, even on a narrow
-  screen: the record sits on the line under the link, and the disclaimer is in the
-  shared footer.
+  screen: the record sits in the card or under the link, and the disclaimer is in
+  the shared footer.
 
 ## How Live vs backtest compares with what the digest quoted
 
@@ -322,7 +409,8 @@ not with the latest backtest.
   results with it would let the yardstick move. The page measures a promise made
   on a given day against what happened.
 - **Too few to judge:** below 10 closed live trades per strategy the page says
-  so next to the numbers. The threshold is a judgement call, stated on the page
+  so next to the numbers. With none at all it says "Too early to say" and when the
+  first held position must be sold. The threshold is a judgement call, stated on the page
   (`LIVE_MIN_TRADES`).
 
 What the page cannot tell you: with a few months of live record the gap between
@@ -331,13 +419,16 @@ and it needs time.
 
 ## Testing with AppTest
 
-`tests/dashboard/` has four kinds of test, none of which needs a token or the
+`tests/dashboard/` has five kinds of test, none of which needs a token or the
 network:
 
 - **Queries** (`test_queries.py`) run against a small DuckDB file built from
   hand-written fixtures and check columns and rows, including NULL handling,
   the like-for-like quoted figures and missing backtest tables.
-- **Charts** (`test_charts.py`) check each figure's traces and marker counts.
+- **Charts and drawings** (`test_charts.py`, `test_drawings.py`) check that the right
+  marks are in the right places.
+- **Rules and records** (`test_rules.py`, `test_records.py`): the copies against the
+  real strategies, and the arithmetic against numbers worked out by hand.
 - **Pages** (`test_pages.py`) use Streamlit's **AppTest**, a harness that runs a
   page script headlessly and exposes its elements. Each page renders without
   exceptions with the disclaimer present; the Stock page opened with `ticker`
@@ -352,9 +443,11 @@ network:
 - The digest link has its own tests: present with a URL, absent without, and
   escaped.
 
-What AppTest does not cover: real MotherDuck access, the real login and
-Telegram's in-app browser. Those are the owner checkpoint and the phone
-checklist in the setup guide.
+What AppTest does not cover: how the page **looks** (the vanished SVG passed every
+test), real MotherDuck access, the real login and Telegram's in-app browser. The
+first needs eyes: after a change, look at each page at phone and desktop width, in
+light and dark. The rest are the owner checkpoint and the phone checklist in the
+setup guide.
 
 ## Known limitations (say these before the interviewer does)
 
@@ -369,8 +462,12 @@ checklist in the setup guide.
   does not add a day, such as the monthly backtest, can take up to 6 hours to
   appear (the Strategies page warns if its tables come from different runs
   meanwhile). "Data up to" in the footer tells the reader which day.
-- **The chart's y-range is fixed on first view** and does not follow the 3M / All
-  buttons.
+- **Some price histories have holes Yahoo does not explain.** In the local data up to
+  4 Dec 2026, 15 stocks have a one-day fall of more than 40%, more than IDX's normal
+  daily limits allow, probably an unrecorded split. 8 backtest trades span such a day. The
+  chart shows the jump as it is in the data.
+- **The sentences in `rules.py` are copies** of the pipeline's rules. A test keeps them
+  equal, but a new strategy needs an entry there (until then it shows its code name).
 - **Compute is shared** with the pipeline; heavy use by many viewers could eat
   the monthly budget.
 - **Free hosting sleeps** when idle.
@@ -465,8 +562,8 @@ app also writes the user's choices back into the URL, so copied links reopen the
 same view.
 
 **9. Does the dashboard show the signals make money?**
-No. The strategies page repeats the phase 4 finding that almost nothing beats
-chance, and the pairs that may signal come from a survivorship-biased four-year
+No. The strategies page draws the phase 4 finding: only one rule qualifies on more
+stocks than random dates would, and its typical trade still loses. Also, the pairs that may signal come from a survivorship-biased four-year
 window. The live page is the first real out-of-sample evidence and needs months.
 Every signal is shown with its record and the disclaimer for that reason.
 
@@ -477,3 +574,22 @@ notice the new day). An export
 would need a second pipeline and a private place to host the file. The trade-off
 is that the app depends on MotherDuck being reachable and on the shared compute
 budget, which is why the cache exists.
+
+**11. Why show the median next to the mean?**
+Because the mean hid the risk. Of the 211 pairs that may signal, 143 have a median
+trade that loses, and 103 have no profit left without their best trade. A few large
+wins lift the mean. Someone who follows three signals will probably not catch one of
+those wins, so the typical trade describes their experience better. I draw every
+trade as a dot, so the reader sees the shape and not only two numbers.
+
+**12. The rule texts are duplicated in the dashboard. Isn't that bad practice?**
+It is a trade. Importing the pipeline package would install dbt and Dagster in the
+cloud app. Instead the copies are small, and a test compares them with the real
+classes for every parameter set, and checks the "why" numbers against the days the
+real rule fires. A change on one side fails the build.
+
+**13. What did the tests miss?**
+The first drawings were SVG. All tests passed and the page showed nothing, because
+Streamlit strips SVG from HTML. AppTest sees what the app sends, not what the browser
+keeps. I found it by looking at the page, switched to plain HTML, and added a test
+that allows only the tags that survive.

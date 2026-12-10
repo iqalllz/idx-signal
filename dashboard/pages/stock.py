@@ -4,7 +4,6 @@ Opened from the digest with links like stock?ticker=BBCA&strategy=volume_spike.
 The address always decides what is shown: the two boxes only change the address.
 """
 
-import pandas as pd
 import streamlit as st
 
 import charts
@@ -124,7 +123,11 @@ if options:
         st.rerun()
     st.caption(rules.WHAT.get(strategy, ""))
 
-my_trades = trades[trades["strategy"] == strategy]
+# A trade still open when the backtest ended has no real result: it carries the
+# last day as its exit date, but was never sold. It is left out everywhere.
+my_trades = trades[
+    (trades["strategy"] == strategy) & (trades["exit_reason"] != "open_at_end")
+]
 my_signals = signals[signals["strategy"] == strategy]
 
 
@@ -179,15 +182,15 @@ def show_signal(signal) -> None:
         if exit_rule and signal.status in ("signalled", "open"):
             if signal.strategy == "volume_spike":
                 exit_rule += " This rule has no stop-loss: a fall does not end it."
-            st.markdown(f"**Sell:** {exit_rule}")
+            st.markdown(f"**Exit:** {exit_rule}")
 
         if signal.status == "signalled" and not common.is_missing(signal.est_adv_share):
-            share = f"{signal.est_adv_share:.1%} of a normal day's trading"
-            if signal.liquidity_label == "thin":
-                size = f"Thinly traded. The test-sized position is {share}."
-            else:
-                size = f"Easy to trade. The test-sized position is {share}."
-            st.markdown(f"**Size:** {size}")
+            start = "Thinly" if signal.liquidity_label == "thin" else "Well"
+            millions = rules.POSITION_IDR / 1_000_000
+            st.markdown(
+                f"**Size:** {start} traded. The backtest's Rp{millions:.0f} million is"
+                f" {signal.est_adv_share:.1%} of a normal day's trading."
+            )
 
 
 def status_label(row) -> str:
@@ -300,11 +303,9 @@ with right:
             "Every past trade of this rule on this stock, after fees, in years the"
             " rule was not tuned on. The triangle marks the typical (median) trade."
         )
-        # A trade still open when the backtest ended has no real result yet.
-        closed = my_trades[my_trades["exit_reason"] != "open_at_end"]
         mine = stats[stats["strategy"] == strategy]
         pair = None if mine.empty else next(mine.itertuples())
-        show_record(list(closed["net_return"]), pair)
+        show_record(list(my_trades["net_return"]), pair)
 
 # --- live history ---------------------------------------------------------------
 
@@ -334,15 +335,13 @@ if strategy is not None:
 others = stats[stats["strategy"] != strategy]
 if not others.empty:
     st.header(f"Other rules on {ticker}", anchor=False)
+    # Plain text, not links: Streamlit does not change the address for a link to
+    # the page it is on, so a copied address would open the wrong rule.
+    st.caption("Pick one in the Rule box above to see it.")
     for row in others.itertuples():
-        average = "" if pd.isna(row.mean_net) else common.pct(row.mean_net, signed=True)
-        with st.container(gap=None):
-            st.page_link(
-                "pages/stock.py",
-                label=f"**{rules.name(row.strategy)}** {row.trades} trades"
-                + (f", average {average}" if average else ""),
-                query_params={"ticker": ticker, "strategy": row.strategy},
-            )
-            st.caption(status_label(row))
+        line = f"**{rules.name(row.strategy)}:** {row.trades} trades"
+        if not common.is_missing(row.mean_net):
+            line += f", average {common.pct(row.mean_net, signed=True)}"
+        st.markdown(f"{line}  \n:gray[{status_label(row)}]")
 
 common.footer(data_end)

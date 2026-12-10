@@ -117,3 +117,9 @@ def test_why_without_enough_prices_still_names_the_condition():
 def test_why_of_the_indicator_rules_uses_the_parameters(strategy, params, words):
     text = rules.why(strategy, params, random_prices())
     assert all(word in text for word in words), text
+
+
+def test_position_size_matches_the_backtest():
+    from idx_signal.config import BACKTEST_POSITION_IDR
+
+    assert rules.POSITION_IDR == BACKTEST_POSITION_IDR

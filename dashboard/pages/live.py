@@ -119,7 +119,9 @@ if not closed.empty:
             "pages/stock.py",
             label=f"**{row.ticker}** {rules.name(row.strategy)},"
             f" {common.coloured(row.net_return)},"
-            f" sold {common.format_data_date(row.exit_date)}",
+            f" sold {common.short_date(row.exit_date)}",
+            icon=":material/chevron_right:",
+            icon_position="right",
             query_params={"ticker": row.ticker, "strategy": row.strategy},
         )
     if len(closed) > CLOSED_SHOWN:

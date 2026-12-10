@@ -336,6 +336,10 @@ read-only tokens, so the share provides the read-only guarantee). Queries are
 cached for 6 hours. When the repository variable `DASHBOARD_URL` is set, each
 entry and exit line in the digest gets a `chart` link to the stock's page.
 
+Each signal shows why it fired, what the rule does next, and every past trade as a
+dot, because the average alone misleads: most pairs that may signal have a typical
+(median) trade that loses money.
+
 ```
 MOTHERDUCK_TOKEN=... uv run idx dashboard-share --grantee idx_dashboard    # once, owner token: create the share, grant the service account
 MOTHERDUCK_TOKEN=... uv run idx dashboard-check --share-url 'md:_share/idx_signal_dashboard/...'   # dashboard token: proves it can read and cannot write

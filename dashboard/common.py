@@ -17,12 +17,18 @@ def format_data_date(day: date) -> str:
     return f"{day:%a} {day.day} {day:%b %Y}"
 
 
+def short_date(day: date) -> str:
+    """'8 Dec', for lines that must fit on a phone."""
+    return f"{day.day} {day:%b}"
+
+
 def footer(data_end: date | None) -> None:
     """Disclaimer, plus how fresh the data is when the page knows it."""
     st.divider()
-    st.caption(DISCLAIMER)
+    words = DISCLAIMER
     if data_end is not None:
-        st.caption(f"Data up to {format_data_date(data_end)}")
+        words += f"  \nData up to {format_data_date(data_end)}"
+    st.caption(words)
 
 
 def is_missing(value) -> bool:

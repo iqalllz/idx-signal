@@ -141,7 +141,8 @@ def dot_strip(returns: Iterable) -> str:
     )
     parts.append(_text(f"{LOW:+.0%} or less", 0, 0))
     parts.append(_text(f"{HIGH:+.0%} or more", 0, 100))
-    parts.append(_text("0", 0, zero))
+    if abs(middle - zero) > 5:  # otherwise the triangle points at it already
+        parts.append(_text("0", 0, zero))
     label = (
         f"{record.trades} trades: {record.won} won,"
         f" {record.trades - record.won} did not. Typical {record.typical:+.1%}."

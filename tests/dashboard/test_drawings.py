@@ -84,6 +84,11 @@ def test_dot_strip_is_described_for_screen_readers():
     assert label == "3 trades: 1 won, 2 did not. Typical -2.0%."
 
 
+def test_the_zero_gives_way_to_a_triangle_next_to_it():
+    assert "0" not in words(parse(drawings.dot_strip([-0.01]))).split()
+    assert "0" in words(parse(drawings.dot_strip([-0.20]))).split()
+
+
 def test_no_trades_draw_nothing():
     assert drawings.dot_strip([]) == ""
     assert drawings.dot_strip([None, float("nan")]) == ""

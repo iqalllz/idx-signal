@@ -42,6 +42,9 @@ EXIT_REASONS = {
     "forced_exit": "the stock stopped trading",
 }
 
+# What the backtest puts into each trade, in rupiah (a test compares it).
+POSITION_IDR = 10_000_000
+
 # A position is sold after this many trading days at the latest, unless the
 # rule sets its own number (volume_spike does: its parameter h).
 DEFAULT_MAX_DAYS = 20
