@@ -1,6 +1,14 @@
 # Daily pipeline: runs `idx daily` against production (MotherDuck) on weekdays.
 #
-# Schedule: 11:00 UTC = 18:00 WIB, Monday to Friday (after the IDX close).
+# Schedule: 11:17 UTC = 18:17 WIB, Monday to Friday (after the IDX close).
+# GitHub does not promise the start time: scheduled runs wait in a queue and
+# can start many hours late (in December 2026 they started 11 to 13 hours late,
+# so after midnight in Jakarta). Minute 17 avoids the rush at the top of the
+# hour, which may shorten the wait but cannot remove it. The code therefore
+# does not use the calendar date: until 17:00 WIB a run still works for the
+# evening before (last_evening_jakarta in src/idx_signal/config.py), and it
+# loads any trading day an earlier run missed. So Friday's run still sends
+# Friday's digest when it starts on Saturday.
 # Manual runs: Actions tab -> "Daily pipeline" -> "Run workflow" (or
 # `gh workflow run daily.yml`). The button, the command and the schedule only
 # work once this file is on the default branch (main).
@@ -18,7 +26,7 @@ name: Daily pipeline
 
 on:
   schedule:
-    - cron: "0 11 * * 1-5"
+    - cron: "17 11 * * 1-5"
   workflow_dispatch:
 
 # Least privilege: the workflow token may only read the repository.
@@ -29,7 +37,9 @@ permissions:
 # this group); a new run waits instead of cancelling one that
 # is mid-write to MotherDuck.
 # GitHub keeps only ONE pending run per group: a newer queued run replaces an
-# older pending one (unlikely here: daily is 11:00 UTC, the backtest 13:00 UTC).
+# older pending one. Late starts make that possible. A replaced daily run is
+# harmless (the next one loads and sends what is missing); a replaced monthly
+# backtest must be started by hand.
 concurrency:
   group: motherduck-writes
   cancel-in-progress: false

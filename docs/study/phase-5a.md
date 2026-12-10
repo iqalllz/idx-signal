@@ -97,12 +97,21 @@ second time". Every fill, exit, fee and return still comes from `simulate()`.
 ### `calendar.py` and `seeds/idx_holidays.csv`
 
 The trading calendar is built from data (IHSG dates), so on its own it cannot
-tell "IDX was closed" from "the fetch failed". `check_freshness` classifies
-today as `fresh`, `weekend`, `holiday` or `stale`. Weekend and holiday: no
-digest, a quiet note. `stale` (a weekday, not a listed holiday, no prices):
-the run fails and the alert fires. That is the rule "silence means something
-went wrong": if the group hears nothing on a trading evening, a failure
-already pinged it.
+tell "IDX was closed" from "the fetch failed". `check_freshness` first asks
+which trading day the run must cover, then classifies the data as `fresh`,
+`weekend`, `holiday` or `stale`:
+
+- **The evening.** `config.last_evening_jakarta()` gives the last day whose
+  17:00 has passed. GitHub can start the run many hours late, so a run at
+  05:00 on the 9th still works for the evening of the 8th.
+- **The trading day.** `last_trading_day` steps back from that evening over
+  weekends and listed holidays. Saturday evening must cover Friday.
+- `stale`: that trading day has no prices. The run fails and the alert fires.
+- `weekend` / `holiday`: the evening itself had no trading, and the day before
+  it did arrive. The run is quiet only if no digest is waiting.
+
+That is the rule "silence means something went wrong": if the group hears
+nothing about a trading day, a failure already pinged it.
 
 **Where the holiday dates come from (say this honestly).** `idx.co.id` blocks
 automated fetches, so the dates could not be read from IDX itself. They come
@@ -132,8 +141,8 @@ not rewrite what that digest said. So each run's result is copied, keyed by
 the run's `data_end` (the last price day it used).
 
 **The key rule: "signal day t uses the latest snapshot with `data_end` < t".**
-The monthly backtest runs at 13:00 UTC, after that day's digest job at 11:00
-UTC. Its `data_end` is that same day, so it must not apply to that day's
+The monthly backtest is scheduled at 13:00 UTC, after that day's digest job at
+11:17 UTC. Its `data_end` is that same day, so it must not apply to that day's
 digest (already sent from the older snapshot). Strictly-less-than makes the new
 snapshot start the next trading day. There are no future dates in the calendar
 to compute an "effective from" date from, so we store `data_end` and apply the
@@ -268,12 +277,12 @@ either. A test checks that no token appears in any error or log output.
 `run_signals` reads everything, closes the connection (sending can be slow),
 then:
 
-1. Freshness check (above): weekend/holiday returns quietly, stale fails.
-   The Telegram secrets are read only when a digest is actually sent, so a
-   quiet day never fails for want of them.
+1. Freshness check (above): stale fails; a weekend or holiday with nothing
+   pending returns quietly. The Telegram secrets are read only when a digest
+   is actually sent, so a quiet day never fails for want of them.
 2. **Pending days**: trading days after the first snapshot run's `data_end` and
-   after the last sent digest. Normally just today. After a missed evening,
-   every day since, oldest first.
+   after the last sent digest. Normally just the newest one. After a missed
+   evening, every day since, oldest first.
 3. For each pending day d: replay "as of d" (prices cut at d, snapshots with
    `data_end` < d), build the digest, send it, and only then log it. A stock
    `dim_company` calls delisted today counts as delisted in that replay only
@@ -284,8 +293,11 @@ then:
 
 **Catch-up and LATE.** A digest for a day older than the newest trading day
 is headed "LATE (for <date>)", and its entries say the next open has already
-passed (you could not have bought at it). The virtual position is tracked
-either way, because the record is the strategy's, not the reader's.
+passed (you could not have bought at it). The newest trading day is never
+LATE, even when GitHub starts its run the next morning. If that run starts after
+09:00 on the next trading day (`next_open_passed`), its entries carry the same
+"entry open already passed" line, because the market has opened by then. The
+virtual position is tracked either way, because the record is the strategy's, not the reader's.
 
 **Send-then-log trade-off.** If sending succeeds and the log write then fails,
 the next run sends that day again: a duplicate. The other order could log a
@@ -436,9 +448,11 @@ and never resend it.
 
 **6. How do you tell a holiday from a failed data fetch?**
 The calendar is built from price dates, so it cannot. A seed of IDX holidays
-for 2026 and 2027 settles it: weekday + no data + not a listed holiday = failure
-and an alert. The seed's dates come from news reports of IDX's announcements
-(IDX blocks automated access), cross-checked in at least two outlets, and the
+for 2026 and 2027 settles it: take the last evening that has passed, step back
+over weekends and listed holidays, and that day must have prices. If not, it is
+a failure and an alert. Using "the last evening" instead of today's date keeps
+this right when GitHub starts the job after midnight. The seed's dates come
+from news reports of IDX's announcements (IDX blocks automated access), cross-checked in at least two outlets, and the
 2026 list was verified against real trading days.
 
 **7. What happens when the evening run is missed?**

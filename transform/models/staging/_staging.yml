@@ -51,8 +51,16 @@ models:
       - name: low
         description: Lowest price of the day (adjusted for splits).
       - name: close
-        description: Closing price (adjusted for splits, not for dividends).
-        data_tests: [not_null]
+        description: >
+          Closing price (adjusted for splits, not for dividends).
+          Can be missing for the index on its newest day (see the test).
+        data_tests:
+          - not_null:
+              config:
+                # The morning after a trading day Yahoo can still lack the
+                # index's close. The day's date is what we need from the index,
+                # and the next run fills the close in. A stock must have one.
+                where: "not is_index"
       - name: adj_close
         description: Close adjusted for splits and dividends.
       - name: volume

@@ -50,9 +50,13 @@ def update_prices_op(context: OpExecutionContext, universe_df):
 
     Prod asks MotherDuck what it already holds (the blocked-fetch check, which
     tickers still need a full history, where the window must start). Full loads
-    from today's own load_date are ignored: a same-day re-run replaces today's
-    files, so it must redo a full load made earlier today. Dev has
-    no blocking check; it reads the same facts from the local files.
+    and prices from today's own load_date are ignored: a same-day re-run
+    replaces today's files, so it must redo everything an earlier run of today
+    did. Dev has no blocking check; it reads the same facts from the local files.
+
+    Two dates, on purpose: load_date says when we fetched (the folder name);
+    last_evening_jakarta says which prices can exist. They differ when GitHub
+    starts the run after midnight.
     """
     tickers = list(universe_df["ticker"])
     load = _load_date(context)
@@ -61,7 +65,7 @@ def update_prices_op(context: OpExecutionContext, universe_df):
         try:
             expected_active = cloud.recently_active_tickers(con)
             needs_full = set(tickers) - cloud.tickers_with_full_load(con, before=load)
-            since = cloud.latest_ihsg_date(con)
+            since = cloud.latest_ihsg_date(con, before=load)
         finally:
             con.close()
     else:
@@ -71,13 +75,13 @@ def update_prices_op(context: OpExecutionContext, universe_df):
             needs_full = set(tickers) - warehouse.tickers_with_full_load(
                 con, before=load
             )
-            since = warehouse.latest_ihsg_date(con)
+            since = warehouse.latest_ihsg_date(con, before=load)
         finally:
             con.close()  # DuckDB allows one process on the file at a time
         expected_active = None
     return prices.update_prices(
         tickers,
-        config.today_jakarta(),
+        config.last_evening_jakarta(),
         load,
         expected_active=expected_active,
         needs_full=needs_full,
@@ -87,7 +91,7 @@ def update_prices_op(context: OpExecutionContext, universe_df):
 
 @op(config_schema=OP_CONFIG)
 def load_to_cloud_op(context: OpExecutionContext, update):
-    """Step 3: push today's raw files to MotherDuck (prod only)."""
+    """Step 3: push this run's raw files to MotherDuck (prod only)."""
     if update.no_new_data or context.op_config["target"] != "prod":
         return None
     con = cloud.connect()
@@ -126,10 +130,11 @@ def render_summary(update, dbt_result) -> str:
     lines = ["## idx daily run", ""]
     if update.no_new_data:
         lines.append(
-            "Run succeeded with no new trading data (holiday or weekend); nothing loaded."
+            "Run succeeded with no new trading data: every trading day is already loaded."
         )
     else:
         lines += [
+            f"- Latest trading day: {update.latest_day}",
             f"- Rows written: {update.rows_written}",
             f"- Full reloads: {len(update.full_tickers)}",
             f"- Empty tickers: {len(update.empty_tickers)}",

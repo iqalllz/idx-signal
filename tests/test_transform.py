@@ -736,3 +736,63 @@ def test_qualification_edges_14_15_trades_and_zero_mean(backtest_marts):
     assert performance.loc[("bollinger", "GGGG"), "pair_qualified"]
     assert performance.loc[("bollinger", "EEEE"), "mean_net"] == 0
     assert not performance.loc[("bollinger", "EEEE"), "pair_qualified"]
+
+
+def _write_last_bar(ticker, close, load_date):
+    """A later daily load that brings one bar, 2026-01-15, for `ticker`."""
+    bar = pd.DataFrame(
+        {
+            "ticker": [ticker],
+            "date": [pd.Timestamp("2026-01-15")],
+            "open": [100.0],
+            "high": [110.0],
+            "low": [90.0],
+            "close": [close],
+            "adj_close": [close],
+            "volume": [0 if close is None else 1000],
+            "load_kind": ["daily"],
+        }
+    ).astype({"close": "float64", "adj_close": "float64"})
+    storage.write_raw(bar, "prices", f"load_date={load_date}", ticker)
+    con = warehouse.connect()
+    warehouse.create_raw_views(con)
+    con.close()
+
+
+PRICE_MODELS = ["build", "--select", "+fct_daily_price", "+dim_company"]
+
+
+def test_missing_index_close_passes_and_a_later_load_fills_it(tmp_path, monkeypatch):
+    # The morning after a trading day Yahoo can still lack the index's close.
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    build_raw_fixture()
+    ensure_packages()
+
+    def index_close():
+        con = warehouse.connect()
+        try:
+            return con.execute(
+                "SELECT close FROM marts.fct_daily_price "
+                "WHERE ticker = 'IHSG' AND date = '2026-01-15'"
+            ).fetchall()
+        finally:
+            con.close()
+
+    _write_last_bar("IHSG", None, "2026-12-10")
+    assert run_dbt(PRICE_MODELS)
+    assert index_close() == [(None,)]  # the trading day is there, without a close
+    _write_last_bar("IHSG", 105.0, "2026-12-11")
+    assert run_dbt(PRICE_MODELS)
+    assert index_close() == [(105.0,)]
+
+
+def test_missing_stock_close_still_fails_the_build(tmp_path, monkeypatch):
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    build_raw_fixture()
+    ensure_packages()
+    _write_last_bar("BBBB", None, "2026-12-10")
+    assert not run_dbt(PRICE_MODELS)
+    results = json.loads((PROJECT_DIR / "target" / "run_results.json").read_text())
+    failed = [r["unique_id"] for r in results["results"] if r["status"] == "fail"]
+    # Staging catches it first; dbt then skips everything built on it.
+    assert [name.split(".")[2] for name in failed] == ["not_null_stg_prices_close"]

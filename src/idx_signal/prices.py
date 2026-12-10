@@ -234,6 +234,7 @@ class FetchLooksBlocked(RuntimeError):
 class UpdateResult:
     """What one daily update did (the job logs it and decides what to load).
 
+    latest_day is the newest trading day loaded (None when nothing was).
     rows_written counts daily window rows only; full-history reloads are listed
     in full_tickers instead of being counted row by row.
     """
@@ -243,25 +244,46 @@ class UpdateResult:
     full_tickers: list[str] = field(default_factory=list)
     empty_tickers: list[str] = field(default_factory=list)
     rows_written: int = 0
+    latest_day: date | None = None
 
 
-def _is_padded_row(ihsg: pd.DataFrame, today: date) -> bool:
-    """True if IHSG's row for today is Yahoo padding, not a real session.
+def _is_padded_row(ihsg: pd.DataFrame, day: date) -> bool:
+    """True if IHSG's row for `day` is Yahoo padding, not a real session.
 
     On some holidays Yahoo repeats the previous close with zero volume instead
     of omitting the day.
     """
     rows = ihsg.reset_index(drop=True)
-    idx = rows.index[rows["date"] == today]
+    idx = rows.index[rows["date"] == day]
     if len(idx) == 0 or idx[0] == 0:
         return False
     row, prev = rows.loc[idx[0]], rows.loc[idx[0] - 1]
     return row["volume"] == 0 and row["close"] == prev["close"]
 
 
+def _newest_trading_day(window: pd.DataFrame) -> date | None:
+    """The newest day IDX really traded, skipping padded holiday rows.
+
+    The morning after a trading day Yahoo can have the index's open, high and
+    low but no close yet, while every stock is complete (seen for 2026-12-09).
+    That is a real day as long as stocks traded. Its missing close is loaded
+    as it is; the next runs fetch the same days again and fill it in.
+    """
+    is_index = window["ticker"] == IHSG_TICKER
+    ihsg = window[is_index].sort_values("date")
+    days_stocks_traded = set(window.loc[~is_index & (window["volume"] > 0), "date"])
+    real_days = [
+        day
+        for day, close in zip(ihsg["date"], ihsg["close"], strict=True)
+        if not _is_padded_row(ihsg, day)
+        and (pd.notna(close) or day in days_stocks_traded)
+    ]
+    return max(real_days, default=None)
+
+
 def update_prices(
     tickers: list[str],
-    today: date,
+    last_day: date,
     load_date: date,
     *,
     since: date | None = None,
@@ -271,6 +293,11 @@ def update_prices(
     sleep=time.sleep,
 ) -> UpdateResult:
     """Fetch the last few days for every ticker; fully reload any with actions.
+
+    `last_day` is the last day that can have end-of-day prices
+    (config.last_evening_jakarta), so a run that starts after midnight asks
+    for yesterday. If that day has no prices (a holiday), trading days before
+    it that were never loaded are still loaded.
 
     Why full reloads: Yahoo restates a ticker's whole adjusted history when a
     dividend or split happens, so a few new daily rows would sit next to stale
@@ -291,17 +318,18 @@ def update_prices(
     a window action, otherwise they would only ever have daily rows.
 
     A ticker gets one file per load_date: its full history or its window rows.
-    Nothing is written on a non-trading day or when the fetch looks blocked.
+    Nothing is written when there is no trading day newer than `since`, or
+    when the fetch looks blocked.
     """
     partition = f"load_date={load_date}"
-    start = today - timedelta(days=DAILY_WINDOW_DAYS)
+    start = last_day - timedelta(days=DAILY_WINDOW_DAYS)
     if since is not None:
         start = min(start, since + timedelta(days=1))
     mapping = {to_yf_symbol(t): t for t in tickers}
     mapping[IHSG_SYMBOL] = IHSG_TICKER
 
     price_parts, action_parts, empty = [], [], []
-    for raw, batch in _download_batches(download, mapping, start, today, sleep):
+    for raw, batch in _download_batches(download, mapping, start, last_day, sleep):
         p, a, e = reshape_download(raw, batch)
         price_parts.append(p)
         action_parts.append(a)
@@ -309,33 +337,38 @@ def update_prices(
     window = pd.concat(price_parts, ignore_index=True)
     window_actions = pd.concat(action_parts, ignore_index=True)
 
-    # IHSG trades every IDX trading day and the job runs after the close, so a
-    # missing IHSG row for today means a holiday or weekend: not an error, and
-    # the "too many tickers missing" check below would misfire on it.
-    #
-    # But a holiday still leaves earlier trading days in the window. If IHSG
-    # has no row anywhere in it, Yahoo returned nothing (rate limit or block,
-    # which yf.download usually reports as empty data, not an exception), so
-    # fail loudly instead of reporting a quiet "holiday".
-    today_rows = window[window["date"] == today]
-    ihsg = window[window["ticker"] == IHSG_TICKER].sort_values("date")
-    if ihsg.empty:
+    # A holiday still leaves earlier trading days in the window. If IHSG has no
+    # row anywhere in it, Yahoo returned nothing (rate limit or block, which
+    # yf.download usually reports as empty data, not an exception), so fail
+    # loudly instead of reporting a quiet "holiday".
+    if IHSG_TICKER not in set(window["ticker"]):
         what = "no rows at all" if window.empty else "no IHSG rows"
         raise FetchLooksBlocked(
-            f"Yahoo returned {what} for {start} to {today}; a holiday would "
+            f"Yahoo returned {what} for {start} to {last_day}; a holiday would "
             "still leave earlier trading days, so the fetch looks blocked"
         )
-    if IHSG_TICKER not in set(today_rows["ticker"]) or _is_padded_row(ihsg, today):
+
+    # IHSG trades every IDX trading day, so its newest real row is the newest
+    # trading day. Normally that is last_day. If last_day was a holiday or a
+    # weekend it is an earlier day: already loaded (nothing to do, not an
+    # error), or missed by an earlier run (load it now).
+    newest = _newest_trading_day(window)
+    if newest is None or (since is not None and newest <= since):
         return UpdateResult(no_new_data=True, empty_tickers=empty)
+    # Drop anything after it: a padded holiday row would otherwise be loaded
+    # and look like a trading day. The actions are not cut: a split dated
+    # after `newest` means Yahoo already restated the older prices.
+    window = window[window["date"] <= newest]
+    newest_rows = window[window["date"] == newest]
 
     if expected_active:
         # Only count tickers we actually asked for.
         expected = expected_active & set(tickers)
-        missing = expected - set(today_rows["ticker"])
+        missing = expected - set(newest_rows["ticker"])
         if expected and len(missing) >= BLOCKED_SHARE * len(expected):
             raise FetchLooksBlocked(
                 f"{len(missing)} of {len(expected)} expected tickers "
-                f"have no row for {today} although IHSG does"
+                f"have no row for {newest} although IHSG does"
             )
 
     with_action = set(
@@ -345,18 +378,20 @@ def update_prices(
         ]
     )
     full = sorted(with_action | ((needs_full or set()) & set(tickers)))
-    result = UpdateResult(no_new_data=False, full_tickers=full, empty_tickers=empty)
+    result = UpdateResult(
+        no_new_data=False, full_tickers=full, empty_tickers=empty, latest_day=newest
+    )
 
     if full:
         sleep(config.YF_BATCH_PAUSE_S)
         full_map = {s: t for s, t in mapping.items() if t in full}
         for raw, batch in _download_batches(
-            download, full_map, config.BACKFILL_START, today, sleep
+            download, full_map, config.BACKFILL_START, newest, sleep
         ):
             # _write_batch writes actions first, prices last, as the backfill
             # does; the actions file is what keeps the ticker's history.
             empty_full = _write_batch(raw, batch, partition)
-            # Nothing came back for the full history: keep today's window rows
+            # Nothing came back for the full history: keep the window rows
             # as a daily load instead of losing them.
             for ticker in empty_full:
                 full.remove(ticker)

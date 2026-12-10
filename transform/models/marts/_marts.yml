@@ -133,8 +133,16 @@ models:
       - name: low
         description: Daily low as Yahoo gives it, adjusted for splits.
       - name: close
-        description: Closing price as Yahoo gives it, adjusted for splits (not dividends).
-        data_tests: [not_null]
+        description: >
+          Closing price as Yahoo gives it, adjusted for splits (not dividends).
+          Can be missing for the index on its newest day (see the test).
+        data_tests:
+          - not_null:
+              config:
+                # The morning after a trading day Yahoo can still lack the
+                # index's close. The day's date is what we need from the index,
+                # and the next run fills the close in. A stock must have one.
+                where: "not is_index"
       - name: volume
         description: Shares traded as Yahoo gives it. Zero on padding rows for suspended stocks.
       - name: value_traded
@@ -175,7 +183,10 @@ models:
           split, such as a rights issue). NULL for the IHSG index.
       - name: adj_factor
         description: adj_close / close, the dividend adjustment; 1.0 or a little less.
-        data_tests: [not_null]
+        data_tests:
+          - not_null:
+              config:
+                where: "not is_index"  # no close yet, no factor (see close)
       - name: adj_open
         description: open * adj_factor, dividend-adjusted open.
       - name: adj_high
