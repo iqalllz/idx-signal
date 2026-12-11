@@ -27,7 +27,8 @@ the production data in the cloud.
   (see "When the run starts late"). The schedule is a **cron** expression, the
   classic compact way to say "when to run": `17 11 * * 1-5` reads as minute 17,
   hour 11, any day of month, any month, days of week 1 to 5 (Monday to Friday).
-  GitHub cron uses UTC.
+  GitHub cron uses UTC. Three more cron lines are retries (see "When the run
+  does not start at all").
 - **A cheap, safe setup**: the free MotherDuck Lite plan with no card (it
   throttles instead of billing, as far as the plan's terms say; see
   https://motherduck.com/product/pricing/), one access token kept in a GitHub secret and
@@ -341,6 +342,29 @@ Two things this does not solve. If Yahoo restates a stock's history for a
 split before the split day's own bar is in our window, that stock's new daily
 rows sit on the new basis until the next run sees the split and reloads it in
 full. And the data still arrives late: only the result is right, not the hour.
+
+### When the run does not start at all
+
+On 9 and 10 December 2026 GitHub never started the scheduled run. Nothing was
+wrong in the repository: the schedule was active and a run started by hand
+worked. GitHub simply does not guarantee scheduled runs. This failure is
+silent, because the Telegram alert is a step *inside* the run.
+
+So the workflow asks for four starts an evening instead of one: 18:17, 19:47,
+21:23 and 05:41 Jakarta time. This is only safe because the job is
+**idempotent**: doing it twice gives the same result as doing it once. Prices
+for a day replace that day's rows, and a digest that was sent is recorded in
+`signals.digests`, so a second run finds nothing left to send. The shared
+concurrency group keeps two starts from running at the same time.
+
+The last start is after midnight in Jakarta on purpose. It still works for the
+evening before, and it comes before the 09:00 open, when the entries in the
+digest can still be acted on.
+
+What this does not solve: GitHub could skip all four. The stronger fix is to
+let something other than GitHub's scheduler press "Run workflow", because runs
+started that way have always begun at once. It needs an outside account holding a GitHub
+key, so it was left out until the retries prove not to be enough.
 
 ### GitHub cron versus a Dagster daemon
 

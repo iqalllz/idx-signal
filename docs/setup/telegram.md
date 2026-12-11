@@ -232,8 +232,10 @@ what the digests knew, and they stay.
 
 **What to expect.** Signals start on the first trading day after that date.
 The first digest arrives in the evening of the daily run that follows that
-trading day. The run is scheduled for 18:17 Jakarta time, but GitHub can start
-it many hours late, so the digest may arrive the next morning. On the first
+trading day. The run is scheduled for 18:17 Jakarta time, with retries at
+19:47, 21:23 and 05:41, but GitHub can start runs many hours late, so the
+digest may arrive the next morning. You get each digest once, however many
+runs start. On the first
 evening only, the run says "first digest comes after the next trading day"
 and sends nothing; that is correct. If several trading days have already
 passed since the backtest's last data day, the first run sends one digest per
@@ -284,6 +286,14 @@ recompute anything. Without `--send` on `dev` it prints the stored text.
   Telegram itself is unreachable, the alert cannot arrive either, but the run
   still fails and GitHub emails you. Weekends and IDX holidays send nothing on
   purpose; the run summary says so.
+
+  If the Actions tab shows **no run at all** for that evening, GitHub skipped
+  it (it did on 9 and 10 December 2026). There is no alert then, because the
+  alert is part of the run. Start one yourself, before 09:00 if you want to act
+  on the entries at the open: `gh workflow run daily.yml`.
+- **Several "Daily job failed" alerts in one night.** Each start time that
+  fails sends its own alert. If a later retry works, the digest follows and
+  there is nothing left to do.
 - **The digest arrives in the night or the next morning.** GitHub starts
   scheduled runs when it has room, sometimes many hours late. Until 17:00
   Jakarta time a run still works for the evening before, so the digest is the
