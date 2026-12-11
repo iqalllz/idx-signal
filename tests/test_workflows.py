@@ -7,10 +7,13 @@ comes from a repository secret.
 
 import re
 import subprocess
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 import yaml
+
+from idx_signal.config import last_evening_jakarta
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -53,9 +56,26 @@ def test_ci_runs_lint_and_tests():
 
 def test_daily_schedule_and_dispatch():
     on = triggers(load("daily.yml"))
+    # One main start and three retries: GitHub sometimes skips a run entirely.
+    assert [entry["cron"] for entry in on["schedule"]] == [
+        "17 11 * * 1-5",
+        "47 12 * * 1-5",
+        "23 14 * * 1-5",
+        "41 22 * * 1-5",
+    ]
     # Not minute 0: GitHub says the start of every hour is its busiest time.
-    assert on["schedule"] == [{"cron": "17 11 * * 1-5"}]
+    assert all(not entry["cron"].startswith("0 ") for entry in on["schedule"])
     assert "workflow_dispatch" in on
+
+
+def test_every_daily_start_works_for_the_same_evening():
+    # The last retry falls after midnight in Jakarta. All four must still
+    # cover the same trading day, or a retry would look for the wrong prices.
+    monday = datetime(2026, 12, 7, tzinfo=UTC)
+    for entry in triggers(load("daily.yml"))["schedule"]:
+        minute, hour = (int(part) for part in entry["cron"].split()[:2])
+        start = monday.replace(hour=hour, minute=minute)
+        assert last_evening_jakarta(start) == monday.date(), entry["cron"]
 
 
 def test_daily_least_privilege_and_concurrency():

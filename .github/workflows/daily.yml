@@ -9,6 +9,12 @@
 # evening before (last_evening_jakarta in src/idx_signal/config.py), and it
 # loads any trading day an earlier run missed. So Friday's run still sends
 # Friday's digest when it starts on Saturday.
+#
+# Why four start times: GitHub can also skip a scheduled run completely (it
+# did on 9 and 10 December 2026), and a run that never starts cannot send an
+# alert. The other three are retries. A retry after a good run loads the same
+# days again and sends nothing, because sent digests are recorded. All four
+# can still be skipped; then start one by hand (next paragraph).
 # Manual runs: Actions tab -> "Daily pipeline" -> "Run workflow" (or
 # `gh workflow run daily.yml`). The button, the command and the schedule only
 # work once this file is on the default branch (main).
@@ -26,7 +32,10 @@ name: Daily pipeline
 
 on:
   schedule:
-    - cron: "17 11 * * 1-5"
+    - cron: "17 11 * * 1-5" # 18:17 WIB, the main run
+    - cron: "47 12 * * 1-5" # 19:47 WIB, retry
+    - cron: "23 14 * * 1-5" # 21:23 WIB, retry
+    - cron: "41 22 * * 1-5" # 05:41 WIB the next morning, before the 09:00 open
   workflow_dispatch:
 
 # Least privilege: the workflow token may only read the repository.
