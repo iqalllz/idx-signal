@@ -113,7 +113,13 @@ def show_strategy(row) -> None:
                     list(zip(mine["year"], mine["mean_net"], strict=True))
                 )
             )
-        st.caption(f"{row.strategy} in the digest. Tried on {row.pairs_tested} stocks.")
+        new = gate.loc[gate["strategy"] == row.strategy, "on_trial"].any()
+        where = (
+            f"Code name {row.strategy}, not in the digest."
+            if new
+            else f"{row.strategy} in the digest."
+        )
+        st.caption(f"{where} Tried on {row.pairs_tested} stocks.")
 
 
 # Rules that send signals first, then by name.

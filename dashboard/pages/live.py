@@ -125,14 +125,15 @@ if trial_start is not None:
         st.info("No signal from a rule on trial yet.")
     for row in trial_rules.itertuples():
         show_trial_rule(row)
-    if (trial_rules["closed"] >= queries.TRIAL_MIN_TRADES).any():
+    sent = on_trial[(on_trial["kind"] == "live") & (on_trial["closed"] > 0)]
+    judged = (trial_rules["closed"] >= queries.TRIAL_MIN_TRADES).any()
+    if judged and not sent.empty:
         st.markdown("The rules in the digest over the same time:")
-        for row in on_trial[on_trial["kind"] == "live"].itertuples():
-            if row.closed:
-                st.markdown(
-                    f"**{rules.name(row.strategy)}:** won {row.win_rate:.0%} of"
-                    f" {row.closed}, average {common.pct(row.mean_net, signed=True)}"
-                )
+        for row in sent.itertuples():
+            st.markdown(
+                f"**{rules.name(row.strategy)}:** won {row.win_rate:.0%} of"
+                f" {row.closed}, average {common.pct(row.mean_net, signed=True)}"
+            )
 
 # --- what became of the signals -------------------------------------------------
 

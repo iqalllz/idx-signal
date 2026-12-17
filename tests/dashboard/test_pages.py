@@ -825,6 +825,9 @@ def test_strategies_say_whether_each_rule_passes(trial_db, monkeypatch):
     assert page.count("Rule test: **passed**") == 2  # donchian, rsi_weak_market
     # Only the new rule that passes is on trial; donchian still sends signals.
     assert page.count("On trial, not sent") == 1
+    assert "Code name rsi_weak_market, not in the digest." in page
+    assert "Code name volume_spike_calm, not in the digest." in page
+    assert "ma_cross in the digest." in page
 
 
 def test_strategies_without_a_gate_do_not_mention_it(full_db, monkeypatch):
@@ -854,6 +857,17 @@ def test_live_trial_block_compares_once_enough_closed(trial_db, monkeypatch):
     assert "IHSG over the same days +10.0%" in page
     # The digest's rules over the same time, for comparison.
     assert "**Trend cross:** won 100% of 1, average +2.0%" in page
+
+
+def test_live_trial_without_a_closed_live_trade_has_no_empty_list(
+    trial_db, monkeypatch
+):
+    add_closed_trial_trades(trial_db, 17)
+    with duckdb.connect(str(trial_db)) as con:
+        con.execute("DELETE FROM marts.fct_signal WHERE status = 'closed'")
+    page = texts(open_page(trial_db, monkeypatch, "live"))
+    assert "Won 95%" in page
+    assert "The rules in the digest over the same time" not in page
 
 
 def test_live_trial_without_a_signal_yet(trial_db, monkeypatch):
