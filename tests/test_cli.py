@@ -412,6 +412,7 @@ def _fake_engine(monkeypatch, calls):
         return "run-id"
 
     monkeypatch.setattr(cli, "build_snapshot", lambda *args: "snapshot")
+    monkeypatch.setattr(cli, "build_trial_snapshot", lambda *args: "trial")
     monkeypatch.setattr(
         cli, "rule_gate", lambda *args: pd.DataFrame({"passes": [True, False, False]})
     )
@@ -687,3 +688,32 @@ def test_signals_snapshot_replace_unused_drops_older_snapshots(tmp_path, monkeyp
     con = warehouse.connect()
     assert _snapshot_runs(con) == before
     con.close()
+
+
+def test_backtest_writes_the_live_and_the_trial_snapshot_together(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    _fake_engine(monkeypatch, [])
+    written = []
+
+    def write_that_runs_the_callback(con, *frames, before_commit, **kw):
+        before_commit(con, "run-id")
+        return "run-id"
+
+    def fake_snapshot(con, frame, run_id, *, data_end, trial=False):
+        written.append((frame, run_id, trial))
+        return not trial  # the trial one is refused: the live one still goes in
+
+    monkeypatch.setattr(cli, "build_trial_snapshot", lambda *args: "trial")
+    monkeypatch.setattr(cli, "write_results", write_that_runs_the_callback)
+    monkeypatch.setattr(cli, "write_snapshot", fake_snapshot)
+    result = runner.invoke(cli.app, ["backtest"])
+    assert result.exit_code == 0, result.output
+    assert written == [("snapshot", "run-id", False), ("trial", "run-id", True)]
+    assert (
+        "Trial snapshot for 2026-01-15 not written: a day after it was already "
+        "logged." in result.output
+    )
+    assert "digest after that day" not in result.output

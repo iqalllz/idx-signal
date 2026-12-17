@@ -8,6 +8,9 @@
     signals.decisions      every entry and rule-exit flag a digest sent,
                            frozen at send time
     signals.digests        the exact text of each digest, for `--resend`
+    signals.trial_*        the same record for rules followed silently: trial_days
+                           (trading_date, logged_at) stands in for digests, since
+                           nothing is sent; see trial.py
     signals.positions      open and recently closed positions; replaced in
                            full (its columns belong to the position tracker,
                            so it is created from the frame it is given, not
@@ -58,16 +61,43 @@ DIGESTS = {
     "late": "BOOLEAN",
     "text": "VARCHAR",  # exactly what was sent
 }
+TRIAL_DAYS = {
+    "trading_date": "DATE",
+    "logged_at": "TIMESTAMP",
+}
 TABLES = {
     "snapshots": SNAPSHOTS,
     "snapshot_runs": SNAPSHOT_RUNS,
     "decisions": DECISIONS,
     "digests": DIGESTS,
+    "trial_snapshots": SNAPSHOTS,
+    "trial_snapshot_runs": SNAPSHOT_RUNS,
+    "trial_decisions": DECISIONS,
+    "trial_days": TRIAL_DAYS,
 }
+
+
+def _table(name: str, trial: bool) -> str:
+    """The live table, or its twin for rules on trial."""
+    return f"trial_{name}" if trial else name
 
 
 def _now() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)  # TIMESTAMP columns hold UTC
+
+
+@contextlib.contextmanager
+def _transaction(con: duckdb.DuckDBPyConnection):
+    """COMMIT when the block succeeds; ROLLBACK and re-raise when it fails."""
+    con.execute("BEGIN TRANSACTION")
+    try:
+        yield
+        con.execute("COMMIT")
+    except BaseException:
+        # A dead connection may not roll back; the first error must survive.
+        with contextlib.suppress(Exception):
+            con.execute("ROLLBACK")
+        raise
 
 
 def ensure_tables(con: duckdb.DuckDBPyConnection) -> None:
@@ -113,6 +143,7 @@ def write_snapshot(
     run_id: str,
     *,
     data_end: date | None = None,
+    trial: bool = False,
 ) -> bool:
     """Store `snapshot` and its run row; False (nothing written) if too late.
 
@@ -130,6 +161,8 @@ def write_snapshot(
     the snapshot before it, so that one stops opening positions.
 
     `data_end` is read from the rows; pass it when the snapshot may be empty.
+    With `trial`, the trial tables are used, and a logged trial day takes the
+    place of a sent digest. The two never refuse each other.
     """
     ensure_tables(con)
     if data_end is None:
@@ -138,17 +171,20 @@ def write_snapshot(
         data_end = snapshot["data_end"].iloc[0]
 
     used = con.execute(
-        f"SELECT count(*) FROM {SCHEMA}.digests WHERE trading_date > ?", [data_end]
+        f"SELECT count(*) FROM {SCHEMA}.{'trial_days' if trial else 'digests'}"
+        " WHERE trading_date > ?",
+        [data_end],
     ).fetchone()[0]
     if used:
         return False
 
     now = _now()
-    for table in ("snapshots", "snapshot_runs"):
+    rows, runs = _table("snapshots", trial), _table("snapshot_runs", trial)
+    for table in (rows, runs):
         con.execute(f"DELETE FROM {SCHEMA}.{table} WHERE data_end = ?", [data_end])
-    _insert(con, "snapshots", snapshot, {"run_id": run_id, "created_at": now})
+    _insert(con, rows, snapshot, {"run_id": run_id, "created_at": now})
     run = pd.DataFrame({"data_end": [data_end], "pairs": [len(snapshot)]})
-    _insert(con, "snapshot_runs", run, {"run_id": run_id, "created_at": now})
+    _insert(con, runs, run, {"run_id": run_id, "created_at": now})
     return True
 
 
@@ -181,8 +217,7 @@ def record_digest(
     """Log one sent digest and its decisions, together or not at all."""
     ensure_tables(con)
     now = _now()
-    con.execute("BEGIN TRANSACTION")
-    try:
+    with _transaction(con):
         digest = pd.DataFrame(
             {
                 "trading_date": [trading_date],
@@ -194,46 +229,50 @@ def record_digest(
         )
         _insert(con, "digests", digest, {})
         _insert(con, "decisions", decisions, {"logged_at": now})
-        con.execute("COMMIT")
-    except BaseException:
-        with contextlib.suppress(Exception):
-            con.execute("ROLLBACK")
-        raise
+
+
+def record_trial_day(
+    con: duckdb.DuckDBPyConnection, trading_date: date, decisions: pd.DataFrame
+) -> None:
+    """Log one followed trading day and its decisions, together or not at all."""
+    ensure_tables(con)
+    now = _now()
+    with _transaction(con):
+        day = pd.DataFrame({"trading_date": [trading_date]})
+        _insert(con, "trial_days", day, {"logged_at": now})
+        _insert(con, "trial_decisions", decisions, {"logged_at": now})
 
 
 def write_positions(
     con: duckdb.DuckDBPyConnection,
     positions: pd.DataFrame,
     types: dict[str, str] | None = None,
+    *,
+    trial: bool = False,
 ) -> None:
-    """Replace signals.positions with `positions`, in one transaction.
+    """Replace signals.positions with `positions`, in one transaction
+    (signals.trial_positions with `trial`).
 
     `types` ({column: SQL type}) fixes the table's columns and types; without
     it the table takes whatever types DuckDB reads from the frame.
     """
+    table = f"{SCHEMA}.{_table('positions', trial)}"
     con.execute(f"CREATE SCHEMA IF NOT EXISTS {SCHEMA}")
     con.register("_positions", positions)
-    con.execute("BEGIN TRANSACTION")
     try:
-        if types is None:
-            con.execute(
-                f"CREATE OR REPLACE TABLE {SCHEMA}.positions AS "
-                "SELECT * FROM _positions"
-            )
-        else:
-            cols = ", ".join(f"{name} {sql_type}" for name, sql_type in types.items())
-            names = ", ".join(types)
-            con.execute(f"CREATE OR REPLACE TABLE {SCHEMA}.positions ({cols})")
-            # Columns named on both sides, so the order in the frame is free.
-            con.execute(
-                f"INSERT INTO {SCHEMA}.positions ({names}) "
-                f"SELECT {names} FROM _positions"
-            )
-        con.execute("COMMIT")
-    except BaseException:
-        with contextlib.suppress(Exception):
-            con.execute("ROLLBACK")
-        raise
+        with _transaction(con):
+            if types is None:
+                con.execute(
+                    f"CREATE OR REPLACE TABLE {table} AS SELECT * FROM _positions"
+                )
+            else:
+                cols = ", ".join(f"{name} {kind}" for name, kind in types.items())
+                names = ", ".join(types)
+                con.execute(f"CREATE OR REPLACE TABLE {table} ({cols})")
+                # Columns named on both sides, so the order in the frame is free.
+                con.execute(
+                    f"INSERT INTO {table} ({names}) SELECT {names} FROM _positions"
+                )
     finally:
         con.unregister("_positions")
 
@@ -243,32 +282,43 @@ def _read(con: duckdb.DuckDBPyConnection, table: str) -> pd.DataFrame:
     return con.execute(f"SELECT * FROM {SCHEMA}.{table}").df()
 
 
-def read_snapshots(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
-    return _read(con, "snapshots")
+def read_snapshots(
+    con: duckdb.DuckDBPyConnection, *, trial: bool = False
+) -> pd.DataFrame:
+    return _read(con, _table("snapshots", trial))
 
 
-def read_snapshot_runs(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
+def read_snapshot_runs(
+    con: duckdb.DuckDBPyConnection, *, trial: bool = False
+) -> pd.DataFrame:
     """Every snapshot run, oldest first (columns of SNAPSHOT_RUNS).
 
     Snapshots written before snapshot_runs existed have no run row; their
     data_end still counts, read from the snapshot rows themselves.
     """
     ensure_tables(con)
+    rows, runs = _table("snapshots", trial), _table("snapshot_runs", trial)
     return con.execute(
         f"""
-        SELECT data_end, run_id, created_at, pairs FROM {SCHEMA}.snapshot_runs
+        SELECT data_end, run_id, created_at, pairs FROM {SCHEMA}.{runs}
         UNION ALL
         SELECT data_end, min(run_id), min(created_at), count(*)::INTEGER
-        FROM {SCHEMA}.snapshots
-        WHERE data_end NOT IN (SELECT data_end FROM {SCHEMA}.snapshot_runs)
+        FROM {SCHEMA}.{rows}
+        WHERE data_end NOT IN (SELECT data_end FROM {SCHEMA}.{runs})
         GROUP BY data_end
         ORDER BY data_end
         """
     ).df()
 
 
-def read_decisions(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
-    return _read(con, "decisions")
+def read_decisions(
+    con: duckdb.DuckDBPyConnection, *, trial: bool = False
+) -> pd.DataFrame:
+    return _read(con, _table("decisions", trial))
+
+
+def read_trial_days(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
+    return _read(con, "trial_days")
 
 
 def read_digests(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:

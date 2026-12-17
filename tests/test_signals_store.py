@@ -272,3 +272,76 @@ def test_clear_snapshots_only_before_the_first_digest(con):
     store.record_digest(con, date(2026, 12, 8), decisions(), "text", 1, False)
     assert store.clear_snapshots(con) is False  # a digest was built from it
     assert list(store.read_snapshot_runs(con).run_id) == ["run-2"]
+
+
+# --- rules on trial: the same tables again, next to the live ones ----------------
+
+NEXT = date(2026, 12, 8)
+LIVE_TABLES = ("snapshots", "snapshot_runs", "decisions", "digests", "positions")
+
+
+def dump(con, tables):
+    return {
+        t: con.execute(f"SELECT * FROM signals.{t} ORDER BY ALL").fetchall()
+        for t in tables
+    }
+
+
+def position(ticker):
+    return pd.DataFrame({"signal_id": [f"ma_cross|{ticker}|2026-12-08"]})
+
+
+def test_trial_writes_never_touch_live_tables(con):
+    write(con, snapshot(), "live-run")
+    store.record_digest(con, NEXT, decisions(), "text", 1, False)
+    store.write_positions(con, position("AAAA"))
+    before = dump(con, LIVE_TABLES)
+
+    assert store.write_snapshot(con, snapshot(tickers=("TTTT",)), "r", trial=True)
+    store.record_trial_day(con, NEXT, decisions().assign(ticker="TTTT"))
+    store.write_positions(con, position("TTTT"), trial=True)
+
+    assert dump(con, LIVE_TABLES) == before
+    assert store.read_snapshots(con, trial=True)["ticker"].tolist() == ["TTTT"]
+    assert store.read_snapshot_runs(con, trial=True)["run_id"].tolist() == ["r"]
+    assert set(store.read_decisions(con, trial=True)["ticker"]) == {"TTTT"}
+    days = store.read_trial_days(con)
+    assert [d.date() for d in days["trading_date"]] == [NEXT]
+    assert days["logged_at"].notna().all()
+    assert con.execute("SELECT signal_id FROM signals.trial_positions").fetchall() == [
+        ("ma_cross|TTTT|2026-12-08",)
+    ]
+
+
+def test_live_writes_never_touch_trial_tables(con):
+    store.write_snapshot(con, snapshot(tickers=("TTTT",)), "r", trial=True)
+    store.record_trial_day(con, NEXT, decisions())
+    tables = [t for t in store.TABLES if t.startswith("trial_")]
+    assert len(tables) == 4
+    before = dump(con, tables)
+    write(con, snapshot(), "live-run")
+    store.record_digest(con, NEXT, decisions(), "text", 1, False)
+    assert dump(con, tables) == before
+
+
+def test_trial_snapshot_is_refused_once_a_later_trial_day_is_logged(con):
+    assert store.write_snapshot(con, snapshot(), "r1", trial=True)
+    store.record_trial_day(con, NEXT, decisions())
+    assert not store.write_snapshot(con, snapshot(tickers=("Z",)), "r2", trial=True)
+    assert store.read_snapshots(con, trial=True)["run_id"].tolist() == ["r1"]
+
+
+def test_a_sent_digest_does_not_refuse_the_trial_snapshot(con):
+    store.record_digest(con, NEXT, decisions(), "text", 1, False)
+    assert store.write_snapshot(con, snapshot(), "r", trial=True)
+    # and the other way round: a logged trial day does not refuse a live one
+    store.record_trial_day(con, date(2026, 12, 9), decisions())
+    assert write(con, snapshot(NEXT), "live-run")
+
+
+def test_record_trial_day_is_atomic(con):
+    bad = decisions().drop(columns=["kind"])
+    with pytest.raises(duckdb.Error):
+        store.record_trial_day(con, NEXT, bad)
+    assert store.read_trial_days(con).empty
+    assert store.read_decisions(con, trial=True).empty

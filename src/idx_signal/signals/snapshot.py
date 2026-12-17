@@ -4,6 +4,9 @@ Built once per backtest run, it freezes "what we knew on `data_end`": the
 pairs that qualified, the live parameter set of their strategy, and the track
 record behind them. Signal days after `data_end` read this, never the newer
 backtest, so a later backtest cannot rewrite what an earlier digest said.
+
+There is a second snapshot for rules on trial (build_trial_snapshot). It goes
+into its own tables, and nothing that sends a digest reads it.
 """
 
 import json
@@ -68,18 +71,47 @@ def build_snapshot(
 
     # The "live" fold is tuned on all data: its parameters are the ones a
     # signal would use today. NULL means no parameter set was eligible.
-    live = fold_params[
+    pairs = pairs.merge(_live_params(fold_params), on="strategy")
+    # Inner merge: a ticker unknown to dim_company is left out as well.
+    pairs = pairs.merge(_tradable(companies)[["ticker"]], on="ticker")
+    return _finish(pairs, data_end)
+
+
+def build_trial_snapshot(
+    gate: pd.DataFrame,
+    fold_params: pd.DataFrame,
+    companies: pd.DataFrame,
+    data_end: date,
+) -> pd.DataFrame:
+    """The stocks to follow silently: every tradable one, for each passing rule.
+
+    `gate` is backtest.gate.rule_gate's frame. The gate judged the whole rule, so
+    no single stock has to qualify, and each row carries the whole rule's record:
+    most stocks have only one or two trades of their own.
+    """
+    rules = gate.loc[
+        gate["passes"].astype(bool), ["strategy", "trades", "win_rate", "mean_net"]
+    ].merge(_live_params(fold_params), on="strategy")
+    tradable = _tradable(companies)
+    tradable = tradable[tradable["has_prices"].astype(bool)]
+    return _finish(rules.merge(tradable[["ticker"]], how="cross"), data_end)
+
+
+def _live_params(fold_params: pd.DataFrame) -> pd.DataFrame:
+    return fold_params[
         (fold_params["fold"] == "live") & fold_params["params_key"].notna()
     ][["strategy", "params_key"]]
-    pairs = pairs.merge(live, on="strategy")
 
-    # Inner merge: a ticker unknown to dim_company is left out as well.
-    tradable = companies[
+
+def _tradable(companies: pd.DataFrame) -> pd.DataFrame:
+    return companies[
         ~companies["is_delisted"].astype(bool)
         & (companies["board"] != SPECIAL_MONITORING)
-    ][["ticker"]]
-    pairs = pairs.merge(tradable, on="ticker")
+    ]
 
+
+def _finish(pairs: pd.DataFrame, data_end: date) -> pd.DataFrame:
+    """Add the parameters and data_end, and give the frame its final shape."""
     pairs["params_json"] = [
         _params_json(s, k) for s, k in zip(pairs["strategy"], pairs["params_key"])
     ]

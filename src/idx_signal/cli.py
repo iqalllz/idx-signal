@@ -36,7 +36,7 @@ from idx_signal.signals.run import (
     run_signals,
     summary_line,
 )
-from idx_signal.signals.snapshot import build_snapshot
+from idx_signal.signals.snapshot import build_snapshot, build_trial_snapshot
 from idx_signal.signals.store import clear_snapshots, write_snapshot
 from idx_signal.signals.telegram import (
     TelegramError,
@@ -432,14 +432,20 @@ def backtest(
 
     gate = rule_gate(result.trades, baseline)
 
-    # Built before connecting: the snapshot is written in the same
-    # transaction as the backtest tables, so both change or neither does.
+    # Built before connecting: the snapshots are written in the same
+    # transaction as the backtest tables, so all change or none does.
     snapshot = build_snapshot(result.trades, result.fold_params, companies, data_end)
-    kept = []  # one entry if write_snapshot refused (a later digest was sent)
+    trial = build_trial_snapshot(gate, result.fold_params, companies, data_end)
+    refused = []  # why a snapshot was not written; each stands on its own
 
-    def write_the_snapshot(connection, run_id):
+    def write_the_snapshots(connection, run_id):
         if not write_snapshot(connection, snapshot, run_id, data_end=data_end):
-            kept.append(True)
+            refused.append(_snapshot_refused(data_end))
+        if not write_snapshot(connection, trial, run_id, data_end=data_end, trial=True):
+            refused.append(
+                f"Trial snapshot for {data_end} not written: a day after it was "
+                "already logged."
+            )
 
     con = _connect_target(target)
     try:
@@ -450,7 +456,7 @@ def backtest(
             gate,
             git_commit=_git_commit(),
             data_end=data_end,
-            before_commit=write_the_snapshot,
+            before_commit=write_the_snapshots,
         )
     except duckdb.Error as error:
         typer.echo(f"Writing results failed ({type(error).__name__}); details hidden.")
@@ -458,8 +464,8 @@ def backtest(
     finally:
         con.close()  # dbt opens the same database next
 
-    if kept:
-        typer.echo(_snapshot_refused(data_end))
+    for line in refused:
+        typer.echo(line)
 
     try:
         ensure_packages()
