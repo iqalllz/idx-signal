@@ -17,6 +17,8 @@ NAMES = {
     "ma_cross": "Trend cross",
     "rsi_reversion": "Oversold bounce",
     "bollinger": "Band bounce",
+    "rsi_weak_market": "Oversold bounce, weak market",
+    "volume_spike_calm": "Volume spike, calm day",
 }
 
 WHAT = {
@@ -25,6 +27,23 @@ WHAT = {
     "ma_cross": "Buys when the short-term average rises above the long-term one.",
     "rsi_reversion": "Buys after a sharp fall, expecting a bounce.",
     "bollinger": "Buys when the price is far below its recent average.",
+    "rsi_weak_market": (
+        "Buys after a sharp fall, but only while the whole market is weak."
+    ),
+    "volume_spike_calm": (
+        "Buys after heavy trading that closes up, unless the price already jumped"
+        " more than 10%."
+    ),
+}
+
+# A rule with one extra condition on the buy -> the rule it is built on, and that
+# condition in words. Everything else (when it sells, for one) is the same.
+BUILT_ON = {
+    "rsi_weak_market": ("rsi_reversion", "IHSG was below its 200-day average."),
+    "volume_spike_calm": (
+        "volume_spike",
+        "The price rose no more than 10% that day.",
+    ),
 }
 
 # Why a signalled buy did not happen (the digest's words; a test compares them).
@@ -60,6 +79,7 @@ def name(strategy: str) -> str:
 
 def max_days(strategy: str, params: dict) -> int:
     """After how many trading days the rule sells at the latest."""
+    strategy, _ = BUILT_ON.get(strategy, (strategy, ""))
     if strategy == "volume_spike" and params:
         return int(params["h"])
     return DEFAULT_MAX_DAYS
@@ -72,6 +92,7 @@ def exit_rule(strategy: str, params: dict) -> str:
     """
     if not params:
         return ""
+    strategy, _ = BUILT_ON.get(strategy, (strategy, ""))
     if strategy == "volume_spike":
         return f"Sell after {params['h']} trading days."
     if strategy == "donchian":
@@ -127,6 +148,9 @@ def why(strategy: str, params: dict, prices: pd.DataFrame) -> str:
     """
     if not params:
         return ""
+    if strategy in BUILT_ON:
+        parent, condition = BUILT_ON[strategy]
+        return f"{why(parent, params, prices)} {condition}"
     if strategy == "volume_spike":
         ratio = volume_ratio(prices)
         if ratio is None or ratio <= params["x"]:

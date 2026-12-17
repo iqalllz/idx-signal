@@ -14,6 +14,7 @@ import pytest
 
 from idx_signal.backtest.engine import SkipCounts, simulate
 from idx_signal.backtest.rules import Rules
+from idx_signal.backtest.strategies import STRATEGIES
 from idx_signal.backtest.strategies.base import Strategy
 from idx_signal.backtest.walkforward import (
     Fold,
@@ -498,3 +499,22 @@ def test_first_test_year_ignores_live_and_has_a_default():
     fp = pd.DataFrame({"fold": ["2024", "2023", "live", "2025"]})
     assert first_test_year(fp, default=1999) == 2023
     assert first_test_year(pd.DataFrame({"fold": ["live"]}), default=2026) == 2026
+
+
+def test_new_rules_do_not_change_the_old_rules_trades(rules):
+    prices = {}
+    for i in range(3):
+        frame = make_stock(seed=i)
+        volume = np.random.default_rng(i).lognormal(13, 1, len(frame))
+        weak = np.arange(len(frame)) % 100 < 50
+        prices[f"T{i}"] = frame.assign(volume=volume, market_weak=weak)
+    companies = pd.DataFrame(
+        {"ticker": list(prices), "is_delisted": False, "board_history_unknown": False}
+    )
+    old = {name: cls for name, cls in STRATEGIES.items() if not cls.on_trial}
+    alone = run_walkforward(prices, companies, rules, old, data_end=LAST).trades
+    together = run_walkforward(prices, companies, rules, data_end=LAST).trades
+    assert "volume_spike_calm" in set(together["strategy"])  # they did run
+    pd.testing.assert_frame_equal(
+        alone, together[together["strategy"].isin(old)].reset_index(drop=True)
+    )

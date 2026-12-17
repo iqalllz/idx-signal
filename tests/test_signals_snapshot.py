@@ -127,3 +127,13 @@ def test_open_at_end_trades_not_counted_in_win_rate():
     )
     assert snap.oos_trades.iloc[0] == 20
     assert snap.win_rate.iloc[0] == 0.6
+
+
+def test_rules_on_trial_never_enter_the_live_snapshot():
+    old = trades_for("volume_spike", "AAAA", GOOD)
+    both = pd.concat([old, trades_for("volume_spike_calm", "AAAA", GOOD)])
+    live = fold_params(volume_spike="x=2,h=20", volume_spike_calm="x=2,h=20")
+    with_trial = build_snapshot(both, live, companies(AAAA=LISTED), DATA_END)
+    without = build_snapshot(old, live, companies(AAAA=LISTED), DATA_END)
+    pd.testing.assert_frame_equal(with_trial, without)
+    assert with_trial["strategy"].tolist() == ["volume_spike"]

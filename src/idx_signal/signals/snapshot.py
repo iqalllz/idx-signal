@@ -39,6 +39,10 @@ def _params_json(strategy: str, params_key: str) -> str:
     raise ValueError(f"{strategy}: no grid entry with params_key {params_key!r}")
 
 
+def _on_trial(strategy: str) -> bool:
+    return STRATEGIES[strategy].on_trial
+
+
 def build_snapshot(
     trades: pd.DataFrame,
     fold_params: pd.DataFrame,
@@ -48,6 +52,8 @@ def build_snapshot(
     """One row per pair that may signal, with its live parameters and track record."""
     pairs = qualify(trades)
     pairs = pairs[pairs["pair_qualified"] & pairs["strategy_qualified"]]
+    # A rule on trial never sends a signal, however good its record.
+    pairs = pairs[~pairs["strategy"].map(_on_trial).astype(bool)]
 
     # Win rate uses the same trades as qualify(): closed ones only.
     closed = trades[trades["exit_reason"] != "open_at_end"]

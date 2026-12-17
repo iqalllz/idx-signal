@@ -22,6 +22,9 @@ DEFAULT_TIME_STOP = 20
 class Strategy:
     name: str = ""
     grid: ClassVar[list[dict]] = []
+    # True for a rule that is only being tried out: it is backtested like any
+    # other, but build_snapshot leaves it out, so it never sends a signal.
+    on_trial: ClassVar[bool] = False
 
     def __init__(self, **params):
         if self.grid and set(params) != set(self.grid[0]):

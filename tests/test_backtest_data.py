@@ -1,9 +1,16 @@
 from datetime import date, timedelta
 
 import duckdb
+import numpy as np
+import pandas as pd
 import pytest
 
-from idx_signal.backtest.data import load_companies, load_ihsg, load_prices
+from idx_signal.backtest.data import (
+    load_companies,
+    load_ihsg,
+    load_prices,
+    market_weak,
+)
 
 
 @pytest.fixture
@@ -45,7 +52,7 @@ def test_load_prices_excludes_index_and_sorts(con):
     assert list(df.columns) == [
         "date", "trading_day_index", "open_traded", "close_traded", "adj_open",
         "adj_high", "adj_low", "adj_close", "volume", "value_traded", "has_trade",
-        "adv20",
+        "adv20", "market_weak",
     ]  # fmt: skip
 
 
@@ -75,3 +82,57 @@ def test_board_history_unknown_flag(con):
     assert flags.to_dict() == {
         "AAAA": True, "BBBB": True, "CCCC": False, "DDDD": False,
     }  # fmt: skip
+
+
+def ihsg(closes):
+    """An index frame with one row per day, as load_ihsg returns it."""
+    start = date(2024, 1, 1)
+    return pd.DataFrame(
+        {
+            "date": [start + timedelta(days=i) for i in range(len(closes))],
+            "adj_close": np.asarray(closes, dtype=float),
+        }
+    )
+
+
+def test_market_weak_is_false_until_200_closes_exist():
+    weak = market_weak(ihsg(np.linspace(8000, 6000, 201)))
+    assert weak.dtype == bool
+    assert not weak.iloc[:199].any()
+    assert weak.iloc[199:].all()
+
+
+def test_market_at_its_average_is_not_weak():
+    assert not market_weak(ihsg([7000.0] * 250)).any()
+
+
+def test_market_weak_takes_the_last_known_close_when_the_newest_is_missing():
+    weak = market_weak(ihsg([*np.linspace(8000, 6000, 200), np.nan]))
+    assert weak.iloc[-1]
+
+
+def test_market_weak_never_looks_ahead():
+    closes = 7000 + np.cumsum(np.random.default_rng(0).normal(0, 60, 300))
+    full = market_weak(ihsg(closes))
+    assert full.any() and not full.iloc[199:].all()
+    for k in range(195, 300):
+        assert market_weak(ihsg(closes[: k + 1])).equals(full.iloc[: k + 1])
+
+
+def test_load_prices_adds_market_weak_by_date(con):
+    # 230 more days of a falling index; BBBB trades on two of them only.
+    start = date(2024, 2, 1)
+    days = [start + timedelta(days=i) for i in range(230)]
+    for i, day in enumerate(days):
+        con.execute(
+            "INSERT INTO marts.fct_daily_price VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            ["IHSG", day, 25 + i, True, *[9000 - 10 * i] * 6, 1, 1.0, True],
+        )
+    for day in (days[0], days[-1]):
+        con.execute(
+            "INSERT INTO marts.fct_daily_price VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            ["BBBB", day, 0, False, *[10] * 6, 1, 1.0, True],
+        )
+    prices = load_prices(con)
+    assert all(f["market_weak"].dtype == bool for f in prices.values())
+    assert prices["BBBB"]["market_weak"].tolist() == [False, True]

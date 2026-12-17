@@ -53,9 +53,11 @@ def test_market_weak_is_false_until_200_closes_exist():
     weak = market_weak(ihsg(np.linspace(8000, 6000, 201)))
     assert not weak.iloc[:199].any() and weak.iloc[199:].all()
 
+
 def test_market_weak_takes_the_last_known_close_when_the_newest_is_missing():
     weak = market_weak(ihsg([*np.linspace(8000, 6000, 200), np.nan]))
     assert weak.iloc[-1]
+
 
 def test_market_weak_never_looks_ahead():
     closes = 7000 + np.cumsum(np.random.default_rng(0).normal(0, 60, 300))
@@ -63,8 +65,10 @@ def test_market_weak_never_looks_ahead():
     for k in range(195, 300):
         assert market_weak(ihsg(closes[: k + 1])).equals(full.iloc[: k + 1])
 
+
 def test_load_prices_adds_market_weak_to_every_stock(con):
     assert all(f["market_weak"].dtype == bool for f in load_prices(con).values())
+
 
 # tests/test_backtest_strategies.py   (make_prices gains market_weak=True)
 def test_rsi_weak_market_keeps_only_weak_days():
@@ -76,10 +80,13 @@ def test_rsi_weak_market_keeps_only_weak_days():
         assert np.array_equal(e1, e0 & prices["market_weak"].to_numpy())
         assert np.array_equal(x1, x0)
 
+
 def test_rsi_weak_market_without_the_flag_is_an_error():
     with pytest.raises(KeyError):
         RSIWeakMarket(**RSIWeakMarket.grid[0]).signals(
-            random_walk_prices().drop(columns="market_weak"))
+            random_walk_prices().drop(columns="market_weak")
+        )
+
 
 @pytest.mark.parametrize("close, fires", [(1100, True), (1101, False), (1010, True)])
 def test_volume_spike_calm_skips_days_up_more_than_ten_percent(close, fires):
@@ -88,12 +95,14 @@ def test_volume_spike_calm_skips_days_up_more_than_ten_percent(close, fires):
     entries, _ = VolumeSpikeCalm(x=2, h=20).signals(make_prices(closes, volume=volume))
     assert entries[-1] == fires
 
+
 def test_new_rules_share_their_parents_grid_and_exit():
     for new, old in ((RSIWeakMarket, RSIReversion), (VolumeSpikeCalm, VolumeSpike)):
         assert new.grid == old.grid and new.on_trial and not old.on_trial
         for p in new.grid:
             assert new(**p).time_stop() == old(**p).time_stop()
             assert new(**p).describe_exit() == old(**p).describe_exit()
+
 
 # tests/test_signals_snapshot.py
 def test_rules_on_trial_never_enter_the_live_snapshot():
@@ -103,13 +112,13 @@ def test_rules_on_trial_never_enter_the_live_snapshot():
     pd.testing.assert_frame_equal(with_trial, without)
     assert set(with_trial["strategy"]) == {"volume_spike"}
 
+
 # tests/test_backtest_walkforward.py
 def test_new_rules_do_not_change_the_old_rules_trades():
     old = {k: v for k, v in STRATEGIES.items() if not v.on_trial}
     a = run_walkforward(prices, companies, rules, old, data_end=END).trades
     b = run_walkforward(prices, companies, rules, STRATEGIES, data_end=END).trades
-    pd.testing.assert_frame_equal(
-        a, b[b["strategy"].isin(old)].reset_index(drop=True))
+    pd.testing.assert_frame_equal(a, b[b["strategy"].isin(old)].reset_index(drop=True))
 ```
 
 Update `test_backtest_strategies.py:33` (the registry's expected names) to the seven names.
@@ -151,42 +160,63 @@ Expected: import errors for the new names.
 ```python
 GOOD = {y: [0.02] * 40 for y in (2023, 2024, 2025, 2026)}
 
+
 def reason(t, b=luck(0.0, 0.0)):
     return rule_gate(t, b, {"toy": Toy}).iloc[0][["passes", "fail_reason"]].tolist()
+
 
 def test_good_rule_passes():
     assert reason(trades(GOOD)) == [True, None]
 
+
 def test_three_good_years_of_four_are_enough_and_two_are_not():
     assert reason(trades(GOOD | {2026: [-0.01] * 40}))[0]
     assert reason(trades(GOOD | {2025: [-0.01] * 40, 2026: [-0.01] * 40})) == [
-        False, "made money in 2 of 4 years, needs 3"]
+        False,
+        "made money in 2 of 4 years, needs 3",
+    ]
+
 
 def test_year_with_29_trades_does_not_count():
     few = GOOD | {2025: [0.02] * 29, 2026: [-0.01] * 40}
     assert reason(trades(few)) == [False, "made money in 2 of 3 years, needs 3"]
 
+
 def test_fewer_than_three_judged_years_cannot_pass():
     assert reason(trades({2025: [0.02] * 40, 2026: [0.02] * 40})) == [
-        False, "only 2 test years have 30 trades, needs 3"]
+        False,
+        "only 2 test years have 30 trades, needs 3",
+    ]
+
 
 def test_only_the_last_four_test_years_count():
     old = {y: [0.05] * 40 for y in (2021, 2022)}
-    weak = {2023: [0.02] * 40, 2024: [0.02] * 40, 2025: [-0.01] * 40, 2026: [-0.01] * 40}
+    weak = {
+        2023: [0.02] * 40,
+        2024: [0.02] * 40,
+        2025: [-0.01] * 40,
+        2026: [-0.01] * 40,
+    }
     assert reason(trades(old | weak))[1] == "made money in 2 of 4 years, needs 3"
+
 
 def test_one_busy_day_lifts_the_mean_but_not_the_day_mean():
     # every year: 60 trades at +5% on one day, 30 single-trade days at -1%
     row = rule_gate(busy_days(), luck(0.0, 0.0), {"toy": Toy}).iloc[0]
     assert row.mean_net > 0 > row.day_mean_net and not row.passes
 
+
 def test_overall_loss_fails_even_with_three_good_years():
     assert reason(trades(GOOD | {2026: [-0.9] * 40})) == [
-        False, "average trade or average day not above zero"]
+        False,
+        "average trade or average day not above zero",
+    ]
+
 
 @pytest.mark.parametrize("b", [luck(0.03, 0.0), luck(0.0, 0.03)])
 def test_must_beat_the_best_random_repeat_on_both_measures(b):
     assert reason(trades(GOOD), b) == [False, "not better than random dates"]
+
 
 def test_open_trades_are_ignored_and_a_rule_without_trades_gets_a_row():
     empty = trades(GOOD).assign(exit_reason="open_at_end")

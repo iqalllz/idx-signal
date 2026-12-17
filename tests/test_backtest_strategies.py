@@ -6,6 +6,10 @@ import pytest
 
 from idx_signal.backtest.strategies import STRATEGIES
 from idx_signal.backtest.strategies.base import Strategy, finish
+from idx_signal.backtest.strategies.rsi_reversion import RSIReversion
+from idx_signal.backtest.strategies.rsi_weak_market import RSIWeakMarket
+from idx_signal.backtest.strategies.volume_spike import VolumeSpike
+from idx_signal.backtest.strategies.volume_spike_calm import VolumeSpikeCalm
 
 
 def make_prices(close, volume=None, high=None, low=None, has_trade=None):
@@ -20,6 +24,7 @@ def make_prices(close, volume=None, high=None, low=None, has_trade=None):
             "adj_close": close,
             "volume": 1000.0 if volume is None else pd.Series(volume, dtype=float),
             "has_trade": True if has_trade is None else pd.Series(has_trade),
+            "market_weak": True,
         },
         index=range(n),
     )
@@ -29,14 +34,18 @@ def true_rows(flags):
     return list(np.flatnonzero(flags))
 
 
-def test_registry_has_five_strategies():
+def test_registry_has_five_strategies_and_two_on_trial():
     assert set(STRATEGIES) == {
         "ma_cross",
         "rsi_reversion",
         "donchian",
         "bollinger",
         "volume_spike",
+        "rsi_weak_market",
+        "volume_spike_calm",
     }
+    on_trial = {name for name, cls in STRATEGIES.items() if cls.on_trial}
+    assert on_trial == {"rsi_weak_market", "volume_spike_calm"}
     for name, cls in STRATEGIES.items():
         assert cls.name == name
 
@@ -206,3 +215,45 @@ def test_describe_exit_uses_the_real_parameters():
     )
     spike = STRATEGIES["volume_spike"](x=3, h=5).describe_exit()
     assert spike == "Sell after 5 trading days."
+
+
+def test_rsi_weak_market_keeps_only_weak_days():
+    prices = random_walk_prices()
+    prices["market_weak"] = np.arange(len(prices)) % 2 == 0
+    removed = 0
+    for params in RSIReversion.grid:
+        entries, exits = RSIReversion(**params).signals(prices)
+        weak_entries, weak_exits = RSIWeakMarket(**params).signals(prices)
+        assert np.array_equal(weak_entries, entries & prices["market_weak"].to_numpy())
+        assert np.array_equal(weak_exits, exits)
+        removed += entries.sum() - weak_entries.sum()
+    assert removed > 0
+
+
+def test_rsi_weak_market_without_the_flag_is_an_error():
+    prices = random_walk_prices().drop(columns="market_weak")
+    with pytest.raises(KeyError):
+        RSIWeakMarket(**RSIWeakMarket.grid[0]).signals(prices)
+
+
+@pytest.mark.parametrize(
+    ("close", "fires"), [(1100, True), (1101, False), (1010, True)]
+)
+def test_volume_spike_calm_skips_days_up_more_than_ten_percent(close, fires):
+    # 1100 / 1000 - 1 is 0.10000000000000009 in floats: still exactly 10%.
+    closes = np.r_[np.full(30, 1000.0), close]
+    volume = np.r_[np.full(30, 1000.0), 9000.0]
+    prices = make_prices(closes, volume=volume)
+    assert VolumeSpike(x=2, h=20).signals(prices)[0][-1]
+    assert VolumeSpikeCalm(x=2, h=20).signals(prices)[0][-1] == fires
+
+
+@pytest.mark.parametrize(
+    ("new", "old"), [(RSIWeakMarket, RSIReversion), (VolumeSpikeCalm, VolumeSpike)]
+)
+def test_new_rules_share_their_parents_grid_and_exit(new, old):
+    assert new.grid == old.grid
+    assert new.on_trial and not old.on_trial
+    for params in new.grid:
+        assert new(**params).time_stop() == old(**params).time_stop()
+        assert new(**params).describe_exit() == old(**params).describe_exit()
