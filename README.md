@@ -23,7 +23,9 @@ backtest engine's own rules, and sends a digest to a private Telegram group
 (plus an alert if the job fails). **Phase 5b (dashboard)** is a private, phone-first Streamlit app that reads
 the warehouse through a read-only MotherDuck share: today's signals, a page per
 stock, a live-versus-backtest honesty check and the strategy report. Each digest
-line links to the stock's page.
+line links to the stock's page. **Phase 5c (gate and trial)** judges whole rules
+instead of single stocks and follows the rules that pass every evening without
+sending them (`idx trial`), until they have proved themselves on new days.
 
 ## Setup
 
@@ -222,8 +224,9 @@ duplicated.
   run fails, GitHub emails the user who last edited the cron line (turn on
   Actions notifications under GitHub, Settings, Notifications). Each run writes a
   short summary on its run page. After the pipeline step, a "Send signals" step
-  runs `idx signals --target prod` and a final step sends a Telegram alert if
-  anything failed (phase 5a below).
+  runs `idx signals --target prod`, then "Track rules on trial" runs
+  `idx trial --target prod` (phase 5c; sends nothing), and a final step sends a
+  Telegram alert if anything failed (phase 5a below).
 
 **See the job graph in the Dagster UI:**
 
@@ -300,6 +303,7 @@ uv run idx signals-snapshot --target prod   # once: copy the backtest's pairs in
 uv run idx signals --target dev             # preview: prints the digest, sends nothing
 uv run idx signals --target prod            # what the workflow runs (needs the 3 secrets)
 uv run idx signals --target prod --resend --date YYYY-MM-DD   # send a stored digest again
+uv run idx trial --target prod              # follow the rules on trial; sends nothing
 uv run idx alert --reason "setup test"      # send the failure alert (needs the Telegram vars)
 ```
 
@@ -433,6 +437,8 @@ empty (31 delisted + 27 listed). See `docs/sources.md` for the full results.
   digest and the alert.
 - `docs/study/phase-5b.md`: the same for the dashboard, the read-only share and
   the honesty page.
+- `docs/study/phase-5c.md`: the same for the rule gate, the two new rules and
+  the silent trial.
 - `docs/setup/motherduck.md`: the one-off MotherDuck and GitHub setup.
 - `docs/setup/telegram.md`: the one-off Telegram bot, group and secrets setup.
 - `docs/setup/dashboard.md`: the one-off service account, share, Streamlit
