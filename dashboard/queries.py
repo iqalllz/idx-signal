@@ -121,6 +121,23 @@ PRICE_COLUMNS = (
     " volume, adj_high, adj_close, return_1d"
 )
 
+# Below this many closed trial trades the Live page says "too early".
+TRIAL_MIN_TRADES = 20
+
+GATE_COLUMNS = ["strategy", "on_trial", "passes", "fail_reason"]
+
+TRIAL_RESULT_COLUMNS = [
+    "kind",
+    "strategy",
+    "signals",
+    "held",
+    "closed",
+    "win_rate",
+    "mean_net",
+    "day_mean_net",
+    "ihsg_mean",
+]
+
 # An entry that the liquidity estimate rejected was never sent in a digest, so
 # it must not show up here as a signal either (the same rule as digest.py).
 WAS_SENT = (
@@ -522,7 +539,9 @@ def pair_stats(cur, ticker: str) -> pd.DataFrame:
     """Backtest results of one stock per strategy, with the verdict in words.
 
     The reasons follow phase 4's rule in order: enough trades, then a mean
-    return above 0, then the strategy as a whole being profitable.
+    return above 0, then the strategy as a whole being profitable. A pair that
+    meets all three and still may not signal belongs to a new rule, which the
+    pipeline keeps out of the digest.
     """
     return _frame(
         cur,
@@ -533,7 +552,8 @@ def pair_stats(cur, ticker: str) -> pd.DataFrame:
             ihsg_return, pair_qualified, strategy_qualified, may_signal,
             board_history_unknown,
             CASE
-                WHEN pair_qualified AND strategy_qualified THEN 'qualified'
+                WHEN may_signal THEN 'qualified'
+                WHEN pair_qualified AND strategy_qualified THEN 'new rule under test'
                 WHEN trades < ? THEN 'too few trades (<' || ? || ')'
                 WHEN NOT pair_qualified THEN 'mean return not above 0'
                 ELSE 'strategy not profitable overall'
@@ -785,4 +805,105 @@ def coverage(cur) -> pd.DataFrame:
         + """
         """,
         date_columns=["data_end"],
+    )
+
+
+# --- the rule gate and the rules on trial --------------------------------------
+
+
+def rule_gate(cur) -> pd.DataFrame:
+    """Per rule: does it pass the test of the whole rule, and if not, why.
+
+    on_trial marks a new rule, which sends no signals whether it passes or not.
+    Empty until the first backtest that has the gate.
+    """
+    if not _table_exists(cur, "backtest", "rule_gate") or not _backtest_ready(cur):
+        return pd.DataFrame(columns=GATE_COLUMNS)
+    return _frame(
+        cur,
+        f"""
+        SELECT {", ".join(GATE_COLUMNS)}
+        FROM idx.backtest.rule_gate
+        WHERE run_id = {MARTS_RUN}
+        ORDER BY strategy
+        """,
+    )
+
+
+def trial_start(cur) -> date | None:
+    """The last day before the trial: its signals all come after it."""
+    if not _table_exists(cur, "signals", "trial_snapshot_runs"):
+        return None
+    return cur.execute(
+        "SELECT min(data_end) FROM idx.signals.trial_snapshot_runs"
+    ).fetchone()[0]
+
+
+def trial_results(cur) -> pd.DataFrame:
+    """The rules on trial next to the rules in the digest, since the trial began.
+
+    kind               - 'trial' or 'live'
+    signals            - entry signals after trial_start (without the ones the
+                         liquidity estimate rejected: those are never sent)
+    held, closed       - positions still held, and finished ones
+    win_rate, mean_net - over the closed trades, after fees
+    day_mean_net       - the same trades, but every signal day counts once
+    ihsg_mean          - what IHSG did over the same holding times: from the last
+                         close before buying to the last close before selling
+                         (trades happen at the open)
+    """
+    start = trial_start(cur)
+    if start is None or not _table_exists(cur, "marts", "fct_trial_signal"):
+        return pd.DataFrame(columns=TRIAL_RESULT_COLUMNS)
+    columns = (
+        "strategy, signal_date, status, not_filled_reason, entry_date, exit_date,"
+        " net_return"
+    )
+    both = f"SELECT 'trial' AS kind, {columns} FROM idx.marts.fct_trial_signal"
+    if _table_exists(cur, "marts", "fct_signal"):
+        both += f" UNION ALL SELECT 'live', {columns} FROM idx.marts.fct_signal"
+    return _frame(
+        cur,
+        f"""
+        WITH signals AS ({both}),
+        ihsg AS (
+            SELECT date, adj_close FROM idx.marts.fct_daily_price
+            WHERE is_index AND adj_close IS NOT NULL
+        ),
+        since AS (
+            SELECT
+                s.*,
+                CASE WHEN status = 'closed' THEN net_return END AS result,
+                CASE WHEN status = 'closed'
+                    THEN sold.adj_close / bought.adj_close - 1 END AS ihsg_return
+            FROM signals AS s
+            ASOF LEFT JOIN ihsg AS bought ON s.entry_date > bought.date
+            ASOF LEFT JOIN ihsg AS sold ON s.exit_date > sold.date
+            WHERE signal_date > ? AND {WAS_SENT}
+        ),
+        days AS (
+            SELECT kind, strategy, avg(day_mean) AS day_mean_net
+            FROM (
+                SELECT kind, strategy, avg(result) AS day_mean
+                FROM since
+                GROUP BY kind, strategy, signal_date
+            )
+            GROUP BY kind, strategy
+        )
+        SELECT
+            kind,
+            strategy,
+            count(*) AS signals,
+            count(*) FILTER (WHERE status IN ('open', 'exit_signalled')) AS held,
+            count(result) AS closed,
+            avg(CAST(result > 0 AS DOUBLE)) AS win_rate,
+            avg(result) AS mean_net,
+            any_value(day_mean_net) AS day_mean_net,
+            avg(ihsg_return) AS ihsg_mean
+        FROM since
+        INNER JOIN days USING (kind, strategy)
+        GROUP BY kind, strategy
+        ORDER BY kind DESC, strategy
+        """,
+        [start],
     )

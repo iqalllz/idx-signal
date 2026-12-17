@@ -5,6 +5,7 @@ the modules import each other as top-level names (`import common`). Putting the
 same folder on sys.path lets the tests import them exactly the same way.
 """
 
+import shutil
 import sys
 from pathlib import Path
 
@@ -177,3 +178,74 @@ def clear_streamlit_caches():
     """The connection and query caches are per process; tests must not share them."""
     st.cache_resource.clear()
     st.cache_data.clear()
+
+
+# What the first backtest with the rule gate and the first trial evenings add. Kept
+# apart from TABLES and ROWS: the pages must also work before these tables exist.
+TRIAL = [
+    """CREATE TABLE backtest.rule_gate (
+        run_id VARCHAR, strategy VARCHAR, on_trial BOOLEAN, trades INTEGER,
+        signal_days INTEGER, win_rate DOUBLE, mean_net DOUBLE, day_mean_net DOUBLE,
+        years_judged INTEGER, years_positive INTEGER, random_high_mean_net DOUBLE,
+        random_high_day_mean_net DOUBLE, busiest_days_share DOUBLE, passes BOOLEAN,
+        fail_reason VARCHAR)""",
+    """INSERT INTO backtest.rule_gate
+        (run_id, strategy, on_trial, passes, fail_reason) VALUES
+        ('r1', 'ma_cross', false, true, NULL),
+        ('r2', 'ma_cross', false, false, 'good in 2 of 4 years, needs 3'),
+        ('r2', 'donchian', false, true, NULL),
+        ('r2', 'rsi_weak_market', true, true, NULL),
+        ('r2', 'volume_spike_calm', true, false, 'not better than random dates')""",
+    # Both new rules on AAAA: one with a record good enough to signal.
+    """INSERT INTO marts.fct_strategy_performance
+        (run_id, strategy, ticker, trades, win_rate, mean_net, pair_qualified,
+         strategy_qualified, may_signal) VALUES
+        ('r2', 'volume_spike_calm', 'AAAA', 20, 0.6, 0.02, true, true, false),
+        ('r2', 'rsi_weak_market', 'AAAA', 2, 0.5, 0.05, false, true, false)""",
+    "CREATE TABLE signals.trial_snapshot_runs (data_end DATE, pairs INTEGER)",
+    """INSERT INTO signals.trial_snapshot_runs VALUES
+        ('2026-12-01', 800), ('2026-11-15', 800)""",
+    "CREATE TABLE marts.fct_trial_signal AS SELECT * FROM marts.fct_signal LIMIT 0",
+    """INSERT INTO marts.fct_trial_signal
+        (strategy, ticker, signal_date, status, not_filled_reason, entry_date,
+         exit_date, net_return) VALUES
+        ('rsi_weak_market', 'AAAA', '2026-11-16', 'closed', NULL,
+         '2026-11-17', '2026-11-21', 0.10),
+        ('rsi_weak_market', 'BBBB', '2026-11-16', 'closed', NULL,
+         '2026-11-17', '2026-11-21', 0.04),
+        ('rsi_weak_market', 'CCCC', '2026-11-18', 'closed', NULL,
+         '2026-11-19', '2026-11-21', -0.04),
+        ('rsi_weak_market', 'DDDD', '2026-11-18', 'open', NULL,
+         '2026-11-19', NULL, NULL),
+        ('rsi_weak_market', 'EEEE', '2026-12-04', 'signalled', NULL,
+         NULL, NULL, NULL),
+        ('rsi_weak_market', 'FFFF', '2026-11-16', 'not_filled', 'ara_no_fill',
+         NULL, NULL, NULL),
+        ('rsi_weak_market', 'GGGG', '2026-11-16', 'not_filled', 'liquidity_estimate',
+         NULL, NULL, NULL)""",
+    # The index: what counts is the last close before buying and before selling.
+    """INSERT INTO marts.fct_daily_price (ticker, date, is_index, adj_close) VALUES
+        ('IHSG', '2026-11-13', true, 7000), ('IHSG', '2026-11-16', true, NULL),
+        ('IHSG', '2026-11-17', true, 9999), ('IHSG', '2026-11-18', true, 7000),
+        ('IHSG', '2026-11-20', true, 7700), ('IHSG', '2026-11-21', true, 1)""",
+    # One live trade from after the trial began; the fixture's others are older.
+    """INSERT INTO marts.fct_signal
+        (strategy, ticker, signal_date, status, entry_date, exit_date, net_return)
+        VALUES ('ma_cross', 'BBBB', '2026-11-18', 'closed',
+                '2026-11-19', '2026-11-21', 0.02)""",
+]
+
+
+@pytest.fixture
+def trial_db(fixture_db, tmp_path) -> Path:
+    """The shared fixture plus a sent digest, the rule gate and a running trial."""
+    path = tmp_path / "trial.duckdb"
+    shutil.copy(fixture_db, path)
+    with duckdb.connect(str(path)) as con:
+        for statement in TRIAL:
+            con.execute(statement)
+        con.execute(
+            "INSERT INTO signals.digests VALUES"
+            " ('2026-12-04', '2026-12-04 19:00:00', 1, false, 'text')"
+        )
+    return path

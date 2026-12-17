@@ -114,12 +114,13 @@ def test_daily_runs_pipeline_with_token_only_on_run_step():
     assert run[0]["env"] == {"MOTHERDUCK_TOKEN": "${{ secrets.MOTHERDUCK_TOKEN }}"}
     assert "env" not in wf
     assert "env" not in wf["jobs"]["run"]
-    # Only the signal and alert steps get any env (checked in their own tests).
+    # Only the signal, trial and alert steps get any env (checked in their own tests).
     others = [s for s in steps(wf, "run") if s is not run[0]]
     assert all(
         "env" not in s
         for s in others
-        if s.get("name") not in ("Send signals", "Telegram alert")
+        if s.get("name")
+        not in ("Send signals", "Track rules on trial", "Telegram alert")
     )
     assert "uv sync --locked" in run_lines(wf, "run")
 

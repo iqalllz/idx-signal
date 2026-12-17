@@ -117,8 +117,7 @@ def _fail_reason(n: dict) -> str | None:
         )
     if n["years_positive"] < need:
         return (
-            f"made money in {n['years_positive']} of {n['years_judged']} years, "
-            f"needs {need}"
+            f"good in {n['years_positive']} of {n['years_judged']} years, needs {need}"
         )
     if not (n["mean_net"] > 0 and n["day_mean_net"] > 0):
         return "average trade or average day not above zero"

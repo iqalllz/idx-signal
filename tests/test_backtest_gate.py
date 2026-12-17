@@ -84,13 +84,13 @@ def test_three_good_years_of_four_are_enough_and_two_are_not():
     assert reason(trades(GOOD | {2026: BAD_YEAR})) == [True, None]
     assert reason(trades(GOOD | {2025: BAD_YEAR, 2026: BAD_YEAR})) == [
         False,
-        "made money in 2 of 4 years, needs 3",
+        "good in 2 of 4 years, needs 3",
     ]
 
 
 def test_year_with_29_trades_does_not_count():
     few = GOOD | {2025: [0.02] * 29, 2026: BAD_YEAR}
-    assert reason(trades(few)) == [False, "made money in 2 of 3 years, needs 3"]
+    assert reason(trades(few)) == [False, "good in 2 of 3 years, needs 3"]
     enough = GOOD | {2025: [0.02] * 30, 2026: BAD_YEAR}
     assert reason(trades(enough)) == [True, None]
 
@@ -111,7 +111,7 @@ def test_only_the_last_four_test_years_count():
         2026: BAD_YEAR,
     }
     row = gate_row(trades(old | recent))
-    assert row.fail_reason == "made money in 2 of 4 years, needs 3"
+    assert row.fail_reason == "good in 2 of 4 years, needs 3"
     assert row.trades == 240  # the overall numbers still cover every year
 
 

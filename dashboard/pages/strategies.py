@@ -20,6 +20,7 @@ st.title("Do the rules beat luck?")
 
 summary = data.run(queries.strategy_summary)
 yearly = data.run(queries.yearly_results)
+gate = data.run(queries.rule_gate)
 if summary.empty:
     # Before the first monthly backtest the tables do not exist yet.
     st.info("No backtest results yet.")
@@ -44,6 +45,14 @@ st.caption(
     " most stocks that passed that way. A rule is only interesting beyond it."
 )
 
+if not gate.empty:
+    st.caption(
+        "The rule test judges a whole rule instead of single stocks. A year is good if"
+        " the rule made money per trade, and also when every signal day counts the"
+        " same, because nobody can buy fifty stocks in one evening. A rule needs 3"
+        " good years of the last 4, and must beat random dates on both counts."
+    )
+
 VERDICTS = {
     "above": ":green-badge[Above the luck range]",
     "inside": ":orange-badge[Inside the luck range]",
@@ -59,6 +68,13 @@ def show_strategy(row) -> None:
         verdict = records.luck_verdict(row.pairs_qualified, row.luck_low, row.luck_high)
         st.markdown(VERDICTS[verdict])
         st.markdown(rules.WHAT.get(row.strategy, ""))
+        for tested in gate[gate["strategy"] == row.strategy].itertuples():
+            if common.is_true(tested.passes):
+                # An old rule that passes still sends its own signals.
+                badge = " :blue-badge[On trial, not sent]" if tested.on_trial else ""
+                st.markdown(f"Rule test: **passed**{badge}")
+            else:
+                st.markdown(f"Rule test: **failed**, {tested.fail_reason}")
 
         if verdict == "none" and row.pairs_enough_trades == 0:
             st.markdown(
@@ -89,7 +105,9 @@ def show_strategy(row) -> None:
         mine = yearly[yearly["strategy"] == row.strategy]
         if not mine.empty:
             good_years = int((mine["mean_net"] > 0).sum())
-            st.markdown(f"Made money in **{good_years} of {len(mine)}** years:")
+            st.markdown(
+                f"The average trade made money in **{good_years} of {len(mine)}** years:"
+            )
             st.html(
                 drawings.year_bars(
                     list(zip(mine["year"], mine["mean_net"], strict=True))

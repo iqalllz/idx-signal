@@ -22,6 +22,8 @@ results = data.run(queries.live_vs_backtest)
 counts = data.run(queries.signal_counts)
 held = data.run(queries.held_positions)
 closed = data.run(queries.closed_trades)
+trial_start = data.run(queries.trial_start)
+on_trial = data.run(queries.trial_results)
 
 
 def first_result_due() -> str:
@@ -85,6 +87,52 @@ else:
                 st.markdown(f"{wins}. {row.live_closed} closed trades:")
                 mine = closed[closed["strategy"] == row.strategy]
                 st.html(drawings.dot_strip(mine["net_return"]))
+
+# --- the rules on trial -----------------------------------------------------------
+
+
+def show_trial_rule(row) -> None:
+    """One rule that is followed but never sent: its results so far."""
+    needed = queries.TRIAL_MIN_TRADES
+    with st.container(border=True, gap="xsmall"):
+        st.subheader(rules.name(row.strategy), anchor=False)
+        noun = "signal" if row.signals == 1 else "signals"
+        st.markdown(f"{row.signals} {noun}, {row.held} held, {row.closed} closed")
+        if row.closed < needed:
+            st.markdown(
+                f":orange[**Too early to say:** {row.closed} of {needed} closed]"
+            )
+            st.html(drawings.progress(row.closed, needed))
+            return
+        st.markdown(
+            f"Won {row.win_rate:.0%}."
+            f" Average **{common.pct(row.mean_net, signed=True)}**,"
+            f" per signal day **{common.pct(row.day_mean_net, signed=True)}**."
+            f" IHSG over the same days {common.pct(row.ihsg_mean, signed=True)}"
+        )
+
+
+if trial_start is not None:
+    st.header("Rules on trial, not sent", anchor=False)
+    st.caption(
+        f"Followed since {common.format_data_date(trial_start)} to see whether they"
+        " work on days nobody had seen when they were chosen. They never reach the"
+        " digest. 'Per signal day' counts every evening once, however many stocks it"
+        " named."
+    )
+    trial_rules = on_trial[on_trial["kind"] == "trial"]
+    if trial_rules.empty:
+        st.info("No signal from a rule on trial yet.")
+    for row in trial_rules.itertuples():
+        show_trial_rule(row)
+    if (trial_rules["closed"] >= queries.TRIAL_MIN_TRADES).any():
+        st.markdown("The rules in the digest over the same time:")
+        for row in on_trial[on_trial["kind"] == "live"].itertuples():
+            if row.closed:
+                st.markdown(
+                    f"**{rules.name(row.strategy)}:** won {row.win_rate:.0%} of"
+                    f" {row.closed}, average {common.pct(row.mean_net, signed=True)}"
+                )
 
 # --- what became of the signals -------------------------------------------------
 

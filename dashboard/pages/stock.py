@@ -54,6 +54,8 @@ stats = data.run(queries.pair_stats, ticker)
 trades = data.run(queries.backtest_trades, ticker)
 signals = data.run(queries.live_signals, ticker)
 prices = data.run(queries.prices, ticker, None)
+gate = data.run(queries.rule_gate)
+new_rules = set(gate.loc[gate["on_trial"].fillna(False).astype(bool), "strategy"])
 special = common.is_true(company["is_special_monitoring"])
 
 # --- header ---------------------------------------------------------------------
@@ -201,6 +203,8 @@ def status_label(row) -> str:
         return "Qualified to signal"
     if common.is_true(row.may_signal):
         return "Not qualified: special monitoring board"
+    if row.qualification_reason == "new rule under test":
+        return "Not sent: new rule under test"
     return f"Not qualified: {row.qualification_reason}"
 
 
@@ -242,7 +246,15 @@ def show_record(returns: list, pair) -> None:
             common.is_true(pair.strategy_qualified),
             "The rule makes money over all stocks together",
         )
-        st.caption("Those three decide whether it may signal. Two more worth knowing:")
+        if pair.strategy in new_rules:
+            st.caption(
+                "This is a new rule under test: it sends nothing, whatever this"
+                " stock's record. Two more worth knowing:"
+            )
+        else:
+            st.caption(
+                "Those three decide whether it may signal. Two more worth knowing:"
+            )
         if record.without_best is not None:
             without = common.pct(record.without_best, signed=True)
             check(
