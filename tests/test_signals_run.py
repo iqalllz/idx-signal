@@ -743,8 +743,8 @@ def test_delisted_as_of_keeps_only_stocks_that_had_stopped_trading():
         "FINE": pd.DataFrame({"date": DAYS[:21]}),  # not delisted at all
     }
     delisted = {"GONE", "LIVE", "ABSENT"}
-    assert run_module._delisted_as_of(frames, delisted, DAYS[20]) == {"GONE"}
-    assert run_module._delisted_as_of(frames, delisted, DAYS[25]) == {"GONE", "LIVE"}
+    assert run_module.delisted_as_of(frames, delisted, DAYS[20]) == {"GONE"}
+    assert run_module.delisted_as_of(frames, delisted, DAYS[25]) == {"GONE", "LIVE"}
 
 
 def test_cli_quiet_day_needs_no_telegram_secrets(dev_wh, monkeypatch):
@@ -821,3 +821,15 @@ def test_cli_bad_dashboard_url_is_ignored_with_one_warning(dev_wh, monkeypatch, 
     assert result.exit_code == 0, result.output
     assert "<a href" not in result.output
     assert result.output.count("DASHBOARD_URL ignored: must start with https://") == 1
+
+
+def test_only_an_empty_snapshot_sends_a_quiet_digest(tmp_path):
+    # The first backtest qualified no pair at all.
+    path = tmp_path / "w.duckdb"
+    build_warehouse(path, snapshot=False)
+    with duckdb.connect(str(path)) as con:
+        empty = _snapshot().iloc[0:0]
+        store.write_snapshot(con, empty, "run-1", data_end=DAYS[-2])
+    sender = FakeSender()
+    assert run(path, sender=sender).new_entries == 0
+    assert "No new signals." in "\n".join(sender.calls[0])

@@ -13,7 +13,15 @@ LOAD = date(2026, 12, 4)
 
 # The daily build must skip the backtest models: their source tables only exist
 # after a backtest run, so on a fresh warehouse the build would fail.
-DAILY_BUILD = ["build", "--exclude", "tag:backtest", "--exclude", "tag:signals"]
+DAILY_BUILD = [
+    "build",
+    "--exclude",
+    "tag:backtest",
+    "--exclude",
+    "tag:signals",
+    "--exclude",
+    "tag:trial",
+]
 
 
 @pytest.fixture
@@ -314,4 +322,11 @@ def test_daily_build_excludes_backtest(calls, target):
     assert _run(target).success
     dbt_args = calls.log[-1][1]
     assert dbt_args[:1] == ["build"]
-    assert dbt_args[-4:] == ["--exclude", "tag:backtest", "--exclude", "tag:signals"]
+    assert dbt_args[-6:] == [
+        "--exclude",
+        "tag:backtest",
+        "--exclude",
+        "tag:signals",
+        "--exclude",
+        "tag:trial",
+    ]

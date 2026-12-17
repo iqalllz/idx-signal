@@ -24,6 +24,7 @@ from idx_signal.backtest.strategies import STRATEGIES, Strategy
 from idx_signal.signals import store
 from idx_signal.signals.run import run_signals
 from idx_signal.signals.snapshot import SNAPSHOT_COLUMNS
+from idx_signal.signals.trial import run_trial
 from idx_signal.transform import ensure_packages, run_dbt
 
 
@@ -47,7 +48,16 @@ def warehouse(tmp_path, monkeypatch):
     build_raw_fixture()
     ensure_packages()
     assert run_dbt(
-        ["build", "--exclude", "tag:backtest", "--exclude", "tag:signals"], "dev"
+        [
+            "build",
+            "--exclude",
+            "tag:backtest",
+            "--exclude",
+            "tag:signals",
+            "--exclude",
+            "tag:trial",
+        ],
+        "dev",
     )
     con = duckdb.connect(str(config.warehouse_path()))
     snapshot = pd.DataFrame(
@@ -90,3 +100,19 @@ def test_signal_run_from_marts_to_fct_signal(warehouse, capsys):
         con.close()
     assert n > 0
     assert logged == 0  # --no-send records nothing
+
+
+def test_trial_run_from_marts_to_fct_trial_signal(warehouse):
+    with duckdb.connect(str(warehouse)) as con:
+        snapshot = store.read_snapshots(con)[SNAPSHOT_COLUMNS]
+        store.write_snapshot(con, snapshot, "e2e", trial=True)
+    result = run_trial(
+        lambda: duckdb.connect(str(warehouse)), today=date(2026, 1, 15), target="dev"
+    )
+    assert (result.status, result.days_logged) == ("logged", 5)
+    with duckdb.connect(str(warehouse)) as con:
+        # Eight days are too few for adv20, so no entry passes the liquidity
+        # estimate; the mart exists and is empty (test_signals_mart.py fills it).
+        (n,) = con.execute("SELECT count(*) FROM marts.fct_trial_signal").fetchone()
+        (sent,) = con.execute("SELECT count(*) FROM signals.digests").fetchone()
+    assert n == 0 and sent == 0

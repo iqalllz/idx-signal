@@ -67,7 +67,16 @@ def warehouse_con(tmp_path_factory):
         build_raw_fixture()
         ensure_packages()
         assert run_dbt(
-            ["build", "--exclude", "tag:backtest", "--exclude", "tag:signals"], "dev"
+            [
+                "build",
+                "--exclude",
+                "tag:backtest",
+                "--exclude",
+                "tag:signals",
+                "--exclude",
+                "tag:trial",
+            ],
+            "dev",
         )
         # Same-process connection, like the dbt tests in test_transform.py.
         con = duckdb.connect(str(config.warehouse_path()))

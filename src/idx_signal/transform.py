@@ -10,6 +10,18 @@ from idx_signal import cloud, config
 # <repo>/transform: this file is <repo>/src/idx_signal/transform.py.
 PROJECT_DIR = Path(__file__).resolve().parents[2] / "transform"
 
+# These models read tables that only a later job writes (`idx backtest`, `idx
+# signals`, `idx trial`). On a fresh warehouse the tables do not exist, so every
+# ordinary build leaves the models out; each job builds its own.
+DAILY_EXCLUDES = [
+    "--exclude",
+    "tag:backtest",
+    "--exclude",
+    "tag:signals",
+    "--exclude",
+    "tag:trial",
+]
+
 
 def run_dbt(args: list[str], target: str = "dev") -> bool:
     """Run one dbt command in-process and return True if it succeeded.

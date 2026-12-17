@@ -1,0 +1,16 @@
+version: 2
+
+models:
+  - name: fct_trial_signal
+    description: >
+      One row per entry signal of the rules on trial, which are followed but
+      never sent. Same columns as fct_signal. Built only by `idx trial`
+      (`dbt build --select tag:trial`); every other build skips it.
+    columns:
+      - name: signal_id
+        data_tests: [unique, not_null]
+      - name: status
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [signalled, not_filled, open, exit_signalled, closed]

@@ -38,3 +38,9 @@ models:
       +materialized: table
       +schema: marts
       +tags: ["signals"]
+    # Rules on trial: built only by `idx trial`, after it has written
+    # signals.trial_positions (`dbt build --select tag:trial`).
+    trial:
+      +materialized: table
+      +schema: marts
+      +tags: ["trial"]

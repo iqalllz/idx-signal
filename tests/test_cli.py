@@ -176,6 +176,8 @@ def test_transform_runs_build_and_passes_select(tmp_path, monkeypatch):
             "tag:backtest",
             "--exclude",
             "tag:signals",
+            "--exclude",
+            "tag:trial",
         ],
     ]
     calls.clear()
@@ -186,6 +188,8 @@ def test_transform_runs_build_and_passes_select(tmp_path, monkeypatch):
         "tag:backtest",
         "--exclude",
         "tag:signals",
+        "--exclude",
+        "tag:trial",
     ]
 
 
@@ -246,7 +250,18 @@ def test_transform_cli_target_prod_skips_local_warehouse(monkeypatch):
     result = runner.invoke(cli.app, ["transform", "--target", "prod"])
     assert result.exit_code == 0
     assert calls == [
-        (["build", "--exclude", "tag:backtest", "--exclude", "tag:signals"], "prod")
+        (
+            [
+                "build",
+                "--exclude",
+                "tag:backtest",
+                "--exclude",
+                "tag:signals",
+                "--exclude",
+                "tag:trial",
+            ],
+            "prod",
+        )
     ]
 
 
@@ -332,7 +347,18 @@ def test_cloud_bootstrap_loads_then_builds_prod(monkeypatch):
         ("bootstrap", "FakeCon"),
         ("close",),
         ("deps",),
-        (["build", "--exclude", "tag:backtest", "--exclude", "tag:signals"], "prod"),
+        (
+            [
+                "build",
+                "--exclude",
+                "tag:backtest",
+                "--exclude",
+                "tag:signals",
+                "--exclude",
+                "tag:trial",
+            ],
+            "prod",
+        ),
     ]
 
 

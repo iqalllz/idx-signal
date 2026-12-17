@@ -10,10 +10,19 @@ import pytest
 from dbt_fixtures import build_raw_fixture
 
 from idx_signal import config
-from idx_signal.signals.replay import POSITION_COLUMNS
+from idx_signal.signals import store
+from idx_signal.signals.replay import POSITION_COLUMNS, POSITION_TYPES
 from idx_signal.transform import ensure_packages, run_dbt
 
-DAILY = ["build", "--exclude", "tag:backtest", "--exclude", "tag:signals"]
+DAILY = [
+    "build",
+    "--exclude",
+    "tag:backtest",
+    "--exclude",
+    "tag:signals",
+    "--exclude",
+    "tag:trial",
+]
 
 
 def _positions(rows: list[dict]) -> pd.DataFrame:
@@ -57,12 +66,12 @@ def test_daily_build_passes_without_signals_schema(data_dir):
         con.close()
 
 
-def _write_positions(rows):
+def _write_positions(rows, table="positions"):
     con = duckdb.connect(str(config.warehouse_path()))
     try:
         con.execute("CREATE SCHEMA IF NOT EXISTS signals")
         frame = _positions(rows)  # noqa: F841 - read by DuckDB via the local name
-        con.execute("CREATE OR REPLACE TABLE signals.positions AS SELECT * FROM frame")
+        con.execute(f"CREATE OR REPLACE TABLE signals.{table} AS SELECT * FROM frame")
     finally:
         con.close()
 
@@ -134,3 +143,36 @@ def test_fct_signal_builds_when_positions_is_empty(data_dir):
         assert con.execute("select count(*) from marts.fct_signal").fetchone()[0] == 0
     finally:
         con.close()
+
+
+def test_trial_mart_is_the_live_mart_on_other_positions(data_dir):
+    assert run_dbt(DAILY, "dev")
+    rows = [
+        _row("a", "AAAA", "signalled"),
+        _row(
+            "b",
+            "AAAA",
+            "open",
+            entry_date=pd.Timestamp("2026-01-12").date(),
+            entry_price=103.0,
+            shares=500,
+        ),
+    ]
+    _write_positions(rows)
+    _write_positions(rows, "trial_positions")
+    assert run_dbt(["build", "--select", "tag:signals"], "dev")
+    assert run_dbt(["build", "--select", "tag:trial"], "dev")
+    with duckdb.connect(str(config.warehouse_path())) as con:
+        live = con.execute("SELECT * FROM marts.fct_signal ORDER BY 1").df()
+        trial = con.execute("SELECT * FROM marts.fct_trial_signal ORDER BY 1").df()
+    assert len(trial) == 2 and trial["return_to_date"].notna().sum() == 1
+    pd.testing.assert_frame_equal(trial, live)
+
+
+def test_trial_mart_builds_when_positions_is_empty(data_dir):
+    assert run_dbt(DAILY, "dev")
+    with duckdb.connect(str(config.warehouse_path())) as con:
+        store.write_positions(
+            con, pd.DataFrame(columns=POSITION_COLUMNS), POSITION_TYPES, trial=True
+        )
+    assert run_dbt(["build", "--select", "tag:trial"], "dev")

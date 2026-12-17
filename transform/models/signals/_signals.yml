@@ -12,6 +12,8 @@ sources:
         description: >
           One row per entry signal, replaced in full on every run. Columns are
           POSITION_COLUMNS in src/idx_signal/signals/replay.py.
+      - name: trial_positions
+        description: The same for the rules on trial, written by `idx trial`.
 
 models:
   - name: fct_signal

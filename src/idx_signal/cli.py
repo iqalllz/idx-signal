@@ -43,7 +43,9 @@ from idx_signal.signals.telegram import (
     credentials_from_env,
     send_messages,
 )
-from idx_signal.transform import ensure_packages, run_dbt
+from idx_signal.signals.trial import run_trial
+from idx_signal.signals.trial import summary_line as trial_summary_line
+from idx_signal.transform import DAILY_EXCLUDES, ensure_packages, run_dbt
 from idx_signal.universe import (
     SEEDS_DIR,
     load_daftar_saham,
@@ -226,12 +228,8 @@ def transform(
         typer.echo(f"Cannot install dbt packages (are you offline?): {error}")
         raise typer.Exit(code=1) from None
     try:
-        # tag:backtest / tag:signals models need tables that only a backtest run
-        # / the evening signal step creates, so a plain transform must not build them.
         ok = run_dbt(
-            ["build"]
-            + (["--select", select] if select else [])
-            + ["--exclude", "tag:backtest", "--exclude", "tag:signals"],
+            ["build"] + (["--select", select] if select else []) + DAILY_EXCLUDES,
             target,
         )
     except (RuntimeError, ValueError) as error:  # e.g. token missing, bad name
@@ -330,9 +328,7 @@ def cloud_bootstrap() -> None:
         typer.echo(f"Cannot install dbt packages (are you offline?): {error}")
         raise typer.Exit(code=1) from None
     try:
-        ok = run_dbt(
-            ["build", "--exclude", "tag:backtest", "--exclude", "tag:signals"], "prod"
-        )
+        ok = run_dbt(["build", *DAILY_EXCLUDES], "prod")
     except (RuntimeError, ValueError) as error:
         typer.echo(str(error))
         raise typer.Exit(code=1) from None
@@ -701,6 +697,39 @@ def signals(
         )
         raise typer.Exit(code=1) from None
     _public_line(summary_line(result))
+
+
+@app.command("trial")
+def trial(
+    target: Annotated[
+        str, typer.Option(help="dev (local DuckDB) or prod (MotherDuck).")
+    ] = "dev",
+) -> None:
+    """Follow the rules on trial for every trading day not yet logged.
+
+    Nothing is sent: the record is for the dashboard (see signals/trial.py).
+    """
+    if target not in ("dev", "prod"):
+        raise typer.BadParameter("--target must be dev or prod")
+    try:
+        result = run_trial(
+            lambda: _connect_target(target),
+            today=config.last_evening_jakarta(),
+            target=target,
+        )
+    except SignalsFailed as error:
+        typer.echo(str(error))
+        raise typer.Exit(code=1) from None
+    except typer.Exit:
+        raise  # _connect_target already printed its one line
+    except Exception as error:  # noqa: BLE001 - deliberate: hide any text
+        # As in `idx signals`: the text may hold data values or driver output.
+        typer.echo(
+            f"idx trial failed ({type(error).__name__}); "
+            "details hidden (they may contain data)."
+        )
+        raise typer.Exit(code=1) from None
+    _public_line(trial_summary_line(result))
 
 
 # Telegram rejects longer messages; a reason is a short note, not a log dump.
