@@ -194,6 +194,16 @@ def test_daily_sends_signals_after_pipeline():
     assert _step("Run daily pipeline")["id"] == "pipeline"
 
 
+def test_trial_runs_after_the_digest_with_only_the_motherduck_token():
+    names = [s.get("name") for s in steps(load("daily.yml"), "run")]
+    assert names.index("Track rules on trial") == names.index("Send signals") + 1
+    step = _step("Track rules on trial")
+    assert step["run"] == "uv run idx trial --target prod"
+    assert step["id"] == "trial"
+    assert step["env"] == {"MOTHERDUCK_TOKEN": "${{ secrets.MOTHERDUCK_TOKEN }}"}
+    assert "if" not in step  # only after the digest step succeeded
+
+
 def test_telegram_secrets_only_on_signal_and_alert_steps():
     wf = load("daily.yml")
     assert _step("Send signals")["env"] == {
@@ -216,6 +226,7 @@ def test_alert_step_runs_on_failure_without_motherduck_token():
     assert "uv run idx alert --reason" in alert["run"]
     assert "steps.pipeline.outcome" in str(alert)
     assert "steps.signals.outcome" in str(alert)
+    assert "steps.trial.outcome" in str(alert)
     assert set(alert["env"]) >= {"TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"}
     assert "MOTHERDUCK_TOKEN" not in str(alert)
     assert "TELEGRAM_BOT_TOKEN" in alert["env"]
@@ -231,20 +242,23 @@ def test_daily_keeps_failure_summary_last_and_headers_list_secrets():
     assert "secret   TELEGRAM_CHAT_ID" in text
     assert "docs/setup/telegram.md" in text
     assert "secrets." in text
-    assert text.count("secrets.") == 6  # 1 pipeline + 3 signals + 2 alert
+    assert text.count("secrets.") == 7  # 1 pipeline + 3 signals + 1 trial + 2 alert
 
 
 @pytest.mark.parametrize(
-    ("pipeline", "signals", "reason"),
+    ("pipeline", "signals", "trial", "args"),
     [
-        ("failure", "skipped", "price update or data checks"),
-        ("success", "failure", "signal step"),
-        ("cancelled", "skipped", "job timed out or was cancelled"),
-        ("success", "cancelled", "job timed out or was cancelled"),
-        ("skipped", "skipped", "setup"),
+        ("failure", "skipped", "skipped", "price update or data checks"),
+        ("success", "failure", "skipped", "signal step"),
+        ("cancelled", "skipped", "skipped", "job timed out or was cancelled"),
+        ("success", "cancelled", "skipped", "job timed out or was cancelled"),
+        ("skipped", "skipped", "skipped", "setup"),
+        # The digest is already out: the message must not say it may be missing.
+        ("success", "success", "failure", "trial tracking|--digest-ok"),
+        ("success", "success", "cancelled", "trial tracking|--digest-ok"),
     ],
 )
-def test_alert_reason_follows_step_outcomes(tmp_path, pipeline, signals, reason):
+def test_alert_reason_follows_step_outcomes(tmp_path, pipeline, signals, trial, args):
     # Run the step's script with a fake `uv` that prints its arguments.
     fake_uv = tmp_path / "uv"
     fake_uv.write_text('#!/bin/sh\nprintf "%s|" "$@"\n')
@@ -255,12 +269,13 @@ def test_alert_reason_follows_step_outcomes(tmp_path, pipeline, signals, reason)
             "PATH": f"{tmp_path}:/usr/bin:/bin",
             "PIPELINE_OUTCOME": pipeline,
             "SIGNALS_OUTCOME": signals,
+            "TRIAL_OUTCOME": trial,
         },
         capture_output=True,
         text=True,
         check=True,
     ).stdout
-    assert out == f"run|idx|alert|--reason|{reason}|"
+    assert out == f"run|idx|alert|--reason|{args}|"
 
 
 def test_dashboard_url_variable_only_on_the_signal_step():

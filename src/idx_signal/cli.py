@@ -739,19 +739,29 @@ MAX_ALERT_REASON = 500
 @app.command("alert")
 def alert(
     reason: Annotated[str, typer.Option(help="Which step failed, in a few words.")],
+    digest_ok: Annotated[
+        bool,
+        typer.Option("--digest-ok", help="Say that the signal digest is not affected."),
+    ] = False,
 ) -> None:
     """Tell the Telegram group the daily job failed.
 
     Not "no digest today": the failing step may come after the digest was
     sent (e.g. the dbt build of fct_signal), so the message says only that
-    the digest may be missing or incomplete.
+    the digest may be missing or incomplete. --digest-ok is for a step that
+    only runs once the digest is out (the rules on trial).
 
     Always exits 0: this runs after another step failed, and that step's
     failure (not a Telegram problem here) is what the run must report.
     """
+    digest = (
+        "The signal digest is not affected."
+        if digest_ok
+        else "Today's digest may be missing or incomplete."
+    )
     text = (
         f"⚠️ Daily job failed: {html.escape(reason[:MAX_ALERT_REASON])}. "
-        "Today's digest may be missing or incomplete. See the GitHub run."
+        f"{digest} See the GitHub run."
     )
     try:
         token, chat_id = credentials_from_env()

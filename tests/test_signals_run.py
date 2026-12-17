@@ -644,6 +644,21 @@ def test_alert_sends_escaped_reason(monkeypatch):
     )
 
 
+@responses.activate
+def test_alert_can_say_the_digest_is_not_affected(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", TOKEN)
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "-100")
+    responses.add(responses.POST, URL, json={"ok": True}, status=200)
+    result = runner.invoke(
+        cli.app, ["alert", "--reason", "trial tracking", "--digest-ok"]
+    )
+    assert result.exit_code == 0, result.output
+    assert json.loads(responses.calls[0].request.body)["text"] == (
+        "⚠️ Daily job failed: trial tracking. The signal digest is not affected. "
+        "See the GitHub run."
+    )
+
+
 def test_run_module_default_dbt_builds_the_signals_tag(monkeypatch):
     calls = []
     monkeypatch.setattr(run_module, "ensure_packages", lambda: calls.append("deps"))
