@@ -5,7 +5,7 @@ from datetime import date
 import duckdb
 import pandas as pd
 import pytest
-from test_backtest_store import make_baseline, make_result
+from test_backtest_store import make_baseline, make_gate, make_result
 
 from idx_signal.backtest import store as backtest_store
 from idx_signal.signals import store
@@ -146,7 +146,12 @@ def test_write_positions_replaces_in_full(con):
 
 def test_write_results_before_commit_rolls_back_together(con):
     backtest_store.write_results(
-        con, make_result("AAAA"), make_baseline(), git_commit="old", data_end=D
+        con,
+        make_result("AAAA"),
+        make_baseline(),
+        make_gate(),
+        git_commit="old",
+        data_end=D,
     )
 
     def boom(connection, run_id):
@@ -157,6 +162,7 @@ def test_write_results_before_commit_rolls_back_together(con):
             con,
             make_result("ZZZZ"),
             make_baseline(),
+            make_gate(),
             git_commit="new",
             data_end=D,
             before_commit=boom,
@@ -171,6 +177,7 @@ def test_write_results_before_commit_receives_connection_and_run_id(con):
         con,
         make_result(),
         make_baseline(),
+        make_gate(),
         git_commit="x",
         data_end=D,
         before_commit=lambda connection, rid: seen.append((connection, rid)),

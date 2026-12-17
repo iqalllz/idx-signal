@@ -1,6 +1,6 @@
 """Store a backtest run in the warehouse (schema `backtest`).
 
-Python writes five plain tables; the dbt models in transform/models/backtest
+Python writes six plain tables; the dbt models in transform/models/backtest
 read them and build the finished marts (fct_backtest_trade and
 fct_strategy_performance).
 
@@ -9,7 +9,9 @@ fct_strategy_performance).
     backtest.trades          every out-of-sample trade
     backtest.fold_params     the parameter set chosen per strategy x fold
     backtest.skips           skipped entry signals per strategy x stock x fold
-    backtest.chance_baseline pairs that "qualified" by luck, per strategy x repeat
+    backtest.chance_baseline what luck gives, per strategy x repeat
+    backtest.rule_gate       one row per strategy: does the whole rule pass the
+                             gate (gate.py), and if not, why
 
 Design choices worth knowing:
 - Every run REPLACES the previous run's rows (latest run wins). Re-creating
@@ -24,8 +26,10 @@ Design choices worth knowing:
 - Tables are re-created (CREATE OR REPLACE) on every run, inside the same
   transaction, so a column added in a later version never strands a database
   that still has the old layout.
-- The qualification flags are NOT stored: dbt recomputes them from the trades
-  so the rule is visible in SQL (a test checks it equals walkforward.qualify).
+- The pair qualification flags are NOT stored: dbt recomputes them from the
+  trades so the rule is visible in SQL (a test checks it equals
+  walkforward.qualify). The rule gate IS stored: it needs the random repeats,
+  which only Python can make.
 """
 
 import contextlib
@@ -85,6 +89,24 @@ CHANCE_BASELINE = {
     "strategy": "VARCHAR",
     "repeat": "INTEGER",
     "pairs_qualified": "INTEGER",
+    "mean_net": "DOUBLE",
+    "day_mean_net": "DOUBLE",
+}
+RULE_GATE = {
+    "strategy": "VARCHAR",
+    "on_trial": "BOOLEAN",
+    "trades": "INTEGER",
+    "signal_days": "INTEGER",
+    "win_rate": "DOUBLE",
+    "mean_net": "DOUBLE",
+    "day_mean_net": "DOUBLE",
+    "years_judged": "INTEGER",
+    "years_positive": "INTEGER",
+    "random_high_mean_net": "DOUBLE",
+    "random_high_day_mean_net": "DOUBLE",
+    "busiest_days_share": "DOUBLE",
+    "passes": "BOOLEAN",
+    "fail_reason": "VARCHAR",  # NULL when the rule passes
 }
 RUNS = {
     "run_at": "TIMESTAMP",
@@ -105,6 +127,7 @@ TABLES = {
     "fold_params": FOLD_PARAMS,
     "skips": SKIPS,
     "chance_baseline": CHANCE_BASELINE,
+    "rule_gate": RULE_GATE,
 }
 
 
@@ -142,6 +165,7 @@ def write_results(
     con: duckdb.DuckDBPyConnection,
     result: BacktestResult,
     baseline: pd.DataFrame,
+    gate: pd.DataFrame,
     *,
     git_commit: str,
     data_end: date,
@@ -177,6 +201,7 @@ def write_results(
         "fold_params": result.fold_params,
         "skips": result.skips,
         "chance_baseline": baseline,
+        "rule_gate": gate,
     }
 
     con.execute(f"CREATE SCHEMA IF NOT EXISTS {SCHEMA}")

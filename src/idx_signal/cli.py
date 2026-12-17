@@ -20,6 +20,7 @@ from idx_signal import cloud, config, dashboard_access, warehouse
 from idx_signal.backtest import report
 from idx_signal.backtest.baseline import chance_baseline
 from idx_signal.backtest.data import load_companies, load_ihsg, load_prices
+from idx_signal.backtest.gate import rule_gate
 from idx_signal.backtest.rules import Rules
 from idx_signal.backtest.store import write_results
 from idx_signal.backtest.walkforward import (
@@ -429,6 +430,8 @@ def backtest(
         first_test_year=first_test_year(result.fold_params, data_end.year),
     )
 
+    gate = rule_gate(result.trades, baseline)
+
     # Built before connecting: the snapshot is written in the same
     # transaction as the backtest tables, so both change or neither does.
     snapshot = build_snapshot(result.trades, result.fold_params, companies, data_end)
@@ -444,6 +447,7 @@ def backtest(
             con,
             result,
             baseline,
+            gate,
             git_commit=_git_commit(),
             data_end=data_end,
             before_commit=write_the_snapshot,
@@ -480,6 +484,7 @@ def backtest(
         f"{result.coverage['stocks_tested']} stocks, {n_closed:,} closed OOS trades (+{n_open:,} still open), "
         f"{int(pairs['pair_qualified'].sum())} qualifying pairs "
         f"(chance {chance:.1f} pairs), "
+        f"{int(gate['passes'].sum())} of {len(gate)} rules pass the gate, "
         f"{(time.monotonic() - started) / 60:.1f} min."
     )
     typer.echo(line)

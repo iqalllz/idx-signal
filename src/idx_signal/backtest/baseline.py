@@ -14,7 +14,8 @@ happened:
    time), so every real trade gets a random twin. They then go through the
    real engine and meet the same fill rules: ARA no-fill, liquidity, whole
    lots, no-trade days. Only those rules may drop a random trade.
-3. The same pair test is applied to the random trades.
+3. The same pair test is applied to the random trades, and their two averages
+   (per trade, and per signal day) are kept for the rule gate (gate.py).
 
 This is repeated 20 times with fixed seeds 0..19 (numpy default_rng(seed)),
 so the numbers are reproducible. If the real strategy has about as many
@@ -27,6 +28,7 @@ import numpy as np
 import pandas as pd
 
 from idx_signal.backtest.engine import Trade, simulate
+from idx_signal.backtest.gate import day_mean
 from idx_signal.backtest.rules import Rules
 from idx_signal.backtest.walkforward import as_date, ensure_python_dates, qualify
 
@@ -124,7 +126,10 @@ def chance_baseline(
     data_end: date,
     first_test_year: int,
 ) -> pd.DataFrame:
-    """Pairs qualifying by chance, per strategy and repeat (seed = repeat).
+    """What luck gives, per strategy and repeat (seed = repeat).
+
+    pairs_qualified: pairs passing the pair test. mean_net and day_mean_net:
+    the two averages the rule gate compares with (NaN if no random trade filled).
 
     `first_test_year` is the first numeric fold of the run (see
     walkforward.first_test_year): the window starts on 1 January of it for
@@ -153,20 +158,34 @@ def chance_baseline(
                     {
                         "strategy": strategy,
                         "ticker": ticker,
+                        "entry_signal_date": t.entry_signal_date,
                         "net_return": t.net_return,
                         "exit_reason": t.exit_reason,
                     }
                 )
         random_trades = pd.DataFrame(
-            random_rows, columns=["strategy", "ticker", "net_return", "exit_reason"]
+            random_rows,
+            columns=[
+                "strategy",
+                "ticker",
+                "entry_signal_date",
+                "net_return",
+                "exit_reason",
+            ],
         )
         qualified = qualify(random_trades).groupby("strategy")["pair_qualified"].sum()
         for strategy in strategies:
+            mine = random_trades[random_trades["strategy"] == strategy]
             rows.append(
                 {
                     "strategy": strategy,
                     "repeat": repeat,
                     "pairs_qualified": int(qualified.get(strategy, 0)),
+                    "mean_net": float(mine["net_return"].mean()),
+                    "day_mean_net": day_mean(mine),
                 }
             )
-    return pd.DataFrame(rows, columns=["strategy", "repeat", "pairs_qualified"])
+    return pd.DataFrame(
+        rows,
+        columns=["strategy", "repeat", "pairs_qualified", "mean_net", "day_mean_net"],
+    )

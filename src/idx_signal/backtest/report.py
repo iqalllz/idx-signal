@@ -195,6 +195,59 @@ def _chance_section(con) -> list[str]:
     ]
 
 
+def _gate_section(con) -> list[str]:
+    gate = _query(
+        con, "SELECT * FROM backtest.rule_gate ORDER BY passes DESC, strategy"
+    )
+    rows = [
+        [
+            r.strategy,
+            "yes" if r.passes else "no",
+            "" if r.passes else r.fail_reason,
+            f"{r.years_positive} of {r.years_judged}",
+            r.trades,
+            _pct(r.win_rate),
+            _pct(r.mean_net),
+            _pct(r.random_high_mean_net),
+            _pct(r.day_mean_net),
+            _pct(r.random_high_day_mean_net),
+            _pct(r.busiest_days_share),
+            "yes" if r.on_trial else "no",
+        ]
+        for r in gate.itertuples()
+    ]
+    return [
+        "## Which rules pass the gate",
+        "",
+        (
+            "The gate judges a whole rule, not single stocks. It needs at least 3 "
+            "good years of the last 4, and two averages that are above zero and "
+            "above the best of the random-date repeats: the mean per trade, and the "
+            "day mean, where every signal day counts the same however many stocks "
+            "it named. A rule that passes is tried live without being sent. 'On "
+            "trial' marks the rules that may not send signals at all yet."
+        ),
+        "",
+        *_table(
+            [
+                "Strategy",
+                "Passes",
+                "Why not",
+                "Good years",
+                "Trades",
+                "Win rate",
+                "Mean net",
+                "Best random mean",
+                "Day mean",
+                "Best random day mean",
+                "Trades on the 10 busiest days",
+                "On trial",
+            ],
+            rows,
+        ),
+    ]
+
+
 def _params_section(con, grid_sizes: dict) -> list[str]:
     folds = _query(
         con,
@@ -413,6 +466,7 @@ def build_report(con) -> tuple[str, str]:
     sections = [
         _pooled_section(con),
         _chance_section(con),
+        _gate_section(con),
         _params_section(con, grid_sizes),
         _skips_section(con),
         _coverage_section(con, run),

@@ -407,11 +407,14 @@ def _fake_engine(monkeypatch, calls):
         ),
     )
 
-    def fake_write(con, result, baseline, *, git_commit, data_end, before_commit):
+    def fake_write(con, result, baseline, gate, *, git_commit, data_end, before_commit):
         calls.append(("write", git_commit, data_end))
         return "run-id"
 
     monkeypatch.setattr(cli, "build_snapshot", lambda *args: "snapshot")
+    monkeypatch.setattr(
+        cli, "rule_gate", lambda *args: pd.DataFrame({"passes": [True, False, False]})
+    )
 
     monkeypatch.setattr(cli, "write_results", fake_write)
     monkeypatch.setattr(cli, "ensure_packages", lambda: calls.append(("deps",)))
@@ -441,6 +444,7 @@ def test_backtest_dev_runs_engine_writes_then_builds_dbt(tmp_path, monkeypatch):
     )
     assert "2 qualifying pairs" in line
     assert "chance 1.5 pairs" in line
+    assert "1 of 3 rules pass the gate" in line
     assert "min" in line
 
 
@@ -552,7 +556,7 @@ def test_backtest_report_without_results_is_a_clean_error(tmp_path, monkeypatch)
 
 def test_backtest_report_marts_from_another_run_is_a_clean_error(tmp_path, monkeypatch):
     from test_backtest_report import _marts
-    from test_backtest_store import make_baseline, make_result
+    from test_backtest_store import make_baseline, make_gate, make_result
 
     from idx_signal.backtest.store import write_results
 
@@ -562,6 +566,7 @@ def test_backtest_report_marts_from_another_run_is_a_clean_error(tmp_path, monke
         con,
         make_result(),
         make_baseline(),
+        make_gate(),
         git_commit="abc1234",
         data_end=date(2026, 1, 15),
     )
@@ -576,7 +581,7 @@ def test_backtest_report_marts_from_another_run_is_a_clean_error(tmp_path, monke
 
 def _stored_backtest(tmp_path, monkeypatch):
     """A dev warehouse holding one backtest run and a company table."""
-    from test_backtest_store import make_baseline, make_result
+    from test_backtest_store import make_baseline, make_gate, make_result
 
     from idx_signal.backtest.store import write_results
 
@@ -586,6 +591,7 @@ def _stored_backtest(tmp_path, monkeypatch):
         con,
         make_result(),
         make_baseline(),
+        make_gate(),
         git_commit="abc1234",
         data_end=date(2026, 1, 15),
     )
@@ -620,7 +626,7 @@ def test_backtest_reports_kept_snapshot_without_tickers(tmp_path, monkeypatch):
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     _fake_engine(monkeypatch, [])
 
-    def write_that_runs_the_callback(con, result, baseline, *, before_commit, **kw):
+    def write_that_runs_the_callback(con, *frames, before_commit, **kw):
         before_commit(con, "run-id")
         return "run-id"
 

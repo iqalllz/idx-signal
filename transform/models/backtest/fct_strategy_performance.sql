@@ -14,8 +14,8 @@
 --   * A pair qualifies (pair_qualified) with >= 15 trades and mean net return
 --     > 0 (the dbt var min_pair_trades, kept in step with MIN_PAIR_TRADES); a
 --     strategy qualifies (strategy_qualified) when its mean net return pooled
---     over all its closed trades is > 0. may_signal = both: the one flag
---     phase 5 reads.
+--     over all its closed trades is > 0. may_signal = both, and the rule is
+--     not on trial (backtest.rule_gate): the one flag phase 5 reads.
 --   * run_id says which backtest run the rows came from; the report refuses
 --     to mix marts and backtest.* tables of different runs.
 
@@ -241,5 +241,14 @@ left join {{ ref('dim_company') }} as company
 
 select
     *,
-    pair_qualified and strategy_qualified as may_signal
+    pair_qualified
+        and strategy_qualified
+        and not coalesce(
+            (
+                select bool_or(g.on_trial)
+                from {{ source('backtest', 'rule_gate') }} as g
+                where g.strategy = performance.strategy
+            ),
+            false
+        ) as may_signal
 from performance

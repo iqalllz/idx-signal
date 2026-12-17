@@ -21,6 +21,7 @@ from idx_signal import config
 from idx_signal.backtest import report
 from idx_signal.backtest.baseline import chance_baseline
 from idx_signal.backtest.data import load_companies, load_ihsg, load_prices
+from idx_signal.backtest.gate import rule_gate
 from idx_signal.backtest.rules import Rules
 from idx_signal.backtest.store import write_results
 from idx_signal.backtest.strategies.base import Strategy
@@ -96,7 +97,11 @@ def test_pipeline_from_marts_to_report(warehouse_con):
         data_end=data_end,
         first_test_year=first_test_year(result.fold_params, data_end.year),
     )
-    run_id = write_results(con, result, baseline, git_commit="e2e", data_end=data_end)
+    gate = rule_gate(result.trades, baseline, {"every_n": EveryN})
+    assert gate["trades"].item() > 0 and baseline["mean_net"].notna().all()
+    run_id = write_results(
+        con, result, baseline, gate, git_commit="e2e", data_end=data_end
+    )
     assert run_dbt(["build", "--select", "tag:backtest"], "dev")
 
     # The marts hold this run's rows, trade for trade.

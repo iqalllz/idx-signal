@@ -4,7 +4,7 @@ from datetime import date
 
 import duckdb
 import pytest
-from test_backtest_store import make_baseline, make_result
+from test_backtest_store import make_baseline, make_gate, make_result
 
 from idx_signal.backtest import report, store
 
@@ -57,6 +57,7 @@ def con():
         connection,
         make_result(),
         make_baseline(),
+        make_gate(),
         git_commit="abc1234",
         data_end=date(2026, 1, 15),
     )
@@ -102,6 +103,14 @@ def test_report_has_the_required_sections(con):
     assert "| 4.0 | 2 |" in chance_row
     # Parameters chosen per fold: this fold had no eligible set.
     assert "no eligible set" in text
+
+
+def test_report_says_which_rules_pass_the_gate(con):
+    _, text = report.build_report(con)
+    section = text.split("## Which rules pass the gate")[1].split("\n## ")[0]
+    row = _row(section, "| ma_cross |")
+    assert "| no | only 0 test years have 30 trades, needs 3 | 0 of 0 | 1 |" in row
+    assert "n/a" in row  # no random mean to compare with
 
 
 def test_report_lists_at_most_ten_pairs(con):
