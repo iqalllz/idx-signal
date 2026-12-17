@@ -30,6 +30,7 @@ import pandas as pd
 from idx_signal.backtest.engine import Trade, simulate
 from idx_signal.backtest.gate import day_mean
 from idx_signal.backtest.rules import Rules
+from idx_signal.backtest.strategies import STRATEGIES
 from idx_signal.backtest.walkforward import as_date, ensure_python_dates, qualify
 
 
@@ -117,6 +118,17 @@ def simulate_random(
     return trades
 
 
+def _draw_order(strategy: str) -> tuple[bool, str]:
+    """Sort key: rules on trial last, then by name.
+
+    All rules of a repeat share one random generator, so a rule drawn earlier
+    changes the numbers of every rule after it. With trial rules last, trying one
+    out leaves the luck of the rules that are live exactly as it was.
+    """
+    cls = STRATEGIES.get(strategy)
+    return (cls is not None and cls.on_trial, strategy)
+
+
 def chance_baseline(
     trades: pd.DataFrame,
     prices: dict[str, pd.DataFrame],
@@ -139,11 +151,14 @@ def chance_baseline(
     prices = ensure_python_dates(prices)
     closed = trades[trades["exit_reason"] != "open_at_end"]
     window_start = date(first_test_year, 1, 1)
-    strategies = sorted(trades["strategy"].unique())
+    strategies = sorted(trades["strategy"].unique(), key=_draw_order)
     # Fixed order (strategy, ticker, holdings) so a seed always draws the same.
     pairs = sorted(
-        (strategy, ticker, sorted(group["holding_days"]))
-        for (strategy, ticker), group in closed.groupby(["strategy", "ticker"])
+        (
+            (strategy, ticker, sorted(group["holding_days"]))
+            for (strategy, ticker), group in closed.groupby(["strategy", "ticker"])
+        ),
+        key=lambda pair: (_draw_order(pair[0]), *pair[1:]),
     )
 
     rows = []
@@ -173,9 +188,11 @@ def chance_baseline(
                 "exit_reason",
             ],
         )
+        # Like qualify: a trade still open at the end has no real result.
+        finished = random_trades[random_trades["exit_reason"] != "open_at_end"]
         qualified = qualify(random_trades).groupby("strategy")["pair_qualified"].sum()
         for strategy in strategies:
-            mine = random_trades[random_trades["strategy"] == strategy]
+            mine = finished[finished["strategy"] == strategy]
             rows.append(
                 {
                     "strategy": strategy,

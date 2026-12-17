@@ -196,6 +196,17 @@ def _chance_section(con) -> list[str]:
 
 
 def _gate_section(con) -> list[str]:
+    (stored,) = con.execute(
+        "SELECT count(*) FROM information_schema.tables"
+        " WHERE table_catalog = current_database()"
+        " AND table_schema = 'backtest' AND table_name = 'rule_gate'"
+    ).fetchone()
+    if not stored:  # a backtest from before the gate existed
+        return [
+            "## Which rules pass the gate",
+            "",
+            "Not judged yet: run `idx backtest` again.",
+        ]
     gate = _query(
         con, "SELECT * FROM backtest.rule_gate ORDER BY passes DESC, strategy"
     )

@@ -2,6 +2,7 @@
 
 from datetime import date
 from itertools import pairwise
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -257,3 +258,57 @@ def test_baseline_window_starts_at_the_first_test_year_for_every_strategy(
         trades, prices, rules, repeats=1, data_end=DATA_END, first_test_year=2023
     )
     assert seen == [date(2023, 1, 1)]
+
+
+def test_a_rule_on_trial_does_not_change_the_old_rules_luck(rules):
+    """All rules of a repeat share one random generator, so order matters.
+
+    rsi_weak_market sorts before volume_spike; drawing it first would move the
+    published luck range of volume_spike although its trades are the same.
+    """
+    rng = np.random.default_rng(1)
+    frame = rising_stock()
+    noise = np.exp(np.cumsum(rng.normal(0, 0.02, len(frame))))
+    for column in ("open_traded", "adj_open", "close_traded", "adj_close"):
+        frame[column] *= noise
+    old = pd.concat(
+        [
+            oos_trades("ma_cross", "AAAA", 16, 5),
+            oos_trades("volume_spike", "AAAA", 16, 5),
+        ]
+    )
+    new = pd.concat([old, oos_trades("rsi_weak_market", "AAAA", 16, 5)])
+    kwargs = {"repeats": 3, "data_end": DATA_END, "first_test_year": 2023}
+    alone = chance_baseline(old, {"AAAA": frame}, rules, **kwargs)
+    together = chance_baseline(new, {"AAAA": frame}, rules, **kwargs)
+    assert set(together["strategy"]) == {"ma_cross", "volume_spike", "rsi_weak_market"}
+    pd.testing.assert_frame_equal(
+        alone,
+        together[together["strategy"] != "rsi_weak_market"].reset_index(drop=True),
+    )
+
+
+def test_baseline_averages_leave_out_trades_still_open(rules, monkeypatch):
+    frame = rising_stock()
+    last = len(frame) - 1
+    # The second trade is still open on the last day: no real result.
+    monkeypatch.setattr(
+        "idx_signal.backtest.baseline.simulate_random",
+        lambda *args, **kwargs: [
+            SimpleNamespace(entry_signal_date=d, net_return=r, exit_reason=reason)
+            for d, r, reason in (
+                (frame["date"][last - 9], 0.01, "signal"),
+                (frame["date"][last - 1], 0.50, "open_at_end"),
+            )
+        ],
+    )
+    out = chance_baseline(
+        oos_trades("s", "AAAA", 2, 2),
+        {"AAAA": frame},
+        rules,
+        repeats=1,
+        data_end=DATA_END,
+        first_test_year=2023,
+    )
+    assert out["mean_net"].item() == pytest.approx(0.01)
+    assert out["day_mean_net"].item() == pytest.approx(0.01)

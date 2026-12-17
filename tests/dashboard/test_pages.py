@@ -870,6 +870,19 @@ def test_live_trial_without_a_closed_live_trade_has_no_empty_list(
     assert "The rules in the digest over the same time" not in page
 
 
+def test_live_trial_says_when_a_rule_also_sends_signals(trial_db, monkeypatch):
+    # donchian is an old rule that passes the gate: followed here, and its
+    # qualified stocks still go into the digest.
+    with duckdb.connect(str(trial_db)) as con:
+        con.execute(
+            "INSERT INTO marts.fct_trial_signal (strategy, ticker, signal_date,"
+            " status) VALUES ('donchian', 'AAAA', '2026-12-04', 'signalled')"
+        )
+    page = texts(open_page(trial_db, monkeypatch, "live"))
+    assert "They never reach the digest" not in page
+    assert page.count("An older rule: the digest still sends it") == 1
+
+
 def test_live_trial_without_a_signal_yet(trial_db, monkeypatch):
     with duckdb.connect(str(trial_db)) as con:
         con.execute("DELETE FROM marts.fct_trial_signal")

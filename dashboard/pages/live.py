@@ -24,6 +24,9 @@ held = data.run(queries.held_positions)
 closed = data.run(queries.closed_trades)
 trial_start = data.run(queries.trial_start)
 on_trial = data.run(queries.trial_results)
+gate = data.run(queries.rule_gate)
+# Old rules that pass the gate are followed too, and still send their signals.
+old_rules = set(gate.loc[~gate["on_trial"].fillna(True).astype(bool), "strategy"])
 
 
 def first_result_due() -> str:
@@ -96,6 +99,11 @@ def show_trial_rule(row) -> None:
     needed = queries.TRIAL_MIN_TRADES
     with st.container(border=True, gap="xsmall"):
         st.subheader(rules.name(row.strategy), anchor=False)
+        if row.strategy in old_rules:
+            st.caption(
+                "An older rule: the digest still sends it, for the stocks that"
+                " qualified. Here it is followed on every stock."
+            )
         noun = "signal" if row.signals == 1 else "signals"
         st.markdown(f"{row.signals} {noun}, {row.held} held, {row.closed} closed")
         if row.closed < needed:
@@ -116,8 +124,8 @@ if trial_start is not None:
     st.header("Rules on trial, not sent", anchor=False)
     st.caption(
         f"Followed since {common.format_data_date(trial_start)} to see whether they"
-        " work on days nobody had seen when they were chosen. They never reach the"
-        " digest. 'Per signal day' counts every evening once, however many stocks it"
+        " work on days nobody had seen when they were chosen. Nothing here is sent."
+        " 'Per signal day' counts every evening once, however many stocks it"
         " named."
     )
     trial_rules = on_trial[on_trial["kind"] == "trial"]

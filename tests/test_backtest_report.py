@@ -150,3 +150,11 @@ def test_report_shows_the_may_signal_count(con):
     _, text = report.build_report(con)
     # 12 qualifying pairs, all of them may signal.
     assert "| ma_cross | yes | 12 | 12 | 12 |" in text
+
+
+def test_report_of_a_backtest_from_before_the_gate_still_works(con):
+    con.execute("DROP TABLE backtest.rule_gate")
+    _, text = report.build_report(con)
+    section = text.split("## Which rules pass the gate")[1].split("\n## ")[0]
+    assert "Not judged yet: run `idx backtest` again." in section
+    assert "Pooled out-of-sample results" in text
