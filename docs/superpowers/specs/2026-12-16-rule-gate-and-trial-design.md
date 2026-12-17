@@ -2,7 +2,7 @@
 
 Date: 2026-12-16. Builds on `2026-12-08-phase-4-backtest-design.md` and
 `2026-12-08-phase-5a-signals-design.md`; where this document is silent, those
-rule. Status: waiting for the owner's approval.
+rule. Status: approved by the owner on 2026-12-17.
 
 ## Intent
 
