@@ -75,28 +75,55 @@ On closed out-of-sample trades, a rule passes when:
 1. at least 3 of the last 4 test years are good. Good = mean **and** day mean above
    zero, with at least 30 trades in that year;
 2. both averages over all years are above zero;
-3. both beat the best of 20 repeats with random dates.
+3. both beat 99% of 1,000 runs in which the same trades fall on random dates.
 
-| Rule | Trades | Won | Mean | Best random | Day mean | Best random | Good years | Passes |
-|---|---|---|---|---|---|---|---|---|
-| `rsi_weak_market` | 672 | 60.0% | +5.7% | +1.6% | +2.3% | +1.8% | 4 of 4 | **yes** |
-| `rsi_reversion` | 943 | 57.1% | +3.7% | +1.4% | +0.5% | +1.4% | 2 of 4 | no |
-| `donchian` | 4,683 | 41.4% | +3.1% | +2.2% | +2.0% | +1.9% | 2 of 4 | no |
-| `volume_spike_calm` | 9,113 | 41.5% | +2.0% | +1.0% | +1.0% | +1.1% | 2 of 4 | no |
-| `ma_cross` | 2,999 | 39.7% | +1.8% | +1.5% | +2.0% | +1.6% | 2 of 4 | no |
-| `bollinger` | 3,477 | 54.1% | +0.8% | +0.6% | -0.3% | +0.9% | 2 of 4 | no |
-| `volume_spike` | 12,276 | 38.9% | +0.6% | +0.8% | -0.2% | +0.8% | 1 of 4 | no |
+| Rule | Trades | Won | Mean | Day mean | Good years | Verdict |
+|---|---|---|---|---|---|---|
+| `rsi_weak_market` | 672 | 60.0% | +5.7% | +2.3% | 4 of 4 | **passes** |
+| `rsi_reversion` | 943 | 57.1% | +3.7% | +0.5% | 2 of 4 | too few good years |
+| `donchian` | 4,683 | 41.4% | +3.1% | +2.0% | 2 of 4 | too few good years |
+| `volume_spike_calm` | 9,113 | 41.5% | +2.0% | +1.0% | 2 of 4 | too few good years |
+| `ma_cross` | 2,999 | 39.7% | +1.8% | +2.0% | 2 of 4 | too few good years |
+| `bollinger` | 3,477 | 54.1% | +0.8% | -0.3% | 2 of 4 | too few good years |
+| `volume_spike` | 12,276 | 38.9% | +0.6% | -0.2% | 1 of 4 | too few good years |
+
+Random dates for `rsi_weak_market`: 99% of the runs stay below +1.82% per trade
+and +2.14% per day. The rule's +5.73% clears the first easily; its +2.26% clears the
+second by a hair, so one weak month could turn the verdict. The runs are made only for a
+rule that meets 1 and 2, since they cannot save one that does not.
 
 How to read this honestly:
 
 - **The 10% filter helped, but not enough.** It lifted the win rate from 38.9% to
   41.5%. A better version of a weak rule can still be a weak rule.
-- **`rsi_weak_market` is promising, not proven.** Per day it beats the best random
-  repeat by only half a percentage point. 37% of its trades fall on 10 days.
+- **`rsi_weak_market` is promising, not proven.** Per day it clears the bar
+  narrowly, and 37% of its trades fall on 10 days.
   Resampling whole months gives a 95% range for the day mean of about -1.6% to
   +6.2%, and zero is inside it.
+- **I changed the luck test once, after this rule failed it.** See the next section.
 - **We chose the filters after seeing these years.** About 40 combinations were
   tried. Walk-forward protects the *settings* from hindsight, not the *idea*.
+
+## The test that was itself a matter of luck
+
+The first version said: be better than the best of **20** random runs. It worked,
+until a review found that all rules shared one stream of random numbers, so adding a
+rule changed the luck of the others. Fixing that changed no trade at all, yet
+`rsi_weak_market` went from pass to fail: one of its 20 new runs happened to be very
+lucky.
+
+That shows the yardstick was bad, not the rule. The *best* of a few random numbers
+jumps around. With 2,000 runs, only 0.55% reached the rule's day mean, but any set of
+20 had about a 1 in 10 chance of holding one of those. So the same rule would pass
+nine times and fail the tenth, for no reason.
+
+Now it takes 1,000 runs and asks for more than 99% of them. That is steadier (another
+1,000 runs would fail this rule about 1 time in 40, not 1 in 10), and on average
+stricter: the best of 20 is roughly a 95% bar.
+
+The honest part: the change was made **after** seeing a rule fail, and it helped that
+rule. You approved it knowing that. It is written in the design, and it is one more
+reason why only the trial can settle the question.
 
 ## Why a trial, and why silent
 
@@ -169,7 +196,7 @@ holds it, so live and trial returns are always computed the same way.
 ## Try it
 
 ```
-uv run idx backtest --target dev          # about 3 minutes; ends with "1 of 7 rules pass the gate"
+uv run idx backtest --target dev          # about 5 minutes; ends with "1 of 7 rules pass the gate"
 uv run idx backtest-report --target dev   # see "Which rules pass the gate"
 uv run idx trial --target dev             # follows the passing rules, sends nothing
 ```
@@ -186,23 +213,29 @@ I do not know yet, and I built the system to find out. Settings are chosen
 walk-forward, but I picked the filters after seeing all the years. So the rule runs
 on new days in silence, and the criteria to promote it were written down first.
 
-**2. Why not simply raise the win rate?**
+**2. You changed the acceptance test after a rule failed it. Is that not cheating?**
+It would be if I had lowered the bar. I showed that the old bar gave a different answer
+about one time in ten on identical trades, then replaced it with one that is steadier
+and stricter on average. I also wrote down that the change helped the rule, and
+passing earns only a silent trial, not a place in the digest.
+
+**3. Why not simply raise the win rate?**
 Because it is easy and can cost money. Selling `volume_spike` trades at +10% raised
 the win rate of 2025-26 from 41% to 49% and cut the average profit from 2.2% to 0.7%.
 It sells the winners early and keeps the losers. What counts is the average result,
 and whether it holds in most years.
 
-**3. What is the day mean, and why does it matter?**
+**4. What is the day mean, and why does it matter?**
 It averages each signal day first, then the days. Signals come in bursts, and trades
 on one day are not independent: they share the same market. Counting 55 trades of one
 crash day as 55 pieces of evidence overstates both the profit and the certainty.
 
-**4. How do you make sure an experiment cannot leak into production?**
+**5. How do you make sure an experiment cannot leak into production?**
 Four layers: a flag on the class that the live snapshot filters on, separate tables,
 no Telegram secret on that workflow step, and a test that the module imports nothing
 that can send. A test also compares the live output with and without a trial running.
 
-**5. What would make you drop `rsi_weak_market`?**
+**6. What would make you drop `rsi_weak_market`?**
 Failing the gate in a later month, which stops new trial entries by itself, or a trial
 with a day mean at or below zero after enough signal days. I would not change the rule
 and keep the same trial: a changed rule starts a new one.

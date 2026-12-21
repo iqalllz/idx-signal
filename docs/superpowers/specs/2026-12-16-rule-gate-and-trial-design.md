@@ -2,7 +2,8 @@
 
 Date: 2026-12-16. Builds on `2026-12-08-phase-4-backtest-design.md` and
 `2026-12-08-phase-5a-signals-design.md`; where this document is silent, those
-rule. Status: approved by the owner on 2026-12-17.
+rule. Status: approved by the owner on 2026-12-17; the luck test in the gate was
+changed with the owner's approval on 2026-12-21 (see "The gate").
 
 ## Intent
 
@@ -44,7 +45,8 @@ same money over each day's signals.
 | `volume_spike` | 12,332 | 38.9% | +0.6% | -0.2% | 1 of 4 | no |
 
 \* Both the mean and the day mean above zero in that year.
-\** Both the mean and the day mean above all 20 random-date repeats.
+\** Both the mean and the day mean above all 20 random-date repeats, the test
+planned at first.
 
 What this does **not** show:
 
@@ -144,10 +146,20 @@ A rule passes when all of these hold, on closed out-of-sample trades:
    above zero. A year counts with at least 30 closed trades; the running year
    counts too.
 2. Mean and day mean over all years are both above zero.
-3. Both are above the **highest** of the 20 random-date repeats.
+3. Both are above what **99% of 1,000 random-date runs** reach.
 
-The random repeats already exist (`baseline.py`); they now also keep each
-repeat's mean and day mean. Result: a new table `backtest.rule_gate`, one row per
+**Changed on 2026-12-21, after a rule had failed.** Condition 3 first said "above
+the highest of 20 repeats". During the build, a harmless change in the order of the
+random draws turned `rsi_weak_market` from pass to fail with identical trades: the
+best of 20 is itself a matter of luck. Measured on 2,000 runs, 0.55% reach the
+rule's day mean, and a set of 20 would fail it about one time in ten. 1,000 runs
+and a fixed 99% are steadier (about one time in 40) and stricter on average. The
+rule passes narrowly: day mean +2.26% against a bar of +2.14%. The change was
+made knowing which rule it helps, so it is one more reason for the trial.
+
+The runs are made only for a rule that meets 1 and 2, because they take minutes for
+a rule that trades a lot. Each rule has its own random numbers, so adding a rule
+cannot change another one's verdict. Result: a new table `backtest.rule_gate`, one row per
 rule, with every number above, `passes`, and the first failed condition in
 words. It is computed in Python only, because the random part cannot be done in
 SQL. With today's data only `rsi_weak_market` passes.
