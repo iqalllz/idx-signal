@@ -17,9 +17,7 @@ sources:
       - name: skips
         description: Skipped entry signals per strategy, stock and fold.
       - name: chance_baseline
-        description: >
-          What luck gives per strategy and repeat: pairs that qualified, and the
-          mean and day mean of the random trades.
+        description: Pairs that qualified by chance per strategy and repeat.
       - name: rule_gate
         description: >
           One row per strategy: whether the whole rule passes the gate, with the

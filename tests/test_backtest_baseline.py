@@ -10,6 +10,7 @@ import pytest
 
 from idx_signal.backtest.baseline import (
     chance_baseline,
+    random_averages,
     random_entries,
     simulate_random,
 )
@@ -142,67 +143,12 @@ def test_baseline_qualifies_profitable_liquid_pair(rules):
     out = chance_baseline(
         trades, prices, rules, repeats=3, data_end=DATA_END, first_test_year=2023
     )
-    assert list(out.columns) == [
-        "strategy",
-        "repeat",
-        "pairs_qualified",
-        "mean_net",
-        "day_mean_net",
-    ]
+    assert list(out.columns) == ["strategy", "repeat", "pairs_qualified"]
     # UP: every random trade makes money and fills. THIN: every buy is skipped
     # for liquidity, so luck cannot rescue it.
-    assert out[["strategy", "repeat", "pairs_qualified"]].to_dict("records") == [
+    assert out.to_dict("records") == [
         {"strategy": "s", "repeat": r, "pairs_qualified": 1} for r in range(3)
     ]
-
-
-def test_baseline_keeps_the_mean_and_the_day_mean(rules):
-    # Two stocks with the same steady rise: every 5-day trade returns the same,
-    # whatever its date, so both averages equal that one number.
-    prices = {"UP": rising_stock(), "UP2": rising_stock()}
-    trades = pd.concat([oos_trades("s", t, 20, 5) for t in prices])
-    out = chance_baseline(
-        trades, prices, rules, repeats=2, data_end=DATA_END, first_test_year=2023
-    )
-    expected = GROWTH**5 * (1 - 0.0025) / (1 + 0.0015) - 1  # sell and buy fees
-    assert out["mean_net"].tolist() == pytest.approx([expected] * 2, abs=1e-4)
-    assert out["day_mean_net"].tolist() == pytest.approx([expected] * 2, abs=1e-4)
-
-
-def test_baseline_day_mean_weighs_days_not_trades(rules, monkeypatch):
-    # Forced dates: both stocks trade on the same day and gain; AAAA trades once
-    # more, alone, and loses.
-    frames = {"AAAA": rising_stock(), "BBBB": rising_stock()}
-    fall = frames["AAAA"]
-    row = list(fall["date"]).index(date(2023, 6, 1))
-    for column in ("open_traded", "adj_open", "close_traded", "adj_close"):
-        fall.loc[row + 20 :, column] *= 0.9  # a 10% drop inside the second trade
-    draws = {"AAAA": [(row, 5), (row + 18, 5)], "BBBB": [(row, 5)]}
-    monkeypatch.setattr(
-        "idx_signal.backtest.baseline.random_entries",
-        lambda frame, *args: draws["AAAA" if frame is fall else "BBBB"],
-    )
-    trades = pd.concat([oos_trades("s", "AAAA", 2, 5), oos_trades("s", "BBBB", 1, 5)])
-    out = chance_baseline(
-        trades, frames, rules, repeats=1, data_end=DATA_END, first_test_year=2023
-    ).iloc[0]
-    fees = (1 - 0.0025) / (1 + 0.0015)
-    up = GROWTH**5 * fees - 1
-    down = 0.9 * GROWTH**5 * fees - 1
-    assert out["mean_net"] == pytest.approx((2 * up + down) / 3, abs=1e-4)
-    assert out["day_mean_net"] == pytest.approx((up + down) / 2, abs=1e-4)
-
-
-def test_baseline_without_a_filled_trade_has_no_averages(rules):
-    out = chance_baseline(
-        oos_trades("s", "THIN", 20, 2),
-        {"THIN": rising_stock(adv20=1e6)},
-        rules,
-        repeats=1,
-        data_end=DATA_END,
-        first_test_year=2023,
-    )
-    assert out[["mean_net", "day_mean_net"]].isna().all(axis=None)
 
 
 def test_baseline_excludes_open_at_end(rules):
@@ -288,10 +234,67 @@ def test_a_rule_on_trial_does_not_change_the_old_rules_luck(rules):
     )
 
 
-def test_baseline_averages_leave_out_trades_still_open(rules, monkeypatch):
+# --- random_averages: the runs behind the rule gate ------------------------------
+
+KW = {"data_end": DATA_END, "first_test_year": 2023}
+FEES = (1 - 0.0025) / (1 + 0.0015)  # sell and buy
+
+
+def noisy_stock(seed):
+    frame = rising_stock()
+    noise = np.random.default_rng(seed).normal(0, 0.02, len(frame))
+    for column in ("open_traded", "adj_open", "close_traded", "adj_close"):
+        frame[column] *= np.exp(np.cumsum(noise))
+    return frame
+
+
+def test_random_averages_of_a_steady_stock_are_its_steady_return(rules):
+    # Every 5-day trade returns the same whatever its date, so both averages do.
+    prices = {"UP": rising_stock(), "UP2": rising_stock()}
+    trades = pd.concat([oos_trades("s", t, 20, 5) for t in prices])
+    out = random_averages(trades, prices, rules, "s", repeats=3, **KW)
+    assert list(out.columns) == ["mean_net", "day_mean_net"] and len(out) == 3
+    expected = GROWTH**5 * FEES - 1
+    assert out["mean_net"].tolist() == pytest.approx([expected] * 3, abs=1e-4)
+    assert out["day_mean_net"].tolist() == pytest.approx([expected] * 3, abs=1e-4)
+
+
+def test_random_averages_day_mean_weighs_days_not_trades(rules, monkeypatch):
+    # Forced dates: both stocks trade on the same day and gain; AAAA trades once
+    # more, alone, and loses.
+    frames = {"AAAA": rising_stock(), "BBBB": rising_stock()}
+    fall = frames["AAAA"]
+    row = list(fall["date"]).index(date(2023, 6, 1))
+    for column in ("open_traded", "adj_open", "close_traded", "adj_close"):
+        fall.loc[row + 20 :, column] *= 0.9  # a 10% drop inside the second trade
+    draws = {"AAAA": [(row, 5), (row + 18, 5)], "BBBB": [(row, 5)]}
+    monkeypatch.setattr(
+        "idx_signal.backtest.baseline.random_entries",
+        lambda frame, *args: draws["AAAA" if frame is fall else "BBBB"],
+    )
+    trades = pd.concat([oos_trades("s", "AAAA", 2, 5), oos_trades("s", "BBBB", 1, 5)])
+    out = random_averages(trades, frames, rules, "s", repeats=1, **KW).iloc[0]
+    up = GROWTH**5 * FEES - 1
+    down = 0.9 * GROWTH**5 * FEES - 1
+    assert out["mean_net"] == pytest.approx((2 * up + down) / 3, abs=1e-4)
+    assert out["day_mean_net"] == pytest.approx((up + down) / 2, abs=1e-4)
+
+
+def test_random_averages_do_not_depend_on_the_other_rules(rules):
+    prices = {"AAAA": noisy_stock(1), "BBBB": noisy_stock(2)}
+    mine = pd.concat([oos_trades("s", t, 16, 5) for t in prices])
+    others = pd.concat([oos_trades(s, "AAAA", 16, 3) for s in ("a", "z")])
+    alone = random_averages(mine, prices, rules, "s", repeats=4, **KW)
+    among = random_averages(
+        pd.concat([others, mine]), prices, rules, "s", repeats=4, **KW
+    )
+    pd.testing.assert_frame_equal(alone, among)
+    assert alone["mean_net"].nunique() == 4  # every run draws its own dates
+
+
+def test_random_averages_leave_out_trades_still_open(rules, monkeypatch):
     frame = rising_stock()
     last = len(frame) - 1
-    # The second trade is still open on the last day: no real result.
     monkeypatch.setattr(
         "idx_signal.backtest.baseline.simulate_random",
         lambda *args, **kwargs: [
@@ -302,13 +305,18 @@ def test_baseline_averages_leave_out_trades_still_open(rules, monkeypatch):
             )
         ],
     )
-    out = chance_baseline(
-        oos_trades("s", "AAAA", 2, 2),
-        {"AAAA": frame},
-        rules,
-        repeats=1,
-        data_end=DATA_END,
-        first_test_year=2023,
+    trades = pd.concat(
+        [
+            oos_trades("s", "AAAA", 2, 2),
+            oos_trades("s", "GONE", 1, 2, reason="open_at_end"),  # never drawn
+        ]
     )
-    assert out["mean_net"].item() == pytest.approx(0.01)
-    assert out["day_mean_net"].item() == pytest.approx(0.01)
+    out = random_averages(trades, {"AAAA": frame}, rules, "s", repeats=1, **KW)
+    assert out.iloc[0].tolist() == pytest.approx([0.01, 0.01])
+
+
+def test_random_averages_without_a_filled_trade_are_missing(rules):
+    prices = {"THIN": rising_stock(adv20=1e6)}
+    trades = oos_trades("s", "THIN", 20, 2)
+    out = random_averages(trades, prices, rules, "s", repeats=2, **KW)
+    assert len(out) == 2 and out.isna().all(axis=None)

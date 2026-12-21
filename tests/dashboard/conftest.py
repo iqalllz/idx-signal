@@ -186,8 +186,8 @@ TRIAL = [
     """CREATE TABLE backtest.rule_gate (
         run_id VARCHAR, strategy VARCHAR, on_trial BOOLEAN, trades INTEGER,
         signal_days INTEGER, win_rate DOUBLE, mean_net DOUBLE, day_mean_net DOUBLE,
-        years_judged INTEGER, years_positive INTEGER, random_high_mean_net DOUBLE,
-        random_high_day_mean_net DOUBLE, busiest_days_share DOUBLE, passes BOOLEAN,
+        years_judged INTEGER, years_positive INTEGER, random_p99_mean_net DOUBLE,
+        random_p99_day_mean_net DOUBLE, busiest_days_share DOUBLE, passes BOOLEAN,
         fail_reason VARCHAR)""",
     """INSERT INTO backtest.rule_gate
         (run_id, strategy, on_trial, passes, fail_reason) VALUES
@@ -195,7 +195,7 @@ TRIAL = [
         ('r2', 'ma_cross', false, false, 'good in 2 of 4 years, needs 3'),
         ('r2', 'donchian', false, true, NULL),
         ('r2', 'rsi_weak_market', true, true, NULL),
-        ('r2', 'volume_spike_calm', true, false, 'not better than random dates')""",
+        ('r2', 'volume_spike_calm', true, false, 'not better than 99% of random-date runs')""",
     # Both new rules on AAAA: one with a record good enough to signal.
     """INSERT INTO marts.fct_strategy_performance
         (run_id, strategy, ticker, trades, win_rate, mean_net, pair_qualified,

@@ -77,8 +77,6 @@ def make_baseline() -> pd.DataFrame:
             "strategy": ["ma_cross"] * 2,
             "repeat": [0, 1],
             "pairs_qualified": [3, 5],
-            "mean_net": [0.01, 0.02],
-            "day_mean_net": [0.0, float("nan")],
         }
     )
 
@@ -95,8 +93,8 @@ def make_gate(**changes) -> pd.DataFrame:
         "day_mean_net": 0.05,
         "years_judged": 0,
         "years_positive": 0,
-        "random_high_mean_net": float("nan"),
-        "random_high_day_mean_net": 0.02,
+        "random_p99_mean_net": float("nan"),
+        "random_p99_day_mean_net": 0.02,
         "busiest_days_share": 1.0,
         "passes": False,
         "fail_reason": "only 0 test years have 30 trades, needs 3",
@@ -227,7 +225,7 @@ def test_failed_rollback_does_not_mask_the_original_error(con):
 def test_rule_gate_is_stored_with_nulls(con):
     write(con, make_result())
     row = con.execute(
-        "SELECT strategy, on_trial, random_high_mean_net, random_high_day_mean_net,"
+        "SELECT strategy, on_trial, random_p99_mean_net, random_p99_day_mean_net,"
         " passes, fail_reason FROM backtest.rule_gate"
     ).fetchone()
     assert row[:5] == ("ma_cross", False, None, 0.02, False)

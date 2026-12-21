@@ -50,7 +50,8 @@ if not gate.empty:
         "The rule test judges a whole rule instead of single stocks. A year is good if"
         " the rule made money per trade, and also when every signal day counts the"
         " same, because nobody can buy fifty stocks in one evening. A rule needs 3"
-        " good years of the last 4, and must beat random dates on both counts."
+        " good years of the last 4, and must beat 99% of 1,000 runs with random dates on"
+        " both counts."
     )
 
 VERDICTS = {

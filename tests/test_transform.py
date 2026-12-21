@@ -615,8 +615,6 @@ def backtest_marts(built_warehouse):
             "strategy": ["ma_cross"] * 2,
             "repeat": [0, 1],
             "pairs_qualified": [0, 1],
-            "mean_net": 0.0,
-            "day_mean_net": 0.0,
         }
     )
     # bollinger is marked on trial: its GGGG pair qualifies but may not signal.

@@ -14,11 +14,12 @@ from pathlib import Path
 from typing import Annotated
 
 import duckdb
+import pandas as pd
 import typer
 
 from idx_signal import cloud, config, dashboard_access, warehouse
 from idx_signal.backtest import report
-from idx_signal.backtest.baseline import chance_baseline
+from idx_signal.backtest.baseline import chance_baseline, random_averages
 from idx_signal.backtest.data import load_companies, load_ihsg, load_prices
 from idx_signal.backtest.gate import rule_gate
 from idx_signal.backtest.rules import Rules
@@ -426,7 +427,17 @@ def backtest(
         first_test_year=first_test_year(result.fold_params, data_end.year),
     )
 
-    gate = rule_gate(result.trades, baseline)
+    def random_runs(strategy: str) -> pd.DataFrame:
+        return random_averages(
+            result.trades,
+            prices,
+            rules,
+            strategy,
+            data_end=data_end,
+            first_test_year=first_test_year(result.fold_params, data_end.year),
+        )
+
+    gate = rule_gate(result.trades, random_runs)
 
     # Built before connecting: the snapshots are written in the same
     # transaction as the backtest tables, so all change or none does.

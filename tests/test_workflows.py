@@ -152,7 +152,7 @@ def test_monthly_backtest_schedule_and_shared_concurrency():
     assert wf["permissions"] == {"contents": "read"}
     # Same group as daily.yml: the two never write to MotherDuck at once.
     assert wf["concurrency"] == load("daily.yml")["concurrency"]
-    assert wf["jobs"]["run"]["timeout-minutes"] == 45
+    assert wf["jobs"]["run"]["timeout-minutes"] == 90
 
 
 def test_monthly_backtest_token_only_on_run_step_and_pins():

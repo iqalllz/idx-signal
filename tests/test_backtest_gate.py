@@ -2,6 +2,7 @@
 
 from datetime import date, timedelta
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -37,45 +38,44 @@ def trades(year_nets: dict[int, list[float]], strategy="toy") -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def luck(mean: float, day_mean: float, strategy="toy") -> pd.DataFrame:
-    """20 random repeats; only the best one reaches `mean` and `day_mean`."""
-    return pd.DataFrame(
-        {
-            "strategy": strategy,
-            "repeat": range(20),
-            "pairs_qualified": 0,
-            "mean_net": [mean] + [mean - 0.5] * 19,
-            "day_mean_net": [day_mean] + [day_mean - 0.5] * 19,
-        }
-    )
+def even_luck(low: float, high: float):
+    """1,000 random runs spread evenly from `low` to `high`, on both measures."""
+    values = np.linspace(low, high, 1000)
+    frame = pd.DataFrame({"mean_net": values, "day_mean_net": values})
+    return lambda strategy: frame
 
 
-NO_LUCK = luck(0.0, 0.0)
+def never(strategy):
+    raise AssertionError(f"no random runs are needed for {strategy}")
+
+
+NO_LUCK = even_luck(-0.01, 0.0)
 GOOD = {y: [0.02] * 40 for y in (2023, 2024, 2025, 2026)}
 BAD_YEAR = [-0.01] * 40
 
 
-def gate_row(frame, baseline=NO_LUCK):
-    out = rule_gate(frame, baseline, TOY)
+def gate_row(frame, runs=NO_LUCK):
+    out = rule_gate(frame, runs, TOY)
     assert list(out.columns) == GATE_COLUMNS and len(out) == 1
     return out.iloc[0]
 
 
-def reason(frame, baseline=NO_LUCK):
-    row = gate_row(frame, baseline)
+def reason(frame, runs=NO_LUCK):
+    row = gate_row(frame, runs)
     return [bool(row.passes), row.fail_reason]
 
 
 def test_good_rule_passes_with_its_numbers():
-    row = gate_row(trades(GOOD), luck(0.01, 0.005))
+    row = gate_row(trades(GOOD), even_luck(-0.01, 0.01))
     assert row.passes and row.fail_reason is None
     assert (row.trades, row.signal_days) == (160, 160)
     assert (row.years_judged, row.years_positive) == (4, 4)
     assert row.win_rate == 1.0
     assert row.mean_net == pytest.approx(0.02)
     assert row.day_mean_net == pytest.approx(0.02)
-    assert row.random_high_mean_net == pytest.approx(0.01)
-    assert row.random_high_day_mean_net == pytest.approx(0.005)
+    # 1% below the top of an even spread from -1% to +1%.
+    assert row.random_p99_mean_net == pytest.approx(0.0098)
+    assert row.random_p99_day_mean_net == pytest.approx(0.0098)
     assert row.busiest_days_share == pytest.approx(10 / 160)
     assert not row.on_trial
 
@@ -162,16 +162,52 @@ def test_overall_loss_fails_even_with_three_good_years():
     ]
 
 
-@pytest.mark.parametrize("baseline", [luck(0.03, 0.0), luck(0.0, 0.03)])
-def test_must_beat_the_best_random_repeat_on_both_measures(baseline):
-    assert reason(trades(GOOD), baseline) == [False, "not better than random dates"]
+LUCKY = "not better than 99% of random-date runs"
 
 
-def test_without_random_repeats_nothing_passes():
-    assert reason(trades(GOOD), NO_LUCK.iloc[:0]) == [
-        False,
-        "not better than random dates",
-    ]
+@pytest.mark.parametrize("day_mean_wins", [True, False])
+def test_must_beat_99_percent_of_random_runs_on_both_measures(day_mean_wins):
+    # 2% of the runs do better than the rule on one measure only.
+    better = [0.03] * 20 + [0.0] * 980
+    worse = [0.0] * 1000
+    frame = pd.DataFrame(
+        {
+            "mean_net": worse if day_mean_wins else better,
+            "day_mean_net": better if day_mean_wins else worse,
+        }
+    )
+    assert reason(trades(GOOD), lambda strategy: frame) == [False, LUCKY]
+
+
+def test_a_few_lucky_runs_do_not_fail_a_rule():
+    # 5 of 1,000 runs beat it: under 1%. The best of 20 could have been one.
+    frame = pd.DataFrame({"mean_net": [0.9] * 5 + [0.0] * 995})
+    frame["day_mean_net"] = frame["mean_net"]
+    assert reason(trades(GOOD), lambda strategy: frame) == [True, None]
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        pd.DataFrame({"mean_net": [], "day_mean_net": []}, dtype=float),
+        pd.DataFrame({"mean_net": [np.nan] * 9, "day_mean_net": [np.nan] * 9}),
+    ],
+)
+def test_without_usable_random_runs_nothing_passes(frame):
+    assert reason(trades(GOOD), lambda strategy: frame) == [False, LUCKY]
+
+
+@pytest.mark.parametrize(
+    "year_nets",
+    [
+        {2025: [0.02] * 40},
+        GOOD | {2025: BAD_YEAR, 2026: BAD_YEAR},
+        GOOD | {2026: [-0.9] * 40},
+    ],
+)
+def test_random_runs_are_only_made_when_they_can_decide(year_nets):
+    row = gate_row(trades(year_nets), never)
+    assert not row.passes and pd.isna(row.random_p99_mean_net)
 
 
 def test_open_trades_are_ignored_and_a_rule_without_trades_gets_a_row():
@@ -183,7 +219,7 @@ def test_open_trades_are_ignored_and_a_rule_without_trades_gets_a_row():
 
 
 def test_every_registered_rule_gets_a_row_and_says_whether_it_is_on_trial():
-    out = rule_gate(trades(GOOD, "ma_cross"), luck(0.0, 0.0, "ma_cross"))
+    out = rule_gate(trades(GOOD, "ma_cross"), NO_LUCK)
     assert out["strategy"].tolist() == list(STRATEGIES)
     flags = dict(zip(out["strategy"], out["on_trial"], strict=True))
     assert flags == {name: cls.on_trial for name, cls in STRATEGIES.items()}

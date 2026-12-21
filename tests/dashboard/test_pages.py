@@ -821,7 +821,7 @@ def test_pages_render_with_gate_and_trial(trial_db, monkeypatch, page):
 def test_strategies_say_whether_each_rule_passes(trial_db, monkeypatch):
     page = texts(open_page(trial_db, monkeypatch, "strategies"))
     assert "Rule test: **failed**, good in 2 of 4 years, needs 3" in page
-    assert "Rule test: **failed**, not better than random dates" in page
+    assert "Rule test: **failed**, not better than 99% of random-date runs" in page
     assert page.count("Rule test: **passed**") == 2  # donchian, rsi_weak_market
     # Only the new rule that passes is on trial; donchian still sends signals.
     assert page.count("On trial, not sent") == 1

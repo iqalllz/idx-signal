@@ -9,7 +9,7 @@ fct_strategy_performance).
     backtest.trades          every out-of-sample trade
     backtest.fold_params     the parameter set chosen per strategy x fold
     backtest.skips           skipped entry signals per strategy x stock x fold
-    backtest.chance_baseline what luck gives, per strategy x repeat
+    backtest.chance_baseline pairs that "qualified" by luck, per strategy x repeat
     backtest.rule_gate       one row per strategy: does the whole rule pass the
                              gate (gate.py), and if not, why
 
@@ -28,7 +28,7 @@ Design choices worth knowing:
   that still has the old layout.
 - The pair qualification flags are NOT stored: dbt recomputes them from the
   trades so the rule is visible in SQL (a test checks it equals
-  walkforward.qualify). The rule gate IS stored: it needs the random repeats,
+  walkforward.qualify). The rule gate IS stored: it needs random-date runs,
   which only Python can make.
 """
 
@@ -89,8 +89,6 @@ CHANCE_BASELINE = {
     "strategy": "VARCHAR",
     "repeat": "INTEGER",
     "pairs_qualified": "INTEGER",
-    "mean_net": "DOUBLE",
-    "day_mean_net": "DOUBLE",
 }
 RULE_GATE = {
     "strategy": "VARCHAR",
@@ -102,8 +100,9 @@ RULE_GATE = {
     "day_mean_net": "DOUBLE",
     "years_judged": "INTEGER",
     "years_positive": "INTEGER",
-    "random_high_mean_net": "DOUBLE",
-    "random_high_day_mean_net": "DOUBLE",
+    # NULL for a rule that failed before the random runs were needed.
+    "random_p99_mean_net": "DOUBLE",
+    "random_p99_day_mean_net": "DOUBLE",
     "busiest_days_share": "DOUBLE",
     "passes": "BOOLEAN",
     "fail_reason": "VARCHAR",  # NULL when the rule passes
