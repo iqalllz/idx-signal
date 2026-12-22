@@ -1,12 +1,15 @@
 from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from idx_signal.signals.calendar import (
     check_freshness,
+    first_missing_day,
     last_trading_day,
     load_holidays,
     next_open_passed,
+    prices_due,
 )
 
 XMAS = {
@@ -111,3 +114,32 @@ def test_seed_has_known_dates():
     h = load_holidays()
     assert d(2026, 8, 17) in h and d(2026, 12, 31) in h
     assert d(2026, 5, 29) not in h  # IDX traded on this day
+
+
+# --- when missing prices become an alert --------------------------------------
+
+JAKARTA = ZoneInfo("Asia/Jakarta")
+
+
+def test_first_missing_day_is_the_trading_day_after_the_latest():
+    # Latest Friday 18 Dec, run for Monday 21 Dec: Monday is missing.
+    assert first_missing_day(d(2026, 12, 18), d(2026, 12, 21), {}) == d(2026, 12, 21)
+    # Two days behind: the older one counts, it has waited longest.
+    assert first_missing_day(d(2026, 12, 17), d(2026, 12, 21), {}) == d(2026, 12, 18)
+
+
+def test_first_missing_day_skips_weekends_and_holidays():
+    assert first_missing_day(d(2026, 12, 23), d(2026, 12, 28), XMAS) == d(2026, 12, 28)
+
+
+def test_first_missing_day_without_any_prices_is_the_expected_day():
+    assert first_missing_day(None, d(2026, 12, 21), {}) == d(2026, 12, 21)
+
+
+def test_prices_are_due_at_seven_the_next_morning():
+    due = prices_due(d(2026, 12, 21))
+    assert due == datetime(2026, 12, 22, 7, 0, tzinfo=JAKARTA)
+    # The real failures: runs at 03:13 and 04:18 WIB were early, not late.
+    assert datetime(2026, 12, 22, 4, 18, tzinfo=JAKARTA) < due
+    # A Friday's prices are due on Saturday morning, not on Monday.
+    assert prices_due(d(2026, 11, 27)) == datetime(2026, 11, 28, 7, 0, tzinfo=JAKARTA)

@@ -296,7 +296,9 @@ that may signal, sends one digest to a private Telegram group (new entries,
 exits, results since the last digest, a disclaimer) and records every announced
 decision so a sent digest never changes. A missed day is caught up on the next
 run (digests marked LATE). If any step of the job fails, an alert goes to the
-same group. The Actions log shows counts only, never tickers.
+same group. A run that starts before Yahoo has finished the day (often after
+midnight) waits for a later one instead; missing prices become an alert at
+07:00 the next morning. The Actions log shows counts only, never tickers.
 
 ```
 uv run idx signals-snapshot --target prod   # once: copy the backtest's pairs into a snapshot

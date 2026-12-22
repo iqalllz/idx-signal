@@ -271,6 +271,51 @@ def test_index_without_a_close_is_a_holiday_when_no_stock_traded():
     assert result.no_new_data
 
 
+class NoStockClose(FakeDownload):
+    """Yahoo in the small hours: TODAY's stock rows have open, high, low and
+    volume but no close yet (seen for 831-834 stocks on 16, 17 and 21 Dec)."""
+
+    def __init__(self, without_close=("AAAA.JK", "BBBB.JK"), **kwargs):
+        super().__init__(**kwargs)
+        self.without_close = without_close
+
+    def __call__(self, symbols, start, end, **kwargs):
+        df = super().__call__(symbols, start, end, **kwargs)
+        row = pd.Timestamp(TODAY, tz="Asia/Jakarta")
+        for sym in self.without_close:
+            if sym in symbols and row in df.index:
+                df.loc[row, (sym, ["Close", "Adj Close"])] = np.nan
+        return df
+
+
+def test_newest_day_without_stock_closes_is_not_loaded_yet():
+    result = run(NoStockClose(), since=THURSDAY)
+    assert result.no_new_data
+    assert result.waiting_day == TODAY and result.waiting_stocks == 2
+    assert not (config.raw_dir() / "prices").exists()
+
+
+def test_one_stock_without_a_close_holds_the_day_back():
+    result = run(NoStockClose(without_close=("BBBB.JK",)), since=THURSDAY)
+    assert result.no_new_data
+    assert result.waiting_day == TODAY and result.waiting_stocks == 1
+
+
+def test_complete_missed_days_load_while_the_newest_waits():
+    result = run(NoStockClose(), since=TUESDAY)
+    assert not result.no_new_data
+    assert result.latest_day == THURSDAY
+    assert result.waiting_day == TODAY and result.waiting_stocks == 2
+    for t in ("AAAA", "IHSG"):
+        assert read("prices", t)["date"].max() == THURSDAY
+
+
+def test_a_complete_day_has_nothing_waiting():
+    result = run(FakeDownload(), since=THURSDAY)
+    assert result.latest_day == TODAY
+    assert result.waiting_day is None and result.waiting_stocks == 0
+
+
 def test_empty_warehouse_loads_even_on_a_holiday():
     # since=None: nothing is loaded yet, so every day in the window is new.
     result = run(FakeDownload(missing=_no_rows_today()))

@@ -126,7 +126,16 @@ def transform_op(context: OpExecutionContext, update, loaded):
 def render_summary(update, dbt_result) -> str:
     """Markdown for the run (GitHub shows it on the workflow run page)."""
     lines = ["## idx daily run", ""]
-    if update.no_new_data:
+    waiting = (
+        f"- Not loaded yet: {update.waiting_day}, {update.waiting_stocks} "
+        f"{'stock has' if update.waiting_stocks == 1 else 'stocks have'} "
+        "no closing price at Yahoo yet; a later run loads it."
+        if update.waiting_day
+        else None
+    )
+    if update.no_new_data and waiting:
+        lines += ["Run succeeded with no new complete trading day.", waiting]
+    elif update.no_new_data:
         lines.append(
             "Run succeeded with no new trading data: every trading day is already loaded."
         )
@@ -139,6 +148,8 @@ def render_summary(update, dbt_result) -> str:
             f"- no_new_data: {update.no_new_data}",
             f"- dbt: {dbt_result}",
         ]
+        if waiting:
+            lines.append(waiting)
     return "\n".join(lines) + "\n"
 
 

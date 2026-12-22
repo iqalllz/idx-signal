@@ -345,6 +345,33 @@ def test_missing_prices_raise_on_weekdays_and_weekends(wh):  # [RF 5]
     assert digests(wh).empty
 
 
+def test_missing_prices_before_seven_next_morning_wait_quietly(wh):
+    # Monday 30 Nov has no prices yet at 03:13 on Tuesday: Yahoo is still
+    # finishing the day. A later run sends the digest; no alert now.
+    sender, dbt = FakeSender(), FakeDbt()
+    now = datetime(2026, 12, 1, 3, 13, tzinfo=JAKARTA)
+    r = run(wh, today=date(2026, 11, 30), sender=sender, dbt=dbt, now=now)
+    assert r.status == "waiting"
+    assert "2026-11-30" in r.note and "not in yet" in r.note
+    assert sender.calls == [] and dbt.calls == []
+    assert digests(wh).empty
+    assert summary_line(r).startswith("Signals: no digest yet (")
+
+
+def test_missing_prices_from_seven_next_morning_still_fail(wh):
+    now = datetime(2026, 12, 1, 7, 0, tzinfo=JAKARTA)
+    with pytest.raises(SignalsFailed, match="no prices for 2026-11-30"):
+        run(wh, today=date(2026, 11, 30), sender=FakeSender(), now=now)
+
+
+def test_waiting_counts_from_the_oldest_missing_day(wh):
+    # Friday 27 Nov is in; Monday and Tuesday are not. At 03:00 on Wednesday
+    # Tuesday may still come, but Monday was due on Tuesday at 07:00.
+    now = datetime(2026, 12, 2, 3, 0, tzinfo=JAKARTA)
+    with pytest.raises(SignalsFailed, match="no prices for 2026-12-01"):
+        run(wh, today=date(2026, 12, 1), sender=FakeSender(), now=now)
+
+
 def test_latest_digest_sent_after_the_next_open_says_so(wh):
     # The entry of Thursday (day 28), in a run so late that Friday's market
     # is already open: not LATE (no newer day has closed), but too late to buy.
@@ -546,6 +573,15 @@ def test_cli_signals_stale_exits_1_with_note(dev_wh):
     assert result.exit_code == 1
     assert "no prices for 2026-11-30" in result.output
     assert "Traceback" not in result.output
+
+
+def test_cli_signals_waits_quietly_for_late_prices(dev_wh, monkeypatch):
+    sent = _fake_telegram(monkeypatch)
+    _set_clock(monkeypatch, datetime(2026, 12, 1, 3, 13, tzinfo=JAKARTA))
+    result = runner.invoke(cli.app, ["signals", "--send"])
+    assert result.exit_code == 0, result.output
+    assert "no digest yet" in result.output and "2026-11-30" in result.output
+    assert sent == []
 
 
 def test_cli_late_run_after_midnight_covers_the_previous_evening(dev_wh, monkeypatch):
