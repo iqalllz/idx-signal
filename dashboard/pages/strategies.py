@@ -184,10 +184,18 @@ if not enough.empty:
 # --- the details ----------------------------------------------------------------
 
 with st.expander("Settings chosen each year"):
-    st.caption(
-        "Each year's settings were tuned on the years before it only. 'live' is what"
-        " the daily signals use now."
+    # A new rule has 'live' settings too, but sends no daily signals with them.
+    new_rules = sorted(
+        gate.loc[gate["on_trial"].fillna(False).astype(bool), "strategy"]
     )
+    used = "'live' is what the daily signals use now"
+    if new_rules:
+        names = " and ".join(rules.name(s) for s in new_rules)
+        if len(new_rules) == 1:
+            used += f", except for the new rule {names}, which sends no signals"
+        else:
+            used += f", except for the new rules {names}, which send no signals"
+    st.caption(f"Each year's settings were tuned on the years before it only. {used}.")
     st.dataframe(
         data.run(queries.fold_params),
         hide_index=True,

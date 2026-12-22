@@ -950,3 +950,29 @@ def test_stock_new_rule_with_too_few_trades_is_under_test(trial_db, monkeypatch)
     )
     assert "**Not sent: new rule under test**" in page
     assert "**Not qualified: too few trades (<15)**" not in page
+
+
+def test_strategies_settings_say_new_rules_send_nothing(trial_db, monkeypatch):
+    page = texts(open_page(trial_db, monkeypatch, "strategies"))
+    assert (
+        "'live' is what the daily signals use now, except for the new rules"
+        " Oversold bounce, weak market and Volume spike, calm day, which send"
+        " no signals."
+    ) in page
+
+
+def test_strategies_settings_without_new_rules(full_db, monkeypatch):
+    page = texts(open_page(full_db, monkeypatch, "strategies"))
+    assert "'live' is what the daily signals use now." in page
+    assert "except for the new rules" not in page
+
+
+def test_strategies_settings_with_one_new_rule(trial_db, monkeypatch):
+    with duckdb.connect(str(trial_db)) as con:
+        con.execute(
+            "DELETE FROM backtest.rule_gate WHERE strategy = 'volume_spike_calm'"
+        )
+    page = texts(open_page(trial_db, monkeypatch, "strategies"))
+    assert (
+        "except for the new rule Oversold bounce, weak market, which sends no signals."
+    ) in page
