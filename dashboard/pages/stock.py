@@ -203,7 +203,10 @@ def status_label(row) -> str:
         return "Qualified to signal"
     if common.is_true(row.may_signal):
         return "Not qualified: special monitoring board"
-    if row.qualification_reason == "new rule under test":
+    # A new rule sends nothing on any stock, so this stock's numbers (too few
+    # trades, say) are never the reason. The query alone cannot tell a new
+    # rule that falls short here, which is why the rule test decides.
+    if row.strategy in new_rules or row.qualification_reason == "new rule under test":
         return "Not sent: new rule under test"
     return f"Not qualified: {row.qualification_reason}"
 
