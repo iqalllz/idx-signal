@@ -6,15 +6,29 @@ The signal job needs to tell two situations apart:
 "Evening" is the day the run works for, not the calendar date: a run that
 starts at 05:00 still covers the evening before (config.last_evening_jakarta).
 Holidays come from seeds/idx_holidays.csv (columns: date, description).
+
+A third situation looks like the second: Yahoo has not finished the day yet.
+GitHub starts the evening run hours late, often between midnight and 05:00,
+and at that hour Yahoo can still lack the day or its closing prices. So
+missing prices only count as a failure from PRICES_DUE_HOUR the next morning
+(prices_due); before that the run waits for a later one.
 """
 
 import csv
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from idx_signal.config import TZ
 
 DEFAULT_PATH = Path(__file__).resolve().parents[3] / "seeds" / "idx_holidays.csv"
 OPENS_HOUR = 9  # IDX opens at 09:00 Jakarta time
+# Yahoo has finished a trading day by this hour the next morning (Jakarta).
+# Seen in December 2026: rows or closes still missing at 03:16 and 04:24,
+# complete by 05:06. 07:00 leaves margin and still alerts two hours before
+# the open, when the digest is still useful.
+PRICES_DUE_HOUR = 7
 
 
 @dataclass(frozen=True)
@@ -83,3 +97,30 @@ def check_freshness(
     if evening.weekday() >= 5:
         return Freshness("weekend", "IDX is closed on weekends")
     return Freshness("holiday", f"IDX holiday: {holidays[evening]}")
+
+
+def first_missing_day(
+    latest_trading_date: date | None, expected: date, holidays: dict[date, str]
+) -> date:
+    """The oldest trading day without prices: the one that has waited longest.
+
+    The trading day after the latest one loaded, or `expected` when nothing is
+    loaded. Only meaningful when the data is stale (latest < expected).
+    """
+    if latest_trading_date is None:
+        return expected
+    day = latest_trading_date + timedelta(days=1)
+    while _is_closed(day, holidays):
+        day += timedelta(days=1)
+    return day
+
+
+def prices_due(day: date) -> datetime:
+    """When missing prices for trading day `day` become a failure (Jakarta).
+
+    PRICES_DUE_HOUR on the next calendar day: a Friday's prices are due on
+    Saturday morning, not on Monday.
+    """
+    return datetime.combine(
+        day + timedelta(days=1), time(PRICES_DUE_HOUR), tzinfo=ZoneInfo(TZ)
+    )

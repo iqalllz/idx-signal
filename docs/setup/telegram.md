@@ -298,6 +298,13 @@ recompute anything. Without `--send` on `dev` it prints the stored text.
 - **Several "Daily job failed" alerts in one night.** Each start time that
   fails sends its own alert. If a later retry works, the digest follows and
   there is nothing left to do.
+- **"Signals: no digest yet (prices for <date> are not in yet ...)" in the run
+  summary.** Not an error: the run started before Yahoo had finished the day
+  (common between midnight and 05:00). It sends nothing and no alert; a later
+  run sends the digest. If the prices are still missing at 07:00 the next
+  morning, the next run fails with "no prices for <date>" and the alert fires.
+  No run after 07:00 means no alert either: then start one yourself with
+  `gh workflow run daily.yml`.
 - **The digest arrives in the night or the next morning.** GitHub starts
   scheduled runs when it has room, sometimes many hours late. Until 17:00
   Jakarta time a run still works for the evening before, so the digest is the

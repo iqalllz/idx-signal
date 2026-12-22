@@ -37,8 +37,11 @@ from idx_signal.backtest.walkforward import as_date
 from idx_signal.signals import store
 from idx_signal.signals.calendar import (
     check_freshness,
+    first_missing_day,
+    last_trading_day,
     load_holidays,
     next_open_passed,
+    prices_due,
 )
 from idx_signal.signals.digest import (
     build_digest,
@@ -62,7 +65,8 @@ class RunSummary:
     """What one run did, in counts only.
 
     status: "quiet" (weekend/holiday), "already_sent" (nothing pending),
-    "sent" (digests went to Telegram) or "printed" (--no-send preview).
+    "waiting" (prices not in yet, not overdue), "sent" (digests went to
+    Telegram) or "printed" (--no-send preview).
     vanished: logged entry decisions with no row in the final replay; should
     always be 0 (a non-zero count means the data changed under a sent digest).
     """
@@ -113,8 +117,10 @@ def run_signals(
     `today` is the evening the run works for (config.last_evening_jakarta, so
     a run at 05:00 gets the day before). It caps the data: rows after it are
     ignored, so `--date D` behaves as if the run happened on the evening of D.
-    `now` (Jakarta time) is only used to warn when the next market open has
-    already passed; None means "right on that evening". `dbt` is injectable so
+    `now` (Jakarta time) warns when the next market open has already passed,
+    and lets a run that finds no prices wait instead of failing while they
+    are not yet due (calendar.prices_due). None means "right on that
+    evening": missing prices then always fail. `dbt` is injectable so
     tests can skip the real build. `dashboard_url` adds `chart` links to the
     digests.
     """
@@ -126,6 +132,19 @@ def run_signals(
     holidays = load_holidays()
     freshness = check_freshness(today, latest, holidays)
     if freshness.status == "stale":
+        # A run with the real clock may simply be early: Yahoo finishes a day
+        # in the small hours, and GitHub often starts this run before that.
+        # Wait for a later run until the oldest missing day is overdue.
+        missing = first_missing_day(latest, last_trading_day(today, holidays), holidays)
+        due = prices_due(missing)
+        if now is not None and now < due:
+            return RunSummary(
+                status="waiting",
+                note=(
+                    f"prices for {missing} are not in yet; a later run sends the "
+                    f"digest, and from {due:%d %b %H:%M} WIB it is an alert"
+                ),
+            )
         raise SignalsFailed(freshness.note)
     if not data.snapshot_ends:
         raise SignalsFailed("no snapshot: run idx signals-snapshot")
@@ -273,6 +292,8 @@ def summary_line(summary: RunSummary) -> str:
     """The public one-liner for stdout and the Actions summary (counts only)."""
     if summary.status in ("quiet", "already_sent"):
         return f"Signals: no digest tonight ({summary.note})."
+    if summary.status == "waiting":
+        return f"Signals: no digest yet ({summary.note})."
     if summary.status == "sent":
         line = f"Signals: {_digests(summary.digests_sent)} sent"
     else:

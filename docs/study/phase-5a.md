@@ -106,7 +106,17 @@ which trading day the run must cover, then classifies the data as `fresh`,
   05:00 on the 9th still works for the evening of the 8th.
 - **The trading day.** `last_trading_day` steps back from that evening over
   weekends and listed holidays. Saturday evening must cover Friday.
-- `stale`: that trading day has no prices. The run fails and the alert fires.
+- `stale`: that trading day has no prices. The run fails and the alert fires,
+  but only once the prices are overdue (next point).
+- **Not in yet.** GitHub often starts the evening run between midnight and
+  05:00, while Yahoo is still finishing the day: in December 2026 the day was
+  missing at 03:16, and at 04:24 its stocks had no closing price yet. Both are
+  normal, so a stale run with the real clock returns `waiting` and exits 0
+  until `prices_due`: 07:00 the morning after the oldest missing trading day.
+  A later run sends the digest. From 07:00 a missing day is a real failure.
+  The daily step does its part: a day on which some stock has no close is
+  held back instead of loaded (`waiting_day` in its summary), so the data
+  check no longer fails on Yahoo's half-finished rows.
 - `weekend` / `holiday`: the evening itself had no trading, and the day before
   it did arrive. The run is quiet only if no digest is waiting.
 
@@ -277,8 +287,8 @@ either. A test checks that no token appears in any error or log output.
 `run_signals` reads everything, closes the connection (sending can be slow),
 then:
 
-1. Freshness check (above): stale fails; a weekend or holiday with nothing
-   pending returns quietly. The Telegram secrets are read only when a digest
+1. Freshness check (above): stale fails once overdue and waits before that; a
+   weekend or holiday with nothing pending returns quietly. The Telegram secrets are read only when a digest
    is actually sent, so a quiet day never fails for want of them.
 2. **Pending days**: trading days after the first snapshot run's `data_end` and
    after the last sent digest. Normally just the newest one. After a missed

@@ -10,6 +10,13 @@
 # loads any trading day an earlier run missed. So Friday's run still sends
 # Friday's digest when it starts on Saturday.
 #
+# Early starts: a run between midnight and about 05:00 WIB can find Yahoo
+# still finishing the day (no row yet, or stocks without a close). That is
+# not a failure: the price step holds such a day back and the signal step
+# reports "no digest yet" and exits 0, so there is no alert and no email. A
+# later start time picks the day up. From 07:00 WIB the next morning missing
+# prices fail as before (prices_due in src/idx_signal/signals/calendar.py).
+#
 # Why four start times: GitHub can also skip a scheduled run completely (it
 # did on 9 and 10 December 2026), and a run that never starts cannot send an
 # alert. The other three are retries. A retry after a good run loads the same

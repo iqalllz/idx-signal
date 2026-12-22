@@ -59,7 +59,10 @@ models:
               config:
                 # The morning after a trading day Yahoo can still lack the
                 # index's close. The day's date is what we need from the index,
-                # and the next run fills the close in. A stock must have one.
+                # and the next run fills the close in. A stock must have one:
+                # the loader holds back a day on which any stock lacks it
+                # (prices._days_without_stock_close), so this fails only on
+                # real bad data.
                 where: "not is_index"
       - name: adj_close
         description: Close adjusted for splits and dividends.

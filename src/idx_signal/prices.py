@@ -235,6 +235,8 @@ class UpdateResult:
     """What one daily update did (the job logs it and decides what to load).
 
     latest_day is the newest trading day loaded (None when nothing was).
+    waiting_day is a newer day held back because waiting_stocks stocks have
+    no close yet (None when nothing waits); a later run loads it.
     rows_written counts daily window rows only; full-history reloads are listed
     in full_tickers instead of being counted row by row.
     """
@@ -245,6 +247,8 @@ class UpdateResult:
     empty_tickers: list[str] = field(default_factory=list)
     rows_written: int = 0
     latest_day: date | None = None
+    waiting_day: date | None = None
+    waiting_stocks: int = 0
 
 
 def _is_padded_row(ihsg: pd.DataFrame, day: date) -> bool:
@@ -261,13 +265,30 @@ def _is_padded_row(ihsg: pd.DataFrame, day: date) -> bool:
     return row["volume"] == 0 and row["close"] == prev["close"]
 
 
-def _newest_trading_day(window: pd.DataFrame) -> date | None:
-    """The newest day IDX really traded, skipping padded holiday rows.
+def _days_without_stock_close(window: pd.DataFrame) -> dict[date, int]:
+    """Days on which some stocks have a row but no close yet, with how many.
+
+    In the small hours after a trading day Yahoo can serve the day's open,
+    high, low and volume without the close, for nearly every stock (831 to
+    834 of them on 16, 17 and 21 Dec 2026). An hour or two later it is
+    complete. The index is left out: see _newest_trading_day.
+    """
+    rows = window[(window["ticker"] != IHSG_TICKER) & window["close"].isna()]
+    return {day: int(n) for day, n in rows.groupby("date").size().items()}
+
+
+def _newest_trading_day(
+    window: pd.DataFrame, unfinished: set[date] = frozenset()
+) -> date | None:
+    """The newest finished day IDX really traded, skipping padded holiday rows.
 
     The morning after a trading day Yahoo can have the index's open, high and
     low but no close yet, while every stock is complete (seen for 2026-12-09).
     That is a real day as long as stocks traded. Its missing close is loaded
     as it is; the next runs fetch the same days again and fill it in.
+
+    A stock without a close is different: staging needs one for every stock,
+    so `unfinished` days (some stock has no close yet) are not picked.
     """
     is_index = window["ticker"] == IHSG_TICKER
     ihsg = window[is_index].sort_values("date")
@@ -276,6 +297,7 @@ def _newest_trading_day(window: pd.DataFrame) -> date | None:
         day
         for day, close in zip(ihsg["date"], ihsg["close"], strict=True)
         if not _is_padded_row(ihsg, day)
+        and day not in unfinished
         and (pd.notna(close) or day in days_stocks_traded)
     ]
     return max(real_days, default=None)
@@ -352,9 +374,19 @@ def update_prices(
     # trading day. Normally that is last_day. If last_day was a holiday or a
     # weekend it is an earlier day: already loaded (nothing to do, not an
     # error), or missed by an earlier run (load it now).
-    newest = _newest_trading_day(window)
+    # A newer day whose stocks still lack closes is held back, not loaded: a
+    # later run fetches it again once Yahoo has finished it. Older complete
+    # days an earlier run missed are still loaded now.
+    unfinished = _days_without_stock_close(window)
+    newest = _newest_trading_day(window, set(unfinished))
+    held_back = [day for day in unfinished if newest is None or day > newest]
+    waiting_day = max(held_back, default=None)
+    waiting = {
+        "waiting_day": waiting_day,
+        "waiting_stocks": unfinished[waiting_day] if waiting_day else 0,
+    }
     if newest is None or (since is not None and newest <= since):
-        return UpdateResult(no_new_data=True, empty_tickers=empty)
+        return UpdateResult(no_new_data=True, empty_tickers=empty, **waiting)
     # Drop anything after it: a padded holiday row would otherwise be loaded
     # and look like a trading day. The actions are not cut: a split dated
     # after `newest` means Yahoo already restated the older prices.
@@ -379,7 +411,11 @@ def update_prices(
     )
     full = sorted(with_action | ((needs_full or set()) & set(tickers)))
     result = UpdateResult(
-        no_new_data=False, full_tickers=full, empty_tickers=empty, latest_day=newest
+        no_new_data=False,
+        full_tickers=full,
+        empty_tickers=empty,
+        latest_day=newest,
+        **waiting,
     )
 
     if full:
