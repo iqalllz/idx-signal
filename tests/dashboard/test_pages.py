@@ -921,3 +921,32 @@ def test_stock_old_rule_keeps_its_explanation(trial_db, monkeypatch):
     )
     assert "Qualified to signal" in page
     assert "Those three decide whether it may signal" in page
+
+
+def test_stock_other_rules_call_a_new_rule_under_test(trial_db, monkeypatch):
+    # rsi_weak_market has too few trades on AAAA, but as a new rule it sends
+    # nothing on any stock, so its trade count is not the reason.
+    page = texts(
+        open_page(trial_db, monkeypatch, "stock", ticker="AAAA", strategy="ma_cross")
+    )
+    assert page.count("Not sent: new rule under test") == 2  # and volume_spike_calm
+    weak = page.split("**Oversold bounce, weak market:**")[1].split("\n")[1]
+    assert weak == "Not sent: new rule under test"
+
+
+def test_stock_new_rule_with_too_few_trades_is_under_test(trial_db, monkeypatch):
+    with duckdb.connect(str(trial_db)) as con:
+        con.execute(
+            """INSERT INTO marts.fct_backtest_trade
+                (run_id, strategy, fold, ticker, entry_date, exit_date, exit_reason,
+                 net_return)
+            VALUES ('r2', 'rsi_weak_market', '2025', 'AAAA', '2025-03-03',
+                '2025-03-10', 'time_stop', 0.02)"""
+        )
+    page = texts(
+        open_page(
+            trial_db, monkeypatch, "stock", ticker="AAAA", strategy="rsi_weak_market"
+        )
+    )
+    assert "**Not sent: new rule under test**" in page
+    assert "**Not qualified: too few trades (<15)**" not in page
