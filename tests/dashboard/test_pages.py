@@ -714,7 +714,7 @@ def test_strategies_typical_next_to_average(full_db, monkeypatch):
 def test_strategies_show_each_year(full_db, monkeypatch):
     at = open_page(full_db, monkeypatch, "strategies")
     # ma_cross: three closed trades, all in 2025.
-    assert "Made money in **1 of 1** years" in texts(at)
+    assert "The average trade made money in **1 of 1** years" in texts(at)
     assert "Average per trade: 2025 +3.7%." in drawings_on(at)
 
 
@@ -794,3 +794,130 @@ def test_formatting_helpers_handle_missing_values():
     assert common.money(1234.5) == "Rp1,234" and common.money(None) == "n/a"
     assert common.read_params('{"x": 2}') == {"x": 2}
     assert common.read_params(None) == common.read_params(pd.NA) == {}
+
+
+# --- the rule gate and the rules on trial -------------------------------------
+
+
+def add_closed_trial_trades(db, count):
+    """`count` more closed trades of +5% on one signal day."""
+    with duckdb.connect(str(db)) as con:
+        con.execute(
+            """INSERT INTO marts.fct_trial_signal
+                (strategy, ticker, signal_date, status, entry_date, exit_date,
+                 net_return)
+            SELECT 'rsi_weak_market', 'X' || i, '2026-11-18', 'closed',
+                '2026-11-19', '2026-11-21', 0.05 FROM range(?) AS t(i)""",
+            [count],
+        )
+
+
+@pytest.mark.parametrize("page", PAGES)
+def test_pages_render_with_gate_and_trial(trial_db, monkeypatch, page):
+    at = open_page(trial_db, monkeypatch, page, ticker="AAAA")
+    assert common.DISCLAIMER in texts(at)
+
+
+def test_strategies_say_whether_each_rule_passes(trial_db, monkeypatch):
+    page = texts(open_page(trial_db, monkeypatch, "strategies"))
+    assert "Rule test: **failed**, good in 2 of 4 years, needs 3" in page
+    assert "Rule test: **failed**, not better than 99% of random-date runs" in page
+    assert page.count("Rule test: **passed**") == 2  # donchian, rsi_weak_market
+    # Only the new rule that passes is on trial; donchian still sends signals.
+    assert page.count("On trial, not sent") == 1
+    assert "Code name rsi_weak_market, not in the digest." in page
+    assert "Code name volume_spike_calm, not in the digest." in page
+    assert "ma_cross in the digest." in page
+
+
+def test_strategies_without_a_gate_do_not_mention_it(full_db, monkeypatch):
+    assert "Rule test" not in texts(open_page(full_db, monkeypatch, "strategies"))
+
+
+def test_live_trial_block_says_too_early_below_twenty_closed(trial_db, monkeypatch):
+    add_closed_trial_trades(trial_db, 16)  # 19 with the fixture's three
+    page = texts(open_page(trial_db, monkeypatch, "live"))
+    assert "Rules on trial, not sent" in page
+    assert "Too early to say:** 19 of 20 closed" in page
+    assert "Oversold bounce, weak market" in page
+    assert "22 signals, 1 held, 19 closed" in page
+    assert "IHSG over the same days" not in page
+    assert "Sun 15 Nov 2026" in page
+
+
+def test_live_trial_block_compares_once_enough_closed(trial_db, monkeypatch):
+    add_closed_trial_trades(trial_db, 17)
+    page = texts(open_page(trial_db, monkeypatch, "live"))
+    assert "Too early to say:**" not in page
+    assert "Won 95%" in page  # 19 of 20
+    # (0.10 + 0.04 - 0.04 + 17 * 0.05) / 20
+    assert "Average **+4.8%**" in page
+    # 16 Nov: +7.0%. 18 Nov: (-0.04 + 17 * 0.05) / 18 = +4.5%. So about +5.75%.
+    assert re.search(r"per signal day \*\*\+5\.[78]%\*\*", page)
+    assert "IHSG over the same days +10.0%" in page
+    # The digest's rules over the same time, for comparison.
+    assert "**Trend cross:** won 100% of 1, average +2.0%" in page
+
+
+def test_live_trial_without_a_closed_live_trade_has_no_empty_list(
+    trial_db, monkeypatch
+):
+    add_closed_trial_trades(trial_db, 17)
+    with duckdb.connect(str(trial_db)) as con:
+        con.execute("DELETE FROM marts.fct_signal WHERE status = 'closed'")
+    page = texts(open_page(trial_db, monkeypatch, "live"))
+    assert "Won 95%" in page
+    assert "The rules in the digest over the same time" not in page
+
+
+def test_live_trial_says_when_a_rule_also_sends_signals(trial_db, monkeypatch):
+    # donchian is an old rule that passes the gate: followed here, and its
+    # qualified stocks still go into the digest.
+    with duckdb.connect(str(trial_db)) as con:
+        con.execute(
+            "INSERT INTO marts.fct_trial_signal (strategy, ticker, signal_date,"
+            " status) VALUES ('donchian', 'AAAA', '2026-12-04', 'signalled')"
+        )
+    page = texts(open_page(trial_db, monkeypatch, "live"))
+    assert "They never reach the digest" not in page
+    assert page.count("An older rule: the digest still sends it") == 1
+
+
+def test_live_trial_without_a_signal_yet(trial_db, monkeypatch):
+    with duckdb.connect(str(trial_db)) as con:
+        con.execute("DELETE FROM marts.fct_trial_signal")
+    page = texts(open_page(trial_db, monkeypatch, "live"))
+    assert "Rules on trial, not sent" in page
+    assert "No signal from a rule on trial yet" in page
+
+
+def test_live_without_a_trial_does_not_mention_it(full_db, monkeypatch):
+    assert "on trial" not in texts(open_page(full_db, monkeypatch, "live"))
+
+
+def test_stock_new_rule_is_never_called_qualified(trial_db, monkeypatch):
+    with duckdb.connect(str(trial_db)) as con:
+        con.execute(
+            """INSERT INTO marts.fct_backtest_trade
+                (run_id, strategy, fold, ticker, entry_date, exit_date, exit_reason,
+                 net_return)
+            VALUES ('r2', 'volume_spike_calm', '2025', 'AAAA', '2025-03-03',
+                '2025-03-10', 'time_stop', 0.02)"""
+        )
+    at = open_page(
+        trial_db, monkeypatch, "stock", ticker="AAAA", strategy="volume_spike_calm"
+    )
+    page = texts(at)
+    assert "Not sent: new rule under test" in page
+    assert "Not qualified: qualified" not in page
+    assert page.count("Qualified to signal") == 1  # Trend cross, further down
+    assert "it sends nothing, whatever this stock's record" in page
+    assert "Those three decide whether it may signal" not in page
+
+
+def test_stock_old_rule_keeps_its_explanation(trial_db, monkeypatch):
+    page = texts(
+        open_page(trial_db, monkeypatch, "stock", ticker="AAAA", strategy="ma_cross")
+    )
+    assert "Qualified to signal" in page
+    assert "Those three decide whether it may signal" in page

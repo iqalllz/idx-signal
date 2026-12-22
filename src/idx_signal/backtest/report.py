@@ -195,6 +195,70 @@ def _chance_section(con) -> list[str]:
     ]
 
 
+def _gate_section(con) -> list[str]:
+    (stored,) = con.execute(
+        "SELECT count(*) FROM information_schema.tables"
+        " WHERE table_catalog = current_database()"
+        " AND table_schema = 'backtest' AND table_name = 'rule_gate'"
+    ).fetchone()
+    if not stored:  # a backtest from before the gate existed
+        return [
+            "## Which rules pass the gate",
+            "",
+            "Not judged yet: run `idx backtest` again.",
+        ]
+    gate = _query(
+        con, "SELECT * FROM backtest.rule_gate ORDER BY passes DESC, strategy"
+    )
+    rows = [
+        [
+            r.strategy,
+            "yes" if r.passes else "no",
+            "" if r.passes else r.fail_reason,
+            f"{r.years_positive} of {r.years_judged}",
+            r.trades,
+            _pct(r.win_rate),
+            _pct(r.mean_net),
+            _pct(r.random_p99_mean_net),
+            _pct(r.day_mean_net),
+            _pct(r.random_p99_day_mean_net),
+            _pct(r.busiest_days_share),
+            "yes" if r.on_trial else "no",
+        ]
+        for r in gate.itertuples()
+    ]
+    return [
+        "## Which rules pass the gate",
+        "",
+        (
+            "The gate judges a whole rule, not single stocks. It needs at least 3 "
+            "good years of the last 4, and two averages that are above zero and "
+            "above 99% of 1,000 runs with random dates (only made for a rule that "
+            "meets the rest): the mean per trade, and the day mean, where every signal day counts the same however many stocks "
+            "it named. A rule that passes is tried live without being sent. 'On "
+            "trial' marks the rules that may not send signals at all yet."
+        ),
+        "",
+        *_table(
+            [
+                "Strategy",
+                "Passes",
+                "Why not",
+                "Good years",
+                "Trades",
+                "Win rate",
+                "Mean net",
+                "99% of random means are below",
+                "Day mean",
+                "99% of random day means are below",
+                "Trades on the 10 busiest days",
+                "On trial",
+            ],
+            rows,
+        ),
+    ]
+
+
 def _params_section(con, grid_sizes: dict) -> list[str]:
     folds = _query(
         con,
@@ -413,6 +477,7 @@ def build_report(con) -> tuple[str, str]:
     sections = [
         _pooled_section(con),
         _chance_section(con),
+        _gate_section(con),
         _params_section(con, grid_sizes),
         _skips_section(con),
         _coverage_section(con, run),

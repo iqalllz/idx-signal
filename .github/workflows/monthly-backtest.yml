@@ -36,8 +36,10 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    # Cost guard: the run should take well under 20 minutes.
-    timeout-minutes: 45
+    # Cost guard: a normal run takes about 10 minutes. The limit is high because the
+    # rule gate makes 1,000 random runs for every rule that gets that far, and for a
+    # rule that trades a lot those alone can take half an hour.
+    timeout-minutes: 90
     steps:
       # Pinned to major tags for readability. Pinning to a full commit SHA is
       # the stricter option (a tag can be moved; a SHA cannot).

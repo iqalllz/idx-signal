@@ -26,6 +26,7 @@ def random_prices(days: int = 300, seed: int = 7) -> pd.DataFrame:
             "adj_low": close * (1 - rng.uniform(0, 0.02, days)),
             "volume": rng.lognormal(10, 1, days),
             "has_trade": True,
+            "market_weak": True,
         }
     )
 
@@ -112,6 +113,16 @@ def test_why_without_enough_prices_still_names_the_condition():
         ("ma_cross", {"fast": 5, "slow": 20}, ["5-day", "20-day", "above"]),
         ("rsi_reversion", {"n": 14, "lower": 30, "exit": 50}, ["RSI(14)", "30"]),
         ("bollinger", {"n": 20, "k": 2.0}, ["20-day", "2.0 standard deviations"]),
+        (
+            "rsi_weak_market",
+            {"n": 14, "lower": 20, "exit": 50},
+            ["RSI(14)", "20", "IHSG was below its 200-day average"],
+        ),
+        (
+            "volume_spike_calm",
+            {"x": 2, "h": 20},
+            ["20-day average", "rose no more than 10% that day"],
+        ),
     ],
 )
 def test_why_of_the_indicator_rules_uses_the_parameters(strategy, params, words):

@@ -280,6 +280,10 @@ recompute anything. Without `--send` on `dev` it prints the stored text.
   was running; the digest may or may not have gone out.
 - **The alert says "price update or data checks".** The earlier daily step
   failed; see `docs/study/phase-3.md`. No digest was attempted.
+- **The alert says "trial tracking".** The digest is fine. The last step, which
+  silently follows the rules on trial, failed or was cut off. The next evening's
+  run catches up by itself; if it fails twice in a row, read the "Track rules on
+  trial" step log.
 - **No message at all (no digest, no alert) on a trading evening.** Check that
   `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` exist (`gh secret list`), that
   the bot is still in the group, and that the run happened (Actions tab). If

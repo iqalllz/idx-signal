@@ -78,7 +78,7 @@ class RunSummary:
 
 
 @dataclass
-class _Inputs:
+class Inputs:
     """Everything read from the warehouse at the start of a run."""
 
     prices: dict[str, pd.DataFrame]
@@ -88,7 +88,7 @@ class _Inputs:
     # data_end of every snapshot run, oldest first, empty snapshots included.
     snapshot_ends: list[date]
     decisions: pd.DataFrame
-    sent_days: set[date]
+    sent_days: set[date]  # days whose digest was sent (on trial: that were logged)
 
 
 def build_with_packages(args: list[str], target: str) -> bool:
@@ -120,7 +120,7 @@ def run_signals(
     """
     if send and sender is None:
         raise ValueError("send=True needs a sender")
-    data = _read_inputs(con_factory, today)
+    data = read_inputs(con_factory, today)
 
     latest = data.trading_days[-1] if data.trading_days else None
     holidays = load_holidays()
@@ -132,11 +132,7 @@ def run_signals(
 
     first_snapshot = data.snapshot_ends[0]
     last_sent = max(data.sent_days, default=None)
-    pending = [
-        d
-        for d in data.trading_days
-        if d > first_snapshot and (last_sent is None or d > last_sent)
-    ]
+    pending = pending_days(data.trading_days, first_snapshot, data.sent_days)
     # Closed today is only quiet when nothing is waiting: Friday's run can
     # start on Saturday, and Friday's digest must still go out.
     if not pending and freshness.status in ("weekend", "holiday"):
@@ -149,7 +145,7 @@ def run_signals(
     summary = RunSummary(status="sent" if send else "printed")
 
     for day in pending:
-        prices_d = _cut(data.prices, day)
+        prices_d = cut(data.prices, day)
         # Only what was known on day d: snapshots made before it.
         snapshots_d = data.snapshots[data.snapshots["data_end"] < day]
         ends_d = [end for end in data.snapshot_ends if end < day]
@@ -158,7 +154,7 @@ def run_signals(
             snapshots_d,
             decisions,
             digested,
-            _delisted_as_of(prices_d, data.delisted, day),
+            delisted_as_of(prices_d, data.delisted, day),
             rules,
             day,
             snapshot_ends=ends_d,
@@ -226,7 +222,7 @@ def run_signals(
         data.snapshots,
         decisions,
         digested,
-        _delisted_as_of(data.prices, data.delisted, latest),
+        delisted_as_of(data.prices, data.delisted, latest),
         rules,
         latest,
         snapshot_ends=data.snapshot_ends,
@@ -300,10 +296,19 @@ def _digests(count: int) -> str:
     return f"{count} digest" if count == 1 else f"{count} digests"
 
 
-def _read_inputs(con_factory, today: date) -> _Inputs:
+def pending_days(
+    trading_days: list[date], first_snapshot: date, done: set[date]
+) -> list[date]:
+    """Trading days after the first snapshot and after the last day done."""
+    last = max(done, default=first_snapshot)
+    return [d for d in trading_days if d > first_snapshot and d > last]
+
+
+def read_inputs(con_factory, today: date, *, trial: bool = False) -> Inputs:
     """Read prices and the signals log; data after `today` is left out.
 
-    `today` is the evening the run works for, as in run_signals.
+    `today` is the evening the run works for, as in run_signals. With `trial`,
+    the log of the rules on trial is read instead of the live one.
     """
     con = con_factory()
     try:
@@ -311,26 +316,29 @@ def _read_inputs(con_factory, today: date) -> _Inputs:
         prices = load_prices(con)
         ihsg = load_ihsg(con)
         companies = load_companies(con)
-        snapshots = store.read_snapshots(con)
-        snapshot_runs = store.read_snapshot_runs(con)
-        decisions = store.read_decisions(con)
-        digests = store.read_digests(con)
+        snapshots = store.read_snapshots(con, trial=trial)
+        snapshot_runs = store.read_snapshot_runs(con, trial=trial)
+        decisions = store.read_decisions(con, trial=trial)
+        done = store.read_trial_days(con) if trial else store.read_digests(con)
     finally:
         con.close()
 
-    snapshots = snapshots.assign(data_end=snapshots["data_end"].map(as_date))
-    return _Inputs(
-        prices=_cut(prices, today),
+    # astype(object): with no rows at all (no pair or rule ever qualified), map()
+    # keeps the timestamp type, which cannot be compared with a date.
+    data_ends = snapshots["data_end"].map(as_date).astype(object)
+    snapshots = snapshots.assign(data_end=data_ends)
+    return Inputs(
+        prices=cut(prices, today),
         trading_days=sorted(d for d in ihsg["date"] if d <= today),
         delisted=set(companies.loc[companies["is_delisted"], "ticker"]),
         snapshots=snapshots,
         snapshot_ends=[as_date(d) for d in snapshot_runs["data_end"]],
         decisions=decisions,
-        sent_days={as_date(d) for d in digests["trading_date"]},
+        sent_days={as_date(d) for d in done["trading_date"]},
     )
 
 
-def _cut(prices: dict[str, pd.DataFrame], day: date) -> dict[str, pd.DataFrame]:
+def cut(prices: dict[str, pd.DataFrame], day: date) -> dict[str, pd.DataFrame]:
     """Each frame's rows up to and including `day`; tickers with none dropped."""
     out = {}
     for ticker, frame in prices.items():
@@ -340,7 +348,7 @@ def _cut(prices: dict[str, pd.DataFrame], day: date) -> dict[str, pd.DataFrame]:
     return out
 
 
-def _delisted_as_of(
+def delisted_as_of(
     prices: dict[str, pd.DataFrame], delisted: set[str], day: date
 ) -> set[str]:
     """The delisted tickers that had already stopped trading by `day`.

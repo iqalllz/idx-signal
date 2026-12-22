@@ -379,6 +379,9 @@ never per-stock results. The token is exposed to the run step only.
 - **The 2023 fold** tunes on about a year of data (above).
 - **ARA/ARB** history comes from secondary sources, and the Rp1-10 fixed limit
   since 2026-09-28 is not modelled.
+- **The pair test picks mostly noise.** It judges single stocks, and their record
+  barely carries over to the next year. Phase 5c adds a test of the whole rule
+  (`docs/study/phase-5c.md`).
 - **Four test years**, a window in which the index fell 21% overall: the
   results say little about other market conditions.
 - **Trying many things.** 60 parameter sets x 917 stocks were tried; the more

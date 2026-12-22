@@ -14,12 +14,14 @@ from pathlib import Path
 from typing import Annotated
 
 import duckdb
+import pandas as pd
 import typer
 
 from idx_signal import cloud, config, dashboard_access, warehouse
 from idx_signal.backtest import report
-from idx_signal.backtest.baseline import chance_baseline
+from idx_signal.backtest.baseline import chance_baseline, random_averages
 from idx_signal.backtest.data import load_companies, load_ihsg, load_prices
+from idx_signal.backtest.gate import rule_gate
 from idx_signal.backtest.rules import Rules
 from idx_signal.backtest.store import write_results
 from idx_signal.backtest.walkforward import (
@@ -35,14 +37,16 @@ from idx_signal.signals.run import (
     run_signals,
     summary_line,
 )
-from idx_signal.signals.snapshot import build_snapshot
+from idx_signal.signals.snapshot import build_snapshot, build_trial_snapshot
 from idx_signal.signals.store import clear_snapshots, write_snapshot
 from idx_signal.signals.telegram import (
     TelegramError,
     credentials_from_env,
     send_messages,
 )
-from idx_signal.transform import ensure_packages, run_dbt
+from idx_signal.signals.trial import run_trial
+from idx_signal.signals.trial import summary_line as trial_summary_line
+from idx_signal.transform import DAILY_EXCLUDES, ensure_packages, run_dbt
 from idx_signal.universe import (
     SEEDS_DIR,
     load_daftar_saham,
@@ -225,12 +229,8 @@ def transform(
         typer.echo(f"Cannot install dbt packages (are you offline?): {error}")
         raise typer.Exit(code=1) from None
     try:
-        # tag:backtest / tag:signals models need tables that only a backtest run
-        # / the evening signal step creates, so a plain transform must not build them.
         ok = run_dbt(
-            ["build"]
-            + (["--select", select] if select else [])
-            + ["--exclude", "tag:backtest", "--exclude", "tag:signals"],
+            ["build"] + (["--select", select] if select else []) + DAILY_EXCLUDES,
             target,
         )
     except (RuntimeError, ValueError) as error:  # e.g. token missing, bad name
@@ -329,9 +329,7 @@ def cloud_bootstrap() -> None:
         typer.echo(f"Cannot install dbt packages (are you offline?): {error}")
         raise typer.Exit(code=1) from None
     try:
-        ok = run_dbt(
-            ["build", "--exclude", "tag:backtest", "--exclude", "tag:signals"], "prod"
-        )
+        ok = run_dbt(["build", *DAILY_EXCLUDES], "prod")
     except (RuntimeError, ValueError) as error:
         typer.echo(str(error))
         raise typer.Exit(code=1) from None
@@ -429,14 +427,32 @@ def backtest(
         first_test_year=first_test_year(result.fold_params, data_end.year),
     )
 
-    # Built before connecting: the snapshot is written in the same
-    # transaction as the backtest tables, so both change or neither does.
-    snapshot = build_snapshot(result.trades, result.fold_params, companies, data_end)
-    kept = []  # one entry if write_snapshot refused (a later digest was sent)
+    def random_runs(strategy: str) -> pd.DataFrame:
+        return random_averages(
+            result.trades,
+            prices,
+            rules,
+            strategy,
+            data_end=data_end,
+            first_test_year=first_test_year(result.fold_params, data_end.year),
+        )
 
-    def write_the_snapshot(connection, run_id):
+    gate = rule_gate(result.trades, random_runs)
+
+    # Built before connecting: the snapshots are written in the same
+    # transaction as the backtest tables, so all change or none does.
+    snapshot = build_snapshot(result.trades, result.fold_params, companies, data_end)
+    trial = build_trial_snapshot(gate, result.fold_params, companies, data_end)
+    refused = []  # why a snapshot was not written; each stands on its own
+
+    def write_the_snapshots(connection, run_id):
         if not write_snapshot(connection, snapshot, run_id, data_end=data_end):
-            kept.append(True)
+            refused.append(_snapshot_refused(data_end))
+        if not write_snapshot(connection, trial, run_id, data_end=data_end, trial=True):
+            refused.append(
+                f"Trial snapshot for {data_end} not written: a day after it was "
+                "already logged."
+            )
 
     con = _connect_target(target)
     try:
@@ -444,9 +460,10 @@ def backtest(
             con,
             result,
             baseline,
+            gate,
             git_commit=_git_commit(),
             data_end=data_end,
-            before_commit=write_the_snapshot,
+            before_commit=write_the_snapshots,
         )
     except duckdb.Error as error:
         typer.echo(f"Writing results failed ({type(error).__name__}); details hidden.")
@@ -454,8 +471,8 @@ def backtest(
     finally:
         con.close()  # dbt opens the same database next
 
-    if kept:
-        typer.echo(_snapshot_refused(data_end))
+    for line in refused:
+        typer.echo(line)
 
     try:
         ensure_packages()
@@ -480,6 +497,7 @@ def backtest(
         f"{result.coverage['stocks_tested']} stocks, {n_closed:,} closed OOS trades (+{n_open:,} still open), "
         f"{int(pairs['pair_qualified'].sum())} qualifying pairs "
         f"(chance {chance:.1f} pairs), "
+        f"{int(gate['passes'].sum())} of {len(gate)} rules pass the gate, "
         f"{(time.monotonic() - started) / 60:.1f} min."
     )
     typer.echo(line)
@@ -692,6 +710,39 @@ def signals(
     _public_line(summary_line(result))
 
 
+@app.command("trial")
+def trial(
+    target: Annotated[
+        str, typer.Option(help="dev (local DuckDB) or prod (MotherDuck).")
+    ] = "dev",
+) -> None:
+    """Follow the rules on trial for every trading day not yet logged.
+
+    Nothing is sent: the record is for the dashboard (see signals/trial.py).
+    """
+    if target not in ("dev", "prod"):
+        raise typer.BadParameter("--target must be dev or prod")
+    try:
+        result = run_trial(
+            lambda: _connect_target(target),
+            today=config.last_evening_jakarta(),
+            target=target,
+        )
+    except SignalsFailed as error:
+        typer.echo(str(error))
+        raise typer.Exit(code=1) from None
+    except typer.Exit:
+        raise  # _connect_target already printed its one line
+    except Exception as error:  # noqa: BLE001 - deliberate: hide any text
+        # As in `idx signals`: the text may hold data values or driver output.
+        typer.echo(
+            f"idx trial failed ({type(error).__name__}); "
+            "details hidden (they may contain data)."
+        )
+        raise typer.Exit(code=1) from None
+    _public_line(trial_summary_line(result))
+
+
 # Telegram rejects longer messages; a reason is a short note, not a log dump.
 MAX_ALERT_REASON = 500
 
@@ -699,19 +750,29 @@ MAX_ALERT_REASON = 500
 @app.command("alert")
 def alert(
     reason: Annotated[str, typer.Option(help="Which step failed, in a few words.")],
+    digest_ok: Annotated[
+        bool,
+        typer.Option("--digest-ok", help="Say that the signal digest is not affected."),
+    ] = False,
 ) -> None:
     """Tell the Telegram group the daily job failed.
 
     Not "no digest today": the failing step may come after the digest was
     sent (e.g. the dbt build of fct_signal), so the message says only that
-    the digest may be missing or incomplete.
+    the digest may be missing or incomplete. --digest-ok is for a step that
+    only runs once the digest is out (the rules on trial).
 
     Always exits 0: this runs after another step failed, and that step's
     failure (not a Telegram problem here) is what the run must report.
     """
+    digest = (
+        "The signal digest is not affected."
+        if digest_ok
+        else "Today's digest may be missing or incomplete."
+    )
     text = (
         f"⚠️ Daily job failed: {html.escape(reason[:MAX_ALERT_REASON])}. "
-        "Today's digest may be missing or incomplete. See the GitHub run."
+        f"{digest} See the GitHub run."
     )
     try:
         token, chat_id = credentials_from_env()

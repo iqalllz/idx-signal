@@ -4,7 +4,7 @@ from datetime import date
 
 import duckdb
 import pytest
-from test_backtest_store import make_baseline, make_result
+from test_backtest_store import make_baseline, make_gate, make_result
 
 from idx_signal.backtest import report, store
 
@@ -57,6 +57,7 @@ def con():
         connection,
         make_result(),
         make_baseline(),
+        make_gate(),
         git_commit="abc1234",
         data_end=date(2026, 1, 15),
     )
@@ -104,6 +105,14 @@ def test_report_has_the_required_sections(con):
     assert "no eligible set" in text
 
 
+def test_report_says_which_rules_pass_the_gate(con):
+    _, text = report.build_report(con)
+    section = text.split("## Which rules pass the gate")[1].split("\n## ")[0]
+    row = _row(section, "| ma_cross |")
+    assert "| no | only 0 test years have 30 trades, needs 3 | 0 of 0 | 1 |" in row
+    assert "n/a" in row  # no random mean to compare with
+
+
 def test_report_lists_at_most_ten_pairs(con):
     _, text = report.build_report(con)
     listed = [line for line in text.splitlines() if line.startswith("| T0")]
@@ -141,3 +150,11 @@ def test_report_shows_the_may_signal_count(con):
     _, text = report.build_report(con)
     # 12 qualifying pairs, all of them may signal.
     assert "| ma_cross | yes | 12 | 12 | 12 |" in text
+
+
+def test_report_of_a_backtest_from_before_the_gate_still_works(con):
+    con.execute("DROP TABLE backtest.rule_gate")
+    _, text = report.build_report(con)
+    section = text.split("## Which rules pass the gate")[1].split("\n## ")[0]
+    assert "Not judged yet: run `idx backtest` again." in section
+    assert "Pooled out-of-sample results" in text

@@ -176,6 +176,8 @@ def test_transform_runs_build_and_passes_select(tmp_path, monkeypatch):
             "tag:backtest",
             "--exclude",
             "tag:signals",
+            "--exclude",
+            "tag:trial",
         ],
     ]
     calls.clear()
@@ -186,6 +188,8 @@ def test_transform_runs_build_and_passes_select(tmp_path, monkeypatch):
         "tag:backtest",
         "--exclude",
         "tag:signals",
+        "--exclude",
+        "tag:trial",
     ]
 
 
@@ -246,7 +250,18 @@ def test_transform_cli_target_prod_skips_local_warehouse(monkeypatch):
     result = runner.invoke(cli.app, ["transform", "--target", "prod"])
     assert result.exit_code == 0
     assert calls == [
-        (["build", "--exclude", "tag:backtest", "--exclude", "tag:signals"], "prod")
+        (
+            [
+                "build",
+                "--exclude",
+                "tag:backtest",
+                "--exclude",
+                "tag:signals",
+                "--exclude",
+                "tag:trial",
+            ],
+            "prod",
+        )
     ]
 
 
@@ -332,7 +347,18 @@ def test_cloud_bootstrap_loads_then_builds_prod(monkeypatch):
         ("bootstrap", "FakeCon"),
         ("close",),
         ("deps",),
-        (["build", "--exclude", "tag:backtest", "--exclude", "tag:signals"], "prod"),
+        (
+            [
+                "build",
+                "--exclude",
+                "tag:backtest",
+                "--exclude",
+                "tag:signals",
+                "--exclude",
+                "tag:trial",
+            ],
+            "prod",
+        ),
     ]
 
 
@@ -407,11 +433,15 @@ def _fake_engine(monkeypatch, calls):
         ),
     )
 
-    def fake_write(con, result, baseline, *, git_commit, data_end, before_commit):
+    def fake_write(con, result, baseline, gate, *, git_commit, data_end, before_commit):
         calls.append(("write", git_commit, data_end))
         return "run-id"
 
     monkeypatch.setattr(cli, "build_snapshot", lambda *args: "snapshot")
+    monkeypatch.setattr(cli, "build_trial_snapshot", lambda *args: "trial")
+    monkeypatch.setattr(
+        cli, "rule_gate", lambda *args: pd.DataFrame({"passes": [True, False, False]})
+    )
 
     monkeypatch.setattr(cli, "write_results", fake_write)
     monkeypatch.setattr(cli, "ensure_packages", lambda: calls.append(("deps",)))
@@ -441,6 +471,7 @@ def test_backtest_dev_runs_engine_writes_then_builds_dbt(tmp_path, monkeypatch):
     )
     assert "2 qualifying pairs" in line
     assert "chance 1.5 pairs" in line
+    assert "1 of 3 rules pass the gate" in line
     assert "min" in line
 
 
@@ -552,7 +583,7 @@ def test_backtest_report_without_results_is_a_clean_error(tmp_path, monkeypatch)
 
 def test_backtest_report_marts_from_another_run_is_a_clean_error(tmp_path, monkeypatch):
     from test_backtest_report import _marts
-    from test_backtest_store import make_baseline, make_result
+    from test_backtest_store import make_baseline, make_gate, make_result
 
     from idx_signal.backtest.store import write_results
 
@@ -562,6 +593,7 @@ def test_backtest_report_marts_from_another_run_is_a_clean_error(tmp_path, monke
         con,
         make_result(),
         make_baseline(),
+        make_gate(),
         git_commit="abc1234",
         data_end=date(2026, 1, 15),
     )
@@ -576,7 +608,7 @@ def test_backtest_report_marts_from_another_run_is_a_clean_error(tmp_path, monke
 
 def _stored_backtest(tmp_path, monkeypatch):
     """A dev warehouse holding one backtest run and a company table."""
-    from test_backtest_store import make_baseline, make_result
+    from test_backtest_store import make_baseline, make_gate, make_result
 
     from idx_signal.backtest.store import write_results
 
@@ -586,6 +618,7 @@ def _stored_backtest(tmp_path, monkeypatch):
         con,
         make_result(),
         make_baseline(),
+        make_gate(),
         git_commit="abc1234",
         data_end=date(2026, 1, 15),
     )
@@ -620,7 +653,7 @@ def test_backtest_reports_kept_snapshot_without_tickers(tmp_path, monkeypatch):
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     _fake_engine(monkeypatch, [])
 
-    def write_that_runs_the_callback(con, result, baseline, *, before_commit, **kw):
+    def write_that_runs_the_callback(con, *frames, before_commit, **kw):
         before_commit(con, "run-id")
         return "run-id"
 
@@ -681,3 +714,32 @@ def test_signals_snapshot_replace_unused_drops_older_snapshots(tmp_path, monkeyp
     con = warehouse.connect()
     assert _snapshot_runs(con) == before
     con.close()
+
+
+def test_backtest_writes_the_live_and_the_trial_snapshot_together(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    _fake_engine(monkeypatch, [])
+    written = []
+
+    def write_that_runs_the_callback(con, *frames, before_commit, **kw):
+        before_commit(con, "run-id")
+        return "run-id"
+
+    def fake_snapshot(con, frame, run_id, *, data_end, trial=False):
+        written.append((frame, run_id, trial))
+        return not trial  # the trial one is refused: the live one still goes in
+
+    monkeypatch.setattr(cli, "build_trial_snapshot", lambda *args: "trial")
+    monkeypatch.setattr(cli, "write_results", write_that_runs_the_callback)
+    monkeypatch.setattr(cli, "write_snapshot", fake_snapshot)
+    result = runner.invoke(cli.app, ["backtest"])
+    assert result.exit_code == 0, result.output
+    assert written == [("snapshot", "run-id", False), ("trial", "run-id", True)]
+    assert (
+        "Trial snapshot for 2026-01-15 not written: a day after it was already "
+        "logged." in result.output
+    )
+    assert "digest after that day" not in result.output

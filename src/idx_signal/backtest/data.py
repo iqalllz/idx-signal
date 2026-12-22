@@ -8,7 +8,7 @@ themselves, so the same code runs against either.
 Tables live in a schema literally named `marts` (see the dbt
 generate_schema_name macro), in both dev and prod.
 
-Three choices worth knowing:
+Four choices worth knowing:
 - Dates come back as datetime.date values. DuckDB returns DATE columns as
   numpy datetime64, which cannot be compared with datetime.date (the rules
   table and the engine use datetime.date), so they are converted here, once.
@@ -17,6 +17,9 @@ Three choices worth knowing:
 - adv20 (average daily value traded over 20 days) is used to cap order sizes.
   It includes the current row and the 19 before it, never later rows, so it
   cannot look into the future.
+- market_weak says whether IHSG closed below its 200-day average that day. It
+  is added here, the one place every reader of prices goes through, so the
+  backtest and the live replay cannot disagree about it.
 """
 
 import pandas as pd
@@ -38,6 +41,21 @@ _PRICE_COLUMNS = [
 # Rows needed before adv20 is defined. Fewer rows would give a noisy average.
 _ADV_WINDOW = 20
 
+# The market is "weak" while IHSG closes below its average over this many days.
+MARKET_WINDOW = 200
+
+
+def market_weak(ihsg: pd.DataFrame) -> pd.Series:
+    """Per IHSG date: did the index close below its 200-day average?
+
+    Uses closes up to and including that day. A missing close (the newest one
+    can be NULL for a while) takes the last known one. False until 200 closes
+    exist: unknown is never "weak".
+    """
+    close = ihsg.set_index("date")["adj_close"].astype(float).ffill()
+    average = close.rolling(MARKET_WINDOW, min_periods=MARKET_WINDOW).mean()
+    return close < average  # a comparison with NaN is False
+
 
 def load_prices(con) -> dict[str, pd.DataFrame]:
     """One frame per stock ticker (IHSG excluded), sorted by date, index 0..n-1."""
@@ -50,6 +68,8 @@ def load_prices(con) -> dict[str, pd.DataFrame]:
         """
     ).df()
     df["date"] = df["date"].dt.date  # datetime64 -> datetime.date
+    weak = market_weak(load_ihsg(con))
+    weak_days = set(weak.index[weak])
     frames = {}
     for ticker, group in df.groupby("ticker", sort=True):
         frame = group.drop(columns="ticker").reset_index(drop=True)
@@ -58,6 +78,8 @@ def load_prices(con) -> dict[str, pd.DataFrame]:
         frame["adv20"] = (
             frame["value_traded"].rolling(_ADV_WINDOW, min_periods=_ADV_WINDOW).mean()
         )
+        # A day the index has no row for is unknown, so not weak.
+        frame["market_weak"] = frame["date"].isin(weak_days)
         frames[str(ticker)] = frame
     return frames
 

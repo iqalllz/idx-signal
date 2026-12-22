@@ -27,8 +27,14 @@ import numpy as np
 import pandas as pd
 
 from idx_signal.backtest.engine import Trade, simulate
+from idx_signal.backtest.gate import day_mean
 from idx_signal.backtest.rules import Rules
+from idx_signal.backtest.strategies import STRATEGIES
 from idx_signal.backtest.walkforward import as_date, ensure_python_dates, qualify
+
+# Runs behind the rule gate. 1,000 make the 99th percentile steady: with 20 runs the
+# best one depended so much on the draw that the same rule could pass or fail.
+GATE_REPEATS = 1000
 
 
 def random_entries(
@@ -115,6 +121,17 @@ def simulate_random(
     return trades
 
 
+def _draw_order(strategy: str) -> tuple[bool, str]:
+    """Sort key: rules on trial last, then by name.
+
+    All rules of a repeat share one random generator, so a rule drawn earlier
+    changes the numbers of every rule after it. With trial rules last, trying one
+    out leaves the luck of the rules that are live exactly as it was.
+    """
+    cls = STRATEGIES.get(strategy)
+    return (cls is not None and cls.on_trial, strategy)
+
+
 def chance_baseline(
     trades: pd.DataFrame,
     prices: dict[str, pd.DataFrame],
@@ -134,11 +151,14 @@ def chance_baseline(
     prices = ensure_python_dates(prices)
     closed = trades[trades["exit_reason"] != "open_at_end"]
     window_start = date(first_test_year, 1, 1)
-    strategies = sorted(trades["strategy"].unique())
+    strategies = sorted(trades["strategy"].unique(), key=_draw_order)
     # Fixed order (strategy, ticker, holdings) so a seed always draws the same.
     pairs = sorted(
-        (strategy, ticker, sorted(group["holding_days"]))
-        for (strategy, ticker), group in closed.groupby(["strategy", "ticker"])
+        (
+            (strategy, ticker, sorted(group["holding_days"]))
+            for (strategy, ticker), group in closed.groupby(["strategy", "ticker"])
+        ),
+        key=lambda pair: (_draw_order(pair[0]), *pair[1:]),
     )
 
     rows = []
@@ -170,3 +190,52 @@ def chance_baseline(
                 }
             )
     return pd.DataFrame(rows, columns=["strategy", "repeat", "pairs_qualified"])
+
+
+def random_averages(
+    trades: pd.DataFrame,
+    prices: dict[str, pd.DataFrame],
+    rules: Rules,
+    strategy: str,
+    repeats: int = GATE_REPEATS,
+    *,
+    data_end: date,
+    first_test_year: int,
+) -> pd.DataFrame:
+    """The two averages of one rule when its trades fall on random dates.
+
+    One row per run (seed = run number): mean_net per trade, and day_mean_net
+    per signal day. NaN when no random trade could be filled. The rule gate asks
+    whether the real averages are above nearly all of these.
+
+    The random trades are those of chance_baseline (same stocks, same holding
+    lengths, same fill rules). The random numbers are not shared with any other
+    rule, so adding or dropping a rule cannot change this one's verdict.
+    """
+    data_end = as_date(data_end)
+    mine = trades[
+        (trades["strategy"] == strategy) & (trades["exit_reason"] != "open_at_end")
+    ]
+    pairs = [
+        (ticker, sorted(group["holding_days"]))
+        for ticker, group in mine.groupby("ticker", sort=True)
+    ]
+    frames = ensure_python_dates({ticker: prices[ticker] for ticker, _ in pairs})
+    window_start = date(first_test_year, 1, 1)
+    rows = []
+    for repeat in range(repeats):
+        rng = np.random.default_rng(repeat)
+        drawn = [
+            (t.entry_signal_date, t.net_return)
+            for ticker, holdings in pairs
+            for t in simulate_random(
+                frames[ticker],
+                random_entries(frames[ticker], holdings, window_start, rng),
+                rules,
+                data_end=data_end,
+            )
+            if t.exit_reason != "open_at_end"  # no real result
+        ]
+        run = pd.DataFrame(drawn, columns=["entry_signal_date", "net_return"])
+        rows.append((float(run["net_return"].mean()), day_mean(run)))
+    return pd.DataFrame(rows, columns=["mean_net", "day_mean_net"])

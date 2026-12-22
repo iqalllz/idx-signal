@@ -523,3 +523,77 @@ def test_yearly_queries_without_backtest_tables(edited_db):
     cur = attach(path)
     assert queries.yearly_results(cur).empty
     assert queries.record_check(cur).empty
+
+
+# --- the rule gate and the rules on trial -------------------------------------
+
+
+def test_rule_gate_reads_the_run_behind_the_marts(trial_db):
+    gate = queries.rule_gate(attach(trial_db)).set_index("strategy")
+    assert gate["passes"].to_dict() == {
+        "donchian": True,
+        "ma_cross": False,  # true in the older run r1
+        "rsi_weak_market": True,
+        "volume_spike_calm": False,
+    }
+    assert gate.loc["ma_cross", "fail_reason"] == "good in 2 of 4 years, needs 3"
+    assert gate["on_trial"].sum() == 2
+
+
+def test_trial_start_is_the_first_snapshot(trial_db):
+    assert queries.trial_start(attach(trial_db)) == date(2026, 11, 15)
+
+
+def test_trial_results_compare_like_with_like(trial_db):
+    got = queries.trial_results(attach(trial_db))
+    assert list(got.columns) == queries.TRIAL_RESULT_COLUMNS
+    trial = got[got["kind"] == "trial"].iloc[0]
+    assert trial["strategy"] == "rsi_weak_market"
+    # GGGG was rejected by the liquidity estimate, so it never was a signal.
+    assert (trial["signals"], trial["held"], trial["closed"]) == (6, 1, 3)
+    assert trial["win_rate"] == pytest.approx(2 / 3)
+    assert trial["mean_net"] == pytest.approx(0.10 / 3)
+    assert trial["day_mean_net"] == pytest.approx((0.07 - 0.04) / 2)
+    # 7000 -> 7700 for all three: never the close of the buying or selling day,
+    # and the missing close of 16 November is skipped.
+    assert trial["ihsg_mean"] == pytest.approx(0.10)
+
+    live = got[got["kind"] == "live"].set_index("strategy")
+    # Only signals from after 15 November: the two older closed trades are out.
+    assert live.loc["ma_cross", "closed"] == 1
+    assert live.loc["ma_cross", "mean_net"] == pytest.approx(0.02)
+    assert live.loc["ma_cross", "signals"] == 3
+    assert live.loc["donchian", "held"] == 2
+    assert pd.isna(live.loc["donchian", "mean_net"])
+
+
+def test_missing_gate_and_trial_tables_give_empty_answers(cur):
+    assert queries.rule_gate(cur).empty
+    assert "passes" in queries.rule_gate(cur).columns
+    assert queries.trial_start(cur) is None
+    assert queries.trial_results(cur).empty
+    assert list(queries.trial_results(cur).columns) == queries.TRIAL_RESULT_COLUMNS
+
+
+def test_trial_results_between_the_backtest_and_the_first_trial_evening(trial_db):
+    with duckdb.connect(str(trial_db)) as con:
+        con.execute("DROP TABLE marts.fct_trial_signal")
+    cur = attach(trial_db)
+    assert queries.trial_start(cur) == date(2026, 11, 15)
+    assert queries.trial_results(cur).empty
+
+
+def test_pair_stats_never_calls_a_new_rule_qualified(trial_db):
+    stats = queries.pair_stats(attach(trial_db), "AAAA").set_index("strategy")
+    reasons = stats["qualification_reason"]
+    assert reasons["volume_spike_calm"] == "new rule under test"
+    assert reasons["rsi_weak_market"] == "too few trades (<15)"
+    assert reasons["ma_cross"] == "qualified"
+
+
+def test_trial_results_without_any_live_signal_table(trial_db):
+    with duckdb.connect(str(trial_db)) as con:
+        con.execute("DROP TABLE marts.fct_signal")
+    got = queries.trial_results(attach(trial_db))
+    assert got["kind"].tolist() == ["trial"]
+    assert got["closed"].tolist() == [3]

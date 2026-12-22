@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 from idx_signal.backtest import store
+from idx_signal.backtest.gate import GATE_COLUMNS
 from idx_signal.backtest.walkforward import (
     FOLD_PARAMS_COLUMNS,
     SKIPS_COLUMNS,
@@ -72,15 +73,41 @@ def make_result(ticker: str = "AAAA", net: float = 0.05) -> BacktestResult:
 
 def make_baseline() -> pd.DataFrame:
     return pd.DataFrame(
-        {"strategy": ["ma_cross"] * 2, "repeat": [0, 1], "pairs_qualified": [3, 5]}
+        {
+            "strategy": ["ma_cross"] * 2,
+            "repeat": [0, 1],
+            "pairs_qualified": [3, 5],
+        }
     )
 
 
-def write(con, result, baseline=None):
+def make_gate(**changes) -> pd.DataFrame:
+    """The gate row that belongs to make_result(): one trade, so it fails."""
+    row = {
+        "strategy": "ma_cross",
+        "on_trial": False,
+        "trades": 1,
+        "signal_days": 1,
+        "win_rate": 1.0,
+        "mean_net": 0.05,
+        "day_mean_net": 0.05,
+        "years_judged": 0,
+        "years_positive": 0,
+        "random_p99_mean_net": float("nan"),
+        "random_p99_day_mean_net": 0.02,
+        "busiest_days_share": 1.0,
+        "passes": False,
+        "fail_reason": "only 0 test years have 30 trades, needs 3",
+    }
+    return pd.DataFrame([row | changes], columns=GATE_COLUMNS)
+
+
+def write(con, result, baseline=None, gate=None):
     return store.write_results(
         con,
         result,
         make_baseline() if baseline is None else baseline,
+        make_gate() if gate is None else gate,
         git_commit="abc1234",
         data_end=date(2026, 1, 15),
     )
@@ -99,7 +126,7 @@ def test_write_creates_tables_and_replaces(con):
     assert first != second
 
     # Latest run wins: only the second run's rows are left, in every table.
-    for table in ("runs", "trades", "fold_params", "skips", "chance_baseline"):
+    for table in store.TABLES:
         run_ids = con.execute(
             f"SELECT DISTINCT run_id FROM backtest.{table}"
         ).fetchall()
@@ -143,7 +170,7 @@ def test_write_rolls_back_on_error(con):
         write(con, broken)
 
     # The connection is usable again and the first run is untouched.
-    for table in ("runs", "trades", "fold_params", "skips", "chance_baseline"):
+    for table in store.TABLES:
         run_ids = con.execute(
             f"SELECT DISTINCT run_id FROM backtest.{table}"
         ).fetchall()
@@ -193,3 +220,16 @@ def test_failed_rollback_does_not_mask_the_original_error(con):
     # The error the caller sees is the write failure, not the rollback failure.
     with pytest.raises(duckdb.Error):
         write(RollbackFails(con), broken)
+
+
+def test_rule_gate_is_stored_with_nulls(con):
+    write(con, make_result())
+    row = con.execute(
+        "SELECT strategy, on_trial, random_p99_mean_net, random_p99_day_mean_net,"
+        " passes, fail_reason FROM backtest.rule_gate"
+    ).fetchone()
+    assert row[:5] == ("ma_cross", False, None, 0.02, False)
+    assert row[5].startswith("only 0 test years")
+    write(con, make_result(), gate=make_gate(passes=True, fail_reason=None))
+    rows = con.execute("SELECT passes, fail_reason FROM backtest.rule_gate").fetchall()
+    assert rows == [(True, None)]

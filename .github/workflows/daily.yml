@@ -95,6 +95,15 @@ jobs:
           # the digest's chart links. Unset means a digest without links.
           DASHBOARD_URL: ${{ vars.DASHBOARD_URL }}
 
+      # Follows the rules that are only being tried out and writes what they would
+      # have done. Nothing is sent, so the step gets no Telegram secret. It comes
+      # last on purpose: whatever happens here, the digest is already out.
+      - name: Track rules on trial
+        id: trial
+        run: uv run idx trial --target prod
+        env:
+          MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
+
       # If anything above failed, tell the owner on Telegram. This step needs
       # only the two Telegram secrets, never the MotherDuck token. The reason
       # is chosen from the step outcomes, passed in through env (not pasted
@@ -105,6 +114,10 @@ jobs:
       - name: Telegram alert
         if: failure() || cancelled()
         run: |
+          if [ "$TRIAL_OUTCOME" = "failure" ] || [ "$TRIAL_OUTCOME" = "cancelled" ]; then
+            uv run idx alert --reason "trial tracking" --digest-ok
+            exit 0
+          fi
           if [ "$PIPELINE_OUTCOME" = "failure" ]; then
             reason="price update or data checks"
           elif [ "$SIGNALS_OUTCOME" = "failure" ]; then
@@ -118,6 +131,7 @@ jobs:
         env:
           PIPELINE_OUTCOME: ${{ steps.pipeline.outcome }}
           SIGNALS_OUTCOME: ${{ steps.signals.outcome }}
+          TRIAL_OUTCOME: ${{ steps.trial.outcome }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
 

@@ -8,6 +8,7 @@ import duckdb
 import pandas as pd
 import pytest
 from dbt_fixtures import build_raw_fixture
+from test_backtest_store import make_gate
 from typer.testing import CliRunner
 
 from idx_signal import cli, config, storage, transform, warehouse
@@ -44,7 +45,15 @@ def built_warehouse(tmp_path_factory):
         ensure_packages()
         # The daily build: it must work with no backtest tables in the warehouse.
         assert run_dbt(
-            ["build", "--exclude", "tag:backtest", "--exclude", "tag:signals"]
+            [
+                "build",
+                "--exclude",
+                "tag:backtest",
+                "--exclude",
+                "tag:signals",
+                "--exclude",
+                "tag:trial",
+            ]
         )
         # target/ is shared and overwritten by later dbt runs, so read it now.
         results = json.loads((PROJECT_DIR / "target" / "run_results.json").read_text())
@@ -602,12 +611,21 @@ def backtest_marts(built_warehouse):
     """Write a hand-made backtest result, then `dbt build --select tag:backtest`."""
     result = _backtest_result()
     baseline = pd.DataFrame(
-        {"strategy": ["ma_cross"] * 2, "repeat": [0, 1], "pairs_qualified": [0, 1]}
+        {
+            "strategy": ["ma_cross"] * 2,
+            "repeat": [0, 1],
+            "pairs_qualified": [0, 1],
+        }
+    )
+    # bollinger is marked on trial: its GGGG pair qualifies but may not signal.
+    gate = pd.concat(
+        [make_gate(), make_gate(strategy="bollinger", on_trial=True, passes=True)]
     )
     write_results(
         built_warehouse,
         result,
         baseline,
+        gate,
         git_commit="test123",
         data_end=date(2026, 1, 15),
     )
@@ -640,10 +658,13 @@ def test_marts_carry_the_run_id_of_the_stored_run(backtest_marts):
         assert ids == [(run_id,)], mart
 
 
-def test_may_signal_is_pair_and_strategy_qualified(backtest_marts):
+def test_may_signal_is_pair_and_strategy_qualified_and_not_on_trial(backtest_marts):
     con, _, _ = backtest_marts
     performance = _performance(con)
-    expected = performance["pair_qualified"] & performance["strategy_qualified"]
+    on_trial = performance.index.get_level_values("strategy") == "bollinger"
+    expected = (
+        performance["pair_qualified"] & performance["strategy_qualified"] & ~on_trial
+    )
     assert performance["may_signal"].tolist() == expected.tolist()
     # donchian is negative overall, ma_cross AAAA qualifies and is positive:
     assert performance.loc[("ma_cross", "AAAA"), "may_signal"]
@@ -734,6 +755,8 @@ def test_qualification_edges_14_15_trades_and_zero_mean(backtest_marts):
     assert not performance.loc[("bollinger", "HHHH"), "pair_qualified"]
     assert performance.loc[("bollinger", "GGGG"), "trades"] == 15
     assert performance.loc[("bollinger", "GGGG"), "pair_qualified"]
+    assert performance.loc[("bollinger", "GGGG"), "strategy_qualified"]
+    assert not performance.loc[("bollinger", "GGGG"), "may_signal"]  # on trial
     assert performance.loc[("bollinger", "EEEE"), "mean_net"] == 0
     assert not performance.loc[("bollinger", "EEEE"), "pair_qualified"]
 
