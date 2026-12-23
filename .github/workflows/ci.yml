@@ -33,3 +33,25 @@ jobs:
       - run: uv run ruff format --check
       - run: uv run ruff check
       - run: uv run pytest -q
+
+  # The React page in web/. A job of its own, so it runs beside the Python tests.
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      # `npm ci` installs exactly what package-lock.json says, like --locked above.
+      - run: npm ci
+      - run: npm test
+      # Checks the types first, then builds.
+      - run: npm run build

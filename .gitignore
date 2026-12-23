@@ -18,3 +18,10 @@ key.json
 
 # Local Streamlit secrets (never commit)
 **/.streamlit/secrets.toml
+
+# The React page: installed packages, the build, and its private data file
+web/node_modules/
+web/dist/
+web/public/data/
+web/public/data.*/
+web/.env.local
