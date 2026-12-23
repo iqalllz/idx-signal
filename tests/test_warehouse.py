@@ -194,3 +194,23 @@ def test_full_load_before_ignores_same_day_loads(con):
     warehouse.create_raw_views(con)
     assert warehouse.tickers_with_full_load(con) == {"BBCA", "GOTO"}
     assert warehouse.tickers_with_full_load(con, before=date(2026, 12, 4)) == {"BBCA"}
+
+
+def test_recent_closes_takes_the_newest_load_of_each_day(con):
+    assert warehouse.recent_closes(con, date(2026, 12, 1)).empty  # nothing loaded
+
+    def write(load, day, close):
+        frame = pd.DataFrame(
+            {"ticker": ["AAAA"], "date": pd.to_datetime([day]), "close": [close]}
+        )
+        storage.write_raw(frame, "prices", f"load_date={load}", f"AAAA-{day}")
+
+    write("2026-12-02", "2026-12-01", 125.0)
+    write("2026-12-03", "2026-12-01", 100.0)
+    write("2026-12-03", "2026-11-20", 90.0)  # before the start
+    write("2026-12-04", "2026-12-01", 50.0)  # today's own load
+    warehouse.create_raw_views(con)
+    held = warehouse.recent_closes(con, date(2026, 12, 1), before=date(2026, 12, 4))
+    assert held.to_dict("records") == [
+        {"ticker": "AAAA", "date": date(2026, 12, 1), "close": 100.0}
+    ]

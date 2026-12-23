@@ -18,7 +18,11 @@ from pathlib import Path
 import duckdb
 
 from idx_signal import config
-from idx_signal.warehouse import latest_ihsg_date, tickers_with_full_load
+from idx_signal.warehouse import (
+    latest_ihsg_date,
+    recent_closes,
+    tickers_with_full_load,
+)
 
 # The two helpers are re-exported: they work on tables as well as views.
 __all__ = [
@@ -28,6 +32,7 @@ __all__ = [
     "latest_ihsg_date",
     "load_day",
     "load_partition",
+    "recent_closes",
     "recently_active_tickers",
     "tickers_with_full_load",
 ]

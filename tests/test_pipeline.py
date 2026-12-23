@@ -69,6 +69,13 @@ def calls(tmp_path, monkeypatch):
         ),
     )
     monkeypatch.setattr(
+        pipeline.cloud,
+        "recent_closes",
+        lambda con, start, before=None: (
+            log.append(("held_from", start, before)) or "the closes held"
+        ),
+    )
+    monkeypatch.setattr(
         pipeline.config, "last_evening_jakarta", lambda: date(2026, 12, 3)
     )
     monkeypatch.setattr(
@@ -108,6 +115,7 @@ def test_daily_job_prod_loads_then_transforms(calls):
         "universe",
         "full_before",
         "since_before",
+        "held_from",
         "close",
         "prices",
         "load_day",
@@ -118,7 +126,9 @@ def test_daily_job_prod_loads_then_transforms(calls):
     # Today's own full loads are ignored, so a same-day re-run redoes them.
     assert calls.log[1] == ("full_before", LOAD)
     assert calls.log[2] == ("since_before", LOAD)
-    kwargs = calls.log[4][3]
+    assert calls.log[3] == ("held_from", date(2026, 11, 23), LOAD)
+    kwargs = calls.log[5][3]
+    assert kwargs["loaded_closes"] == "the closes held"
     assert kwargs["expected_active"] == {"BBCA"}
     assert kwargs["needs_full"] == {"GOTO"}  # universe minus already fully loaded
     assert kwargs["since"] == date(2026, 12, 3)
@@ -212,6 +222,7 @@ def test_no_new_data_skips_load_and_transform(calls, tmp_path, monkeypatch):
         "universe",
         "full_before",
         "since_before",
+        "held_from",
         "close",
         "prices",
     ]
