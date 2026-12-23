@@ -126,6 +126,31 @@ TRIAL_MIN_TRADES = 20
 
 GATE_COLUMNS = ["strategy", "on_trial", "passes", "fail_reason"]
 
+# What the Portfolio page shows of backtest.portfolio_results.
+PORTFOLIO_COLUMNS = [
+    "portfolio",
+    "period",
+    "start_date",
+    "end_date",
+    "max_positions",
+    "max_new_per_day",
+    "is_main",
+    "start_balance",
+    "final_best",
+    "worst_fall_best",
+    "final_random_p50",
+    "beaten_share",
+    "random_runs",
+    "trades_taken",
+    "win_rate",
+    "skipped_share",
+    "verdict",
+    "final_ihsg",
+    "worst_fall_ihsg",
+]
+
+PORTFOLIO_DAILY_COLUMNS = ["date", "best", "random_p5", "random_p95", "ihsg"]
+
 TRIAL_RESULT_COLUMNS = [
     "kind",
     "strategy",
@@ -827,6 +852,48 @@ def rule_gate(cur) -> pd.DataFrame:
         WHERE run_id = {MARTS_RUN}
         ORDER BY strategy
         """,
+    )
+
+
+def portfolio_results(cur) -> pd.DataFrame:
+    """The simulation with limited money: a row per portfolio, period and setting.
+
+    Empty until `idx portfolio` has run for the backtest on show: a result of an
+    older backtest would not match the other pages.
+    """
+    if not _table_exists(cur, "backtest", "portfolio_results") or not _backtest_ready(
+        cur
+    ):
+        return pd.DataFrame(columns=PORTFOLIO_COLUMNS)
+    return _frame(
+        cur,
+        f"""
+        SELECT {", ".join(PORTFOLIO_COLUMNS)}
+        FROM idx.backtest.portfolio_results
+        WHERE run_id = {MARTS_RUN}
+        ORDER BY period, portfolio, start_balance, max_positions, max_new_per_day
+        """,
+        date_columns=["start_date", "end_date"],
+    )
+
+
+def portfolio_daily(cur, portfolio: str, period: str, start: int) -> pd.DataFrame:
+    """One portfolio day by day (main limits), starting with `start` rupiah."""
+    if not _table_exists(cur, "backtest", "portfolio_daily") or not _backtest_ready(
+        cur
+    ):
+        return pd.DataFrame(columns=PORTFOLIO_DAILY_COLUMNS)
+    return _frame(
+        cur,
+        f"""
+        SELECT {", ".join(PORTFOLIO_DAILY_COLUMNS)}
+        FROM idx.backtest.portfolio_daily
+        WHERE run_id = {MARTS_RUN}
+          AND portfolio = ? AND period = ? AND start_balance = ?
+        ORDER BY date
+        """,
+        [portfolio, period, start],
+        date_columns=["date"],
     )
 
 

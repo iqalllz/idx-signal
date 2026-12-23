@@ -1,6 +1,6 @@
-"""The price chart of one stock, as a Plotly figure.
+"""The Plotly figures: the price of one stock, and the balance of a portfolio.
 
-A pure function: DataFrames in, a figure out. No Streamlit and no database, so
+Pure functions: DataFrames in, a figure out. No Streamlit and no database, so
 the page stays thin and the tests need no fixtures. The smaller drawings are in
 drawings.py.
 """
@@ -183,4 +183,52 @@ def price_chart(
     fig.update_xaxes(fixedrange=True, rangebreaks=[{"bounds": ["sat", "mon"]}])
     fig.update_yaxes(fixedrange=True, side="right", nticks=5)
     fig.update_yaxes(showticklabels=False, showgrid=False, row=2, col=1)
+    return fig
+
+
+def balance_chart(daily: pd.DataFrame) -> go.Figure:
+    """A portfolio's balance per day, in million rupiah, against chance and IHSG.
+
+    Only the result is coloured; everything it is compared with is grey. The band is
+    two invisible lines with the space between them filled, drawn first so that the
+    lines stay on top.
+    """
+    if daily.empty:
+        return go.Figure()
+
+    def line(column: str, name: str, style: dict, **options) -> go.Scatter:
+        return go.Scatter(
+            x=daily["date"],
+            y=daily[column] / 1e6,
+            name=name,
+            mode="lines",
+            line=style,
+            hovertemplate="Rp%{y:,.1f}m",
+            **options,
+        )
+
+    hidden = {"width": 0, "color": NEUTRAL}
+    fig = go.Figure(
+        [
+            line("random_p5", "Random, low end", hidden, showlegend=False),
+            line(
+                "random_p95",
+                "9 of 10 random runs",
+                hidden,
+                fill="tonexty",
+                fillcolor="rgba(138,149,163,0.25)",  # NEUTRAL
+            ),
+            line("ihsg", "IHSG", {"color": NEUTRAL, "width": 2, "dash": "dash"}),
+            line("best", "Best record first", {"color": ACCENT, "width": 2}),
+        ]
+    )
+    fig.update_layout(
+        height=340,
+        dragmode=False,
+        hovermode="x unified",
+        margin={"l": 0, "r": 0, "t": 10, "b": 10},
+        legend={"orientation": "h", "y": 1.02, "yanchor": "bottom", "x": 0},
+    )
+    fig.update_xaxes(fixedrange=True)
+    fig.update_yaxes(fixedrange=True, side="right", nticks=5)
     return fig

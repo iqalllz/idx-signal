@@ -21,6 +21,9 @@ NAMES = {
     "volume_spike_calm": "Volume spike, calm day",
 }
 
+# The simulation also follows all rules together, as the digest sends them.
+DIGEST_NAME = "The digest"
+
 WHAT = {
     "volume_spike": "Buys after a day of unusually heavy trading that closes up.",
     "donchian": "Buys when the close breaks above its recent high.",

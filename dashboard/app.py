@@ -25,9 +25,12 @@ today = st.Page("pages/today.py", title="Today", url_path="today")
 stock = st.Page("pages/stock.py", title="Stock", url_path="stock")
 live = st.Page("pages/live.py", title="Live vs backtest", url_path="live")
 strategies = st.Page("pages/strategies.py", title="Strategies", url_path="strategies")
+portfolio = st.Page("pages/portfolio.py", title="Portfolio", url_path="portfolio")
 
 # The built-in menu is hidden: on a phone it folds away behind an icon.
-page = st.navigation([home, today, stock, live, strategies], position="hidden")
+page = st.navigation(
+    [home, today, stock, live, strategies, portfolio], position="hidden"
+)
 
 # "wide" would stretch over a whole monitor. The outer container centres an
 # inner one that is at most 1080 pixels wide (a phone simply uses its width).
@@ -41,4 +44,5 @@ with (
         st.page_link(stock, label="Stock")
         st.page_link(live, label="Live")
         st.page_link(strategies, label="Strategies")
+        st.page_link(portfolio, label="Portfolio")
     page.run()

@@ -597,3 +597,39 @@ def test_trial_results_without_any_live_signal_table(trial_db):
     got = queries.trial_results(attach(trial_db))
     assert got["kind"].tolist() == ["trial"]
     assert got["closed"].tolist() == [3]
+
+
+# --- the portfolio simulation ---------------------------------------------------
+
+
+def test_portfolio_results_of_the_run_on_show(portfolio_db):
+    results = queries.portfolio_results(attach(portfolio_db))
+    assert list(results.columns) == queries.PORTFOLIO_COLUMNS
+    assert len(results) == 5 * 13
+    main = results[results["is_main"]].set_index(["portfolio", "period"])
+    assert main.loc[("digest", "since_digest"), "final_best"] == 96_000_000
+    assert main.loc[("digest", "since_digest"), "start_date"] == date(2025, 9, 1)
+
+
+def test_portfolio_daily_is_one_line(portfolio_db):
+    daily = queries.portfolio_daily(
+        attach(portfolio_db), "digest", "since_digest", 10_000_000
+    )
+    assert list(daily["date"]) == [date(2026, 12, 3), date(2026, 12, 4)]
+    assert list(daily["best"]) == [10_000_000, 9_600_000]
+
+
+def test_portfolios_are_empty_without_tables(cur):
+    assert queries.portfolio_results(cur).empty
+    assert "verdict" in queries.portfolio_results(cur).columns
+    daily = queries.portfolio_daily(cur, "digest", "since_digest", 100_000_000)
+    assert daily.empty
+
+
+def test_portfolios_of_another_run_are_not_shown(portfolio_db):
+    with duckdb.connect(str(portfolio_db)) as con:
+        con.execute("UPDATE backtest.portfolio_results SET run_id = 'r1'")
+        con.execute("UPDATE backtest.portfolio_daily SET run_id = 'r1'")
+    cur = attach(portfolio_db)
+    assert queries.portfolio_results(cur).empty
+    assert queries.portfolio_daily(cur, "digest", "since_digest", 100_000_000).empty
