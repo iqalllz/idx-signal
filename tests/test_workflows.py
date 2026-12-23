@@ -155,16 +155,30 @@ def test_monthly_backtest_schedule_and_shared_concurrency():
     assert wf["jobs"]["run"]["timeout-minutes"] == 90
 
 
+def test_monthly_portfolio_runs_after_the_backtest():
+    wf = load("monthly-backtest.yml")
+    names = [s.get("name") for s in steps(wf, "run")]
+    after = names.index("Run monthly backtest") + 1
+    assert names[after] == "Run portfolio simulation"
+    # Its own failure must not read as a failed backtest.
+    hint = steps(wf, "run")[-1]["run"]
+    assert "the backtest and the live list are already saved" in hint
+
+
 def test_monthly_backtest_token_only_on_run_step_and_pins():
     text = (WORKFLOWS / "monthly-backtest.yml").read_text()
     wf = load("monthly-backtest.yml")
-    run = [s for s in steps(wf, "run") if s.get("name") == "Run monthly backtest"]
-    assert len(run) == 1
-    assert run[0]["run"] == "uv run idx backtest --target prod"
-    assert run[0]["env"] == {"MOTHERDUCK_TOKEN": "${{ secrets.MOTHERDUCK_TOKEN }}"}
+    names = ("Run monthly backtest", "Run portfolio simulation")
+    run = [s for s in steps(wf, "run") if s.get("name") in names]
+    assert [s["run"] for s in run] == [
+        "uv run idx backtest --target prod",
+        "uv run idx portfolio --target prod",
+    ]
+    for step in run:
+        assert step["env"] == {"MOTHERDUCK_TOKEN": "${{ secrets.MOTHERDUCK_TOKEN }}"}
     assert "env" not in wf
     assert "env" not in wf["jobs"]["run"]
-    assert all("env" not in s for s in steps(wf, "run") if s is not run[0])
+    assert all("env" not in s for s in steps(wf, "run") if s not in run)
     assert text.count("secrets.") == text.count("${{ secrets.MOTHERDUCK_TOKEN }}")
     uses = [s["uses"] for s in steps(wf, "run") if "uses" in s]
     assert "actions/checkout@v7" in uses

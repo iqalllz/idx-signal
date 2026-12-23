@@ -3,10 +3,13 @@
 from datetime import date
 
 import duckdb
+import pandas as pd
 import pytest
 from test_backtest_store import make_baseline, make_gate, make_result
+from test_portfolio_store import make_daily, make_results
 
 from idx_signal.backtest import report, store
+from idx_signal.portfolio.store import write_portfolios
 
 DISCLAIMER = "Strategy output based on past data, not investment advice."
 
@@ -158,3 +161,68 @@ def test_report_of_a_backtest_from_before_the_gate_still_works(con):
     section = text.split("## Which rules pass the gate")[1].split("\n## ")[0]
     assert "Not judged yet: run `idx backtest` again." in section
     assert "Pooled out-of-sample results" in text
+
+
+# --- the portfolio simulation -------------------------------------------------
+
+
+def _portfolios(con, run_id: str | None = None):
+    """Two portfolios with every amount and every limit, as `idx portfolio` stores them."""
+    rows = []
+    limits = [(a, 10, 2) for a in (10, 25, 50, 100, 250)]
+    limits += [(100, p, n) for p in (5, 10, 20) for n in (1, 2, 5) if (p, n) != (10, 2)]
+    for name, period in (("ma_cross", "since_2023"), ("digest", "since_digest")):
+        for amount, positions, new in limits:
+            start = amount * 1_000_000
+            rows.append(
+                make_results(
+                    name,
+                    period=period,
+                    is_main=(amount, positions, new) == (100, 10, 2),
+                    max_positions=positions,
+                    max_new_per_day=new,
+                    start_balance=start,
+                    final_best=start * (0.8 if positions == 10 else 1.3),
+                    final_random_p5=start * 0.5,
+                    final_random_p95=start * 0.9,
+                    final_ihsg=start * 0.7,
+                    worst_fall_best=-0.4,
+                    worst_fall_ihsg=-0.46,
+                    beaten_share=0.93,
+                    win_rate=0.41,
+                    trades_taken=148,
+                    verdict="no better than random",
+                )
+            )
+    (latest,) = con.execute("SELECT run_id FROM backtest.runs").fetchone()
+    write_portfolios(con, pd.concat(rows), make_daily(), latest)
+    if run_id is not None:  # left over from an older backtest
+        con.execute(f"UPDATE backtest.portfolio_results SET run_id = '{run_id}'")
+
+
+def _portfolio_section(con) -> str:
+    _, text = report.build_report(con)
+    return text.split("## With limited money")[1].split("\n## ")[0]
+
+
+def test_report_shows_the_portfolios(con):
+    _portfolios(con)
+    section = _portfolio_section(con)
+    assert (
+        "| digest | since_digest | 80.0 | 70.0 | -40.0% | -46.0% | 50.0 to 90.0"
+        " | 93.0% | 148 | 41.0% | no better than random |"
+    ) in section
+    assert "| ma_cross | since_2023 | 80.0 |" in section
+    assert "| Portfolio | Period | Rp10m | Rp25m | Rp50m | Rp100m | Rp250m |" in section
+    assert "| digest | since_digest | -20.0% | -20.0% | -20.0% |" in section
+    assert "| Portfolio | Period | 5 / 1 | 5 / 2 | 5 / 5 | 10 / 1 | 10 / 2 |" in section
+    assert "| digest | since_digest | 30.0% | 30.0% | 30.0% | -20.0% |" in section
+
+
+def test_report_without_portfolios_still_works(con):
+    missing = "Not simulated for this backtest yet: run `idx portfolio`."
+    assert missing in _portfolio_section(con)
+    _portfolios(con, run_id="an-older-run")
+    section = _portfolio_section(con)
+    assert missing in section
+    assert "digest" not in section
