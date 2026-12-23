@@ -208,12 +208,12 @@ A new dashboard page, "Portfolio", linked like the others. Numbers below are mad
 
     (line: best record.  grey band: 90% of the random runs.  dashed: IHSG)
 
-    No.  It made money
-    Yes. It did better than IHSG
-    No.  Picking by record beat random picks (better than 412 of 1,000)
+    Did it make money? No
+    Did it do better than IHSG? Yes
+    Did picking by record beat random picks? No (better than 412 of 1,000)
 
-    All portfolios          best record   random (middle)   IHSG
-    The digest                 Rp81m          Rp83m         Rp69m
+    All portfolios          best record   random (middle)
+    The digest                 Rp81m          Rp83m
     Oversold bounce, weak      ...
 
     > Other limits (5, 10, 20 stocks; 1, 2, 5 buys a day)

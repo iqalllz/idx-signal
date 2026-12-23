@@ -63,8 +63,14 @@ def test_one_trade_by_hand():
     book = prepare(trades(trade("AAAA", 0, 1, 3, 1000, 0.10)), prices, DAYS[:5], FEES)
     run = simulate(book, np.zeros(1), Limits(1_000_000, 2, 1))
     assert run.balance == pytest.approx(
-        [1_000_000, 500_000 + 500_000 * 0.998 * 1.01, 500_000 + 500_000 * 0.998 * 1.02,
-         1_050_000, 1_050_000])
+        [
+            1_000_000,
+            500_000 + 500_000 * 0.998 * 1.01,
+            500_000 + 500_000 * 0.998 * 1.02,
+            1_050_000,
+            1_050_000,
+        ]
+    )
     assert list(run.taken) == [0]
 ```
 
@@ -96,7 +102,7 @@ Each trade gets a `path`: what Rp1 paid is worth at each close from the entry da
 - [ ] **Step 4: Implement `simulate`** with this loop. Speed matters (87,000 runs): do not value positions one by one each day.
 
 ```python
-worth = np.zeros(n)      # all holdings at each close, incl. money from that day's sales
+worth = np.zeros(n)  # all holdings at each close, incl. money from that day's sales
 freed = np.zeros(n + 1)  # sale money that becomes cash on this day
 for d in range(n):
     cash += freed[d]
