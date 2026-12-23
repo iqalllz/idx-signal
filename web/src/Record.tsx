@@ -1,13 +1,13 @@
 import { outcome, percent } from "./format";
 import { HIGHEST, LOWEST, stackDots } from "./layout";
-import type { Position } from "./types";
+import type { PastTrades, Position } from "./types";
 import { useWidth } from "./useWidth";
 
 const STEP = 8.5; // pixels between two dots in a stack
 const RADIUS = 3.6;
 
 /** Every past trade as one dot: losses left of the zero line, wins right. */
-function DotStrip({ returns }: { returns: number[] }) {
+export function DotStrip({ returns }: { returns: number[] }) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const columns = Math.floor(width / 9);
   const step = width / columns;
@@ -54,23 +54,29 @@ function DotStrip({ returns }: { returns: number[] }) {
   );
 }
 
+/** "10 of 23 past trades won. The typical one lost 1.3%..." */
+export function recordWords({ returns, won, typical, average, without_best }: PastTrades) {
+  if (typical === undefined || average === undefined) return null;
+  return (
+    <>
+      <strong>
+        {won} of {returns.length} past trades won.
+      </strong>{" "}
+      The typical one {outcome(typical)}. The average is {percent(average)}
+      {without_best != null && `, or ${percent(without_best)} without the single best trade`}.
+    </>
+  );
+}
+
+type RecordProps = { record: PastTrades; quoted?: Position["quoted"] };
+
 /** How far a signal can be trusted: the dots, then the same thing in words. */
-export function Record({ position }: { position: Position }) {
-  const { record, quoted } = position;
-  const { returns, won, typical, average, without_best } = record;
-  if (typical === undefined || average === undefined) {
-    return <p>This rule has no past trades on this stock.</p>;
-  }
+export function Record({ record, quoted }: RecordProps) {
+  if (record.returns.length === 0) return <p>This rule has no past trades on this stock.</p>;
   return (
     <div className="record">
-      <DotStrip returns={returns} />
-      <p>
-        <strong>
-          {won} of {returns.length} past trades won.
-        </strong>{" "}
-        The typical one {outcome(typical)}. The average is {percent(average)}
-        {without_best != null && `, or ${percent(without_best)} without the single best trade`}.
-      </p>
+      <DotStrip returns={record.returns} />
+      <p>{recordWords(record)}</p>
       {quoted && (
         <p className="note">
           The digest said {quoted.trades} trades with an average of {percent(quoted.average)}, from

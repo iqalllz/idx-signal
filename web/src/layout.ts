@@ -25,13 +25,16 @@ export function stackDots(returns: number[], columns: number) {
   return { zero, stacks };
 }
 
-/** The background of a tile: which way, and how far, in three steps. */
-export function shade(result: number | null): string {
+/**
+ * The background of a tile: which way, and how far, in three steps. The standard steps
+ * fit one trade; an average over a whole year moves less, and needs smaller ones.
+ */
+export function shade(result: number | null, [some, much] = [0.05, 0.15]): string {
   if (result === null) return "flat";
   const way = direction(result);
   if (way === "flat") return "flat";
   const size = Math.abs(result);
-  return `${way}-${size < 0.05 ? 1 : size < 0.15 ? 2 : 3}`;
+  return `${way}-${size < some! ? 1 : size < much! ? 2 : 3}`;
 }
 
 export type Lane = { label: string; spoken: string; positions: Held[] };

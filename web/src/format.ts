@@ -14,6 +14,16 @@ export function rupiah(value: number): string {
   return `Rp${Math.round(value).toLocaleString("en-US")}`;
 }
 
+/** 96_150_698 -> "Rp96.2m": the exact rupiah would suggest too much precision. */
+export function millions(value: number): string {
+  return `Rp${(value / 1e6).toFixed(1)}m`;
+}
+
+/** 0.4286 -> "43%" */
+export function share(part: number): string {
+  return `${Math.round(part * 100)}%`;
+}
+
 /** Which way a result went, judged as it is shown: 0.0% is neither. */
 export function direction(value: number): "gain" | "loss" | "flat" {
   if (percent(value) === "0.0%") return "flat";
@@ -46,6 +56,16 @@ function parts(date: string) {
 export function longDate(date: string): string {
   const { weekday, number, month } = parts(date);
   return `${weekday} ${number} ${month}`;
+}
+
+/** "22 Dec 2026" */
+export function fullDate(date: string): string {
+  return `${shortDate(date)} ${date.slice(0, 4)}`;
+}
+
+/** "Sep 2025" */
+export function monthYear(date: string): string {
+  return fullDate(date).split(" ").slice(1).join(" ");
 }
 
 /** "22 Dec" */

@@ -1,7 +1,7 @@
 import { direction, percent, rupiah } from "./format";
-import { stockLink } from "./links";
 import { PriceChart } from "./PriceChart";
 import { Record } from "./Record";
+import { Link, stockLink } from "./router";
 import type { Signal } from "./types";
 
 /** One new signal: what, why it fired, and how the rule did here before. */
@@ -11,9 +11,9 @@ export function NewSignal({ signal }: { signal: Signal }) {
     <article className="signal">
       <div className="top">
         <h3>
-          <a className="ticker" href={stockLink(signal)}>
+          <Link className="ticker" to={stockLink(signal)}>
             {ticker}
-          </a>
+          </Link>
         </h3>
         {last_close !== null && (
           <span className="price">
@@ -30,7 +30,7 @@ export function NewSignal({ signal }: { signal: Signal }) {
       <p>
         <strong>{rule}.</strong> {why}
       </p>
-      <Record position={signal} />
+      <Record record={signal.record} quoted={signal.quoted} />
     </article>
   );
 }

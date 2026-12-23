@@ -22,6 +22,6 @@ key.json
 # The React page: installed packages, the build, and its private data file
 web/node_modules/
 web/dist/
-web/public/today.json
-web/public/today.tmp
+web/public/data/
+web/public/data.*/
 web/.env.local

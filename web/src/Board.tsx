@@ -1,7 +1,7 @@
 import { Fragment, useState } from "react";
 import { percent, rupiah } from "./format";
 import { lanes, shade } from "./layout";
-import { stockLink } from "./links";
+import { Link, stockLink } from "./router";
 import { Record } from "./Record";
 import type { Held } from "./types";
 
@@ -20,9 +20,9 @@ export function Details({ position, id }: { position: Held; id: string }) {
         {thin && " Thinly traded."}
         {sold_because && ` To be sold because ${sold_because}.`}
       </p>
-      <Record position={position} />
+      <Record record={position.record} quoted={position.quoted} />
       <p>
-        <a href={stockLink(position)}>Open {ticker}</a>
+        <Link to={stockLink(position)}>Open {ticker}</Link>
       </p>
     </div>
   );

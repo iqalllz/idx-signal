@@ -1,20 +1,21 @@
-# Phase 7 study guide: the Today page in React
+# Phase 7 study guide: the website in React
 
 Written for you, the owner, to read before an interview. Checked against the code on
 23 Dec 2026.
 
 ## What we built
 
-The Today page again, in React and TypeScript, because Streamlit decides too much about
-how a page looks. It runs on your laptop only. **It is not online yet**, and the
-Streamlit app stays as it is, with all its pages.
+The dashboard again, as a website in React and TypeScript, because Streamlit decides too
+much about how a page looks. It has the same five pages, plus two new things: a search
+box for stocks on every page, and a list of all stocks. It runs on your laptop only.
+**It is not online yet**, and the Streamlit app stays as it is.
 
-The sentence to be able to say: "Python calculates everything and writes one JSON file;
-React only draws it. So the browser never gets a database token, and the old and the new
-page cannot disagree, because they use the same queries."
+The sentence to be able to say: "Python calculates everything and writes JSON files;
+React only draws them. So the browser never gets a database token, and the old and the
+new pages cannot disagree, because they use the same queries."
 
 ```
-MotherDuck share --> web/export_data.py --> today.json --> React page in the browser
+MotherDuck share --> web/export_data.py --> web/public/data/*.json --> React in the browser
                      (same queries and
                       sums as Streamlit)
 ```
@@ -28,47 +29,87 @@ MotherDuck share --> web/export_data.py --> today.json --> React page in the bro
 - **State**: what a component remembers between two drawings, such as which tile is
   open. `useState` gives the value and a function to change it. Changing it makes React
   draw that component again.
-- **Vite**: runs the page while you develop, and builds the small files to publish.
+- **Router**: the part that looks at the address and decides which page to show.
+- **Single-page app**: one HTML file for all addresses. Links change the address and the
+  content, without loading everything again.
+- **Vite**: runs the site while you develop, and builds the small files to publish.
 
 ## The files, in reading order
 
+Python, in `web/export/`. Each page has its own module:
+
 | File | What it does |
 |---|---|
-| `web/export_data.py` | Python. Reads the data, does the sums, writes `today.json` |
-| `web/src/types.ts` | The shape of that file, for TypeScript |
-| `web/src/main.tsx` | Starts React |
-| `web/src/App.tsx` | Loads the file; shows "loading", "failed" or the page |
-| `web/src/TodayPage.tsx` | The page: the day, the new signals, the held ones, the finished ones |
-| `web/src/NewSignal.tsx` | One new signal |
-| `web/src/PriceChart.tsx` | Price line and volume bars, with a reading under your finger |
-| `web/src/Record.tsx` | The dots, and the record in words |
-| `web/src/Board.tsx` | The tiles, and what opens under one |
-| `web/src/layout.ts` | Where dots and tiles go. Only arithmetic, no React |
-| `web/src/format.ts` | Numbers and dates as words |
-| `web/src/styles.css` | All colours, sizes and spacing |
+| `web/export_data.py` | The command. Writes every file into a new folder, then swaps the folders |
+| `source.py` | Opens the laptop file, or copies the tables from the share |
+| `convert.py` | Small sums and conversions that more than one page needs |
+| `today.py`, `stocks.py`, `strategies.py`, `portfolio.py`, `live.py` | One page each |
+
+What they write:
+
+| File | How many | What is in it |
+|---|---|---|
+| `today.json`, `strategies.json`, `portfolio.json`, `live.json` | 1 each | One page |
+| `stocks.json` | 1 | Every stock in one line, for the list and the search |
+| `stock/BBCA.json` | 1 per stock | Its prices, rules, past trades and live signals |
+| `balance/...json` | 1 per choice on the Portfolio page | The lines of its chart |
+
+React, in `web/src/`:
+
+| File | What it does |
+|---|---|
+| `types.ts` | The shape of the data files, for TypeScript |
+| `App.tsx` | The bar on top, the page for the address, and what shows when a file fails |
+| `router.tsx` | Links and addresses, without reloading |
+| `data.ts` | Loads a file once and keeps it |
+| `SearchBox.tsx`, `findStocks.ts` | The search, and the order of what it finds |
+| `TodayPage.tsx`, `NewSignal.tsx`, `Board.tsx`, `PriceChart.tsx` | Today |
+| `StockPage.tsx`, `StockList.tsx`, `StockChart.tsx`, `SignalPanel.tsx` | Stocks |
+| `StrategiesPage.tsx` | Strategies |
+| `PortfolioPage.tsx`, `BalanceChart.tsx` | Portfolio |
+| `LivePage.tsx` | Live |
+| `Record.tsx`, `Choice.tsx` | Pieces that several pages use |
+| `layout.ts`, `scale.ts`, `format.ts` | Only arithmetic and words, no React |
+| `styles.css`, `pages.css` | All colours, sizes and spacing |
 
 ## The choices, and why
 
-- **A file, not an API.** The data changes once a day. A server that asks the database
-  on every visit would cost compute, need a token, and could fail in the evening.
+- **Files, not an API.** The data changes once a day. A server that asks the database on
+  every visit would cost compute, need a token, and could fail in the evening.
+- **One file per stock.** All prices together are 55 MB. One stock is about 75 KB, or
+  18 KB after compression, so a phone loads only what you look at.
 - **The sums stay in Python.** `records.py` and `rules.py` are tested already. The same
   sum in two languages would one day give two answers.
 - **`null`, never `NaN`.** Pandas uses NaN for "missing", but NaN is not valid JSON and
   would stop the page. `json.dumps(allow_nan=False)` fails in Python instead, where we
   see it.
-- **No chart library.** The two drawings are a few dozen lines of SVG each. A library
-  would be larger than the page.
+- **Copy first, then ask.** The export asks for each stock separately. Over the internet
+  that would be a thousand slow trips, so the tables are copied into memory once.
+- **Swap the folder at the end.** If the export fails halfway, the old files stay whole.
+- **Every choice is in the address.** `/portfolio?portfolio=digest&money=50` can be
+  shared, and the back button works. They are the same addresses as in Streamlit.
+- **No router, chart or design library.** The router is one short file and the charts
+  are plain SVG. You can explain every line.
 - **The board.** Every held position has a deadline, so tiles are grouped by the trading
   days left. A list of 37 lines hides that; the board shows it at once.
-- **Colour is never the only sign.** Each tile also has its plus or minus, and wins are
+- **Colour is never the only sign.** Results also have a plus or minus, and wins are
   always right of the zero line.
+- **The stock list is by ticker.** A ranking would read as advice.
 
-## One trick worth knowing: `grid-auto-flow: dense`
+## Tricks worth knowing
 
-When you open a tile, its details need the full width, directly under that row. The
-details come right after the tile in the HTML, so the Tab key goes there next. Normally
-that would push the rest of the row below the details. `dense` tells the grid to fill
-gaps with later tiles, so the row stays complete. No measuring in JavaScript.
+**Transitions.** When you follow a link, the next page may still need its file. React's
+`useTransition` keeps the old page on screen until the new one is ready, so there is no
+empty flash. `use(promise)` in `data.ts` is what tells React to wait.
+
+**The order of the search.** Exact ticker first, then tickers that start with what you
+typed, then names with a word that starts with it, then the rest. It is a plain function
+(`findStocks.ts`), so it is tested without a browser.
+
+**`grid-auto-flow: dense`.** When you open a tile on Today, its details need the full
+width, directly under that row. They come right after the tile in the HTML, so the Tab
+key goes there next. Normally that would push the rest of the row below the details.
+`dense` tells the grid to fill gaps with later tiles, so the row stays complete.
 
 ## Questions they may ask
 
@@ -76,26 +117,33 @@ gaps with later tiles, so the row stays complete. No measuring in JavaScript.
 Control over the phone layout and the touch behaviour. The price is a second language
 and a build step. For an internal tool I would stay with Streamlit.
 
-**2. How do you know that both pages show the same numbers?**
+**2. How do you know that both dashboards show the same numbers?**
 They call the same functions in `queries.py`, `records.py` and `rules.py`. The tests
-check the exported file against a tiny database with known answers.
+check the exported files against a tiny database with known answers.
 
 **3. What does the browser get to see?**
-Only `today.json`. No token, no database address. But the file itself is private, so
-the site needs a login before it goes online.
+Only the JSON files. No token, no database address. But the files themselves are
+private, so the site needs a login before it goes online.
 
 **4. How do you test it without a browser?**
-The logic is in plain functions. For the page, React writes the HTML as text, and the
-tests read that text for each kind of evening: nothing new, a late digest, missing
-values.
+The logic is in plain functions. For the pages, React writes the HTML as text, and the
+tests read that text for each state: nothing new, a sold trade, a rule under test,
+missing values.
 
-**5. How do you know that the types match the file?**
-Today only by hand: `types.ts` and `export_data.py` have to be changed together.
-TypeScript trusts what `fetch` returns. A shared schema would close that gap.
+**5. How do you know that the types match the files?**
+Today only by hand: `types.ts` and `web/export/` have to be changed together. TypeScript
+trusts what `fetch` returns. A shared schema would close that gap.
+
+**6. Why write your own router?**
+Five addresses need little: read the address, change it, and listen to the back button.
+With nested pages or many developers I would take a known library.
+
+**7. What would break first if this grew?**
+The export writes every stock again each time, about half a minute for 975 stocks. With
+far more data I would write only the stocks that changed.
 
 ## Known limits
 
 - Not online: hosting, a login and a step in the evening job are still to do.
-- Only the Today page. The others open in Streamlit.
-- The file is as new as the last time the export ran.
+- The files are as new as the last time the export ran.
 - A new digest does not appear in a page that is already open; reload it.

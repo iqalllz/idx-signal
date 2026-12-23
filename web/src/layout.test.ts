@@ -20,9 +20,9 @@ test("equal results are stacked", () => {
 });
 
 test("a tile gets darker the further it moved", () => {
-  expect([0.01, 0.05, 0.15].map(shade)).toEqual(["gain-1", "gain-2", "gain-3"]);
+  expect([0.01, 0.05, 0.15].map((result) => shade(result))).toEqual(["gain-1", "gain-2", "gain-3"]);
   expect(shade(-0.2)).toBe("loss-3");
-  expect([0.0001, null].map(shade)).toEqual(["flat", "flat"]);
+  expect([0.0001, null].map((result) => shade(result))).toEqual(["flat", "flat"]);
 });
 
 test("lanes: due first, then the fewest days left, unknown last", () => {

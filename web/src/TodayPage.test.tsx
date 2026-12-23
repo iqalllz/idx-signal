@@ -2,16 +2,15 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import { Details } from "./Board";
+import { readerText } from "./readerText";
 import { heldPosition, newSignal, todayPage } from "./samples";
-import { TodayPage } from "./TodayPage";
+import { TodayView } from "./TodayPage";
 import type { Today } from "./types";
 
 const EVENING = new Date("2026-12-04T12:00:00Z");
 
 function show(changes: Partial<Today> = {}, now = EVENING): string {
-  const html = renderToStaticMarkup(<TodayPage page={todayPage(changes)} now={now} />);
-  // Drawings out, tags out: what is left is what a reader reads.
-  return html.replace(/<svg.*?<\/svg>/gs, "").replace(/<[^>]+>/g, "");
+  return readerText(<TodayView page={todayPage(changes)} now={now} />);
 }
 
 test("an ordinary evening", () => {
@@ -56,7 +55,7 @@ test("finished trades: sold, or never bought", () => {
       { ...trade, ticker: "MISS", result: null, not_bought: "limit up, no fill" },
     ],
   });
-  expect(text).toContain("Breakout, 2 Dec+10.0%");
+  expect(text).toContain("Breakout, 2 Dec +10.0%");
   expect(text).toContain("Not bought: limit up, no fill, 2 Dec");
 });
 

@@ -1,8 +1,9 @@
 import { Board } from "./Board";
 import { buyingAt, count, direction, longDate, percent, shortDate } from "./format";
-import { stockLink } from "./links";
+import { useData } from "./data";
 import { NewSignal } from "./NewSignal";
-import type { Finished, Held, Today } from "./types";
+import { Link, stockLink } from "./router";
+import type { Finished, Held, Today, TodayFile } from "./types";
 
 function indexLine({ index, day }: Today): string | null {
   if (!index) return null;
@@ -39,7 +40,7 @@ function FinishedList({ finished }: { finished: Finished[] }) {
       <ul>
         {finished.map((trade) => (
           <li key={`${trade.ticker}-${trade.strategy}-${trade.ended}`}>
-            <a href={stockLink(trade)}>{trade.ticker}</a>
+            <Link to={stockLink(trade)}>{trade.ticker}</Link>
             <span>
               {trade.not_bought ? `Not bought: ${trade.not_bought}` : trade.rule},{" "}
               {shortDate(trade.ended)}
@@ -54,7 +55,17 @@ function FinishedList({ finished }: { finished: Finished[] }) {
   );
 }
 
-export function TodayPage({ page, now }: { page: Today; now: Date }) {
+export function TodayPage() {
+  const page = useData<TodayFile>("today.json");
+  if (page.day === null) {
+    return (
+      <p className="message">No digest yet. The first one is sent after the next evening run.</p>
+    );
+  }
+  return <TodayView page={page} now={new Date()} />;
+}
+
+export function TodayView({ page, now }: { page: Today; now: Date }) {
   const { day, signals, to_sell, held, finished, prices_until } = page;
   const all = [...to_sell, ...held];
   return (

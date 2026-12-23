@@ -85,13 +85,29 @@ h2 {
 .message {
   padding: 2rem 0;
 }
+.page:focus {
+  outline: none;
+}
+/* The next page is loading: only shown when that takes a moment. */
+.page[aria-busy="true"] {
+  opacity: 0.55;
+  transition: opacity 0.2s 0.25s;
+}
 footer {
   margin-top: 2.5rem;
   color: var(--soft);
   font-size: 0.875rem;
 }
 
-/* --- the page links: under the thumb on a phone, on top on a desktop --- */
+/* --- the bar: page links under the thumb on a phone, on top on a desktop --- */
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 0.5rem 1rem;
+  background: var(--ink);
+  color: var(--paper);
+}
 .pages {
   position: fixed;
   inset: auto 0 0;
@@ -138,7 +154,7 @@ footer {
   color: var(--soft);
   font-size: 0.9375rem;
 }
-.day .warning {
+.warning {
   padding: 0.625rem 0.875rem;
   background: var(--wash);
   font-weight: 600;
@@ -254,6 +270,7 @@ svg .strong {
 /* --- the board of held positions --- */
 .held {
   margin-top: 1.5rem;
+  scroll-margin-top: 4rem; /* the bar must not cover the title */
 }
 .axis {
   width: 2.75rem;
@@ -374,12 +391,20 @@ svg .strong {
   .page {
     padding: 0 2rem 4rem;
   }
+  .bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 2rem;
+    /* lines up the first link with the text of the page below it */
+    padding: 0 max(2rem, calc((100% - 76rem) / 2 + 2rem));
+  }
   .pages {
     position: static;
     justify-content: flex-start;
     gap: 0.75rem;
-    /* lines up the first link with the text of the page below it */
-    padding: 0 max(1.5rem, calc((100vw - 76rem) / 2 + 1.5rem));
+    margin-left: -0.5rem;
+    padding: 0;
   }
   .day {
     padding: 2.25rem 0 2rem;

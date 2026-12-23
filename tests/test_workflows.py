@@ -61,9 +61,9 @@ def test_ci_checks_the_react_page():
     assert run_lines(load("ci.yml"), "web") == ["npm ci", "npm test", "npm run build"]
 
 
-def test_the_react_pages_data_file_cannot_be_committed():
+def test_the_react_sites_data_cannot_be_committed():
     # The repository is public and the file names today's signals.
-    path = "web/public/today.json"
+    path = "web/public/data/today.json"
     ignored = subprocess.run(["git", "check-ignore", "-q", path], cwd=ROOT, check=False)
     assert ignored.returncode == 0
 
