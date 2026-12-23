@@ -36,6 +36,7 @@ _PRICE_COLUMNS = [
     "volume",
     "value_traded",
     "has_trade",
+    "split_factor_after",
 ]
 
 # Rows needed before adv20 is defined. Fewer rows would give a noisy average.

@@ -36,6 +36,7 @@ def make_frame(n=30, **overrides):
             "value_traded": 1e9,
             "has_trade": True,
             "adv20": 1e9,
+            "split_factor_after": 1.0,
         }
     )
     for col in ("open", "close"):
@@ -427,3 +428,50 @@ def test_live_mode_pending_exit_says_why(rules):
     assert v.exit_reason == "open" and v.pending_reason is None
     (w,), _ = simulate(f, signals(23, 2), signals(23, 5), rules)
     assert w.exit_reason == "signal" and w.pending_reason is None
+
+
+def split_frame(ratio, day, **overrides):
+    """A flat stock that splits on row `day`: one old share becomes `ratio` new ones."""
+    after = 1000.0 / ratio
+    rows = range(30)
+    return make_frame(
+        open_traded=[1000.0 if r < day else after for r in rows],
+        close_traded=[1000.0 if r < day else after for r in rows],
+        split_factor_after=[ratio if r < day else 1.0 for r in rows],
+        adj_open=after,
+        adj_close=after,
+        **overrides,
+    )
+
+
+def test_sell_on_a_split_day_is_not_locked_at_the_lower_limit(rules):
+    # 1:5 split on row 8: Rp1,000 becomes Rp200, and nothing was lost. Against the
+    # old Rp1,000 the open looks far below the lower limit; against Rp200 it is flat.
+    f = split_frame(5.0, 8)
+    ((t,), _) = simulate(f, signals(30, 2), signals(30, 7), rules)
+    assert (t.exit_idx, t.exit_price) == (8, 200.0)
+    assert t.gross_return == pytest.approx(0.0)
+
+
+def test_buy_on_a_reverse_split_day_is_not_locked_at_the_upper_limit(rules):
+    # 5 old shares become 1: Rp1,000 becomes Rp5,000, which is not a jump.
+    f = split_frame(0.2, 8)
+    ((t,), skips) = simulate(f, signals(30, 7), signals(30, 12), rules)
+    assert (t.entry_idx, t.entry_price) == (8, 5000.0)
+    assert skips == SkipCounts()
+
+
+def test_a_real_lock_on_a_split_day_still_holds(rules):
+    # Reference Rp500 after a 1:2 split: the lower limit is 375 and it opens there.
+    f = split_frame(2.0, 8)
+    f.loc[8, "open_traded"] = 375.0
+    ((t,), _) = simulate(f, signals(30, 2), signals(30, 7), rules)
+    assert t.exit_idx == 9
+
+
+def test_split_while_suspended_uses_the_new_share_price(rules):
+    # No trades on rows 6 to 8, the split on row 8, the first trade on row 9.
+    f = split_frame(5.0, 8, has_trade={6: False, 7: False, 8: False})
+    f.loc[6:8, "close_traded"] = np.nan
+    ((t,), _) = simulate(f, signals(30, 2), signals(30, 5), rules)
+    assert (t.exit_idx, t.exit_price) == (9, 200.0)

@@ -44,6 +44,7 @@ def rising_stock(start=date(2022, 1, 3), end=DATA_END, adv20=1e12):
             "volume": 1e6,
             "value_traded": 1e12,
             "has_trade": True,
+            "split_factor_after": 1.0,
             "adv20": adv20,
         }
     )

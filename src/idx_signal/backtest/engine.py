@@ -14,7 +14,9 @@ IDX realities handled here:
 - Lots: shares are rounded down to whole lots of 100.
 - ARA/ARB: a buy that opens at the upper limit has no sellers (dropped); a sell
   that opens at the lower limit has no buyers (retried the next traded day).
-  The limits come from the previous row's close_traded.
+  The limits come from the previous row's close_traded. On a split day that
+  close is first turned into the price of a new share, as IDX does: 5,000
+  before a 1:5 split is a reference of 1,000.
 - Liquidity: the position may not exceed a share of the 20-day average value
   traded, measured at the signal row (the last information we have).
 - No-trade days: a buy is dropped, a sell waits.
@@ -165,7 +167,15 @@ def simulate(
     # Last row in the whole frame that traded (not just up to `last`).
     traded_rows = np.flatnonzero(traded)
     frame_last_traded = int(traded_rows[-1]) if len(traded_rows) else -1
-    ref_close = prices["close_traded"].ffill().shift(1).to_numpy(dtype=float)
+    # Dividing by the splits still to come puts every close on today's shares;
+    # multiplying by the row's own puts it on the shares traded that day. Rounded,
+    # because the limits depend on price bands and 200.0000001 is in the next one.
+    factor = prices["split_factor_after"].astype(float)
+    ref_close = (
+        ((prices["close_traded"] / factor).ffill().shift(1) * factor)
+        .round(6)
+        .to_numpy(dtype=float)
+    )
 
     signal_rows = np.flatnonzero(np.asarray(entries, dtype=bool))
     trades: list[Trade] = []
