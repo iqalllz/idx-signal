@@ -1,0 +1,32 @@
+version: 2
+
+seeds:
+  - name: price_corrections
+    description: >
+      Repairs for prices Yahoo adjusted wrongly, applied by stg_prices. The factors
+      were worked out from the prices themselves: one factor puts every price of the
+      faulty days back on IDX's price steps, and the daily price limits decide whether
+      a rights issue went through or was postponed.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [ticker, check_date]
+    columns:
+      - name: ticker
+        description: IDX ticker code.
+        data_tests: [not_null]
+      - name: first_date
+        description: First row to repair; empty means from the start of the history.
+      - name: last_date
+        description: Last row to repair.
+        data_tests: [not_null]
+      - name: factor
+        description: What the prices are multiplied by; empty means drop the rows.
+      - name: check_date
+        description: The day on which the fault shows as an impossible move.
+        data_tests: [not_null]
+      - name: check_ratio
+        description: Yahoo's close on check_date over the close before it, with the fault.
+        data_tests: [not_null]
+      - name: reason
+        description: What Yahoo did wrong.

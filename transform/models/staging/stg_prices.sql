@@ -29,6 +29,14 @@
 -- reaches back to the ticker's base_end (otherwise an action could fall in the
 -- gap, unseen). The daily job ensures it: its window starts at the last loaded
 -- trading day, and any action inside the window forces a full reload. Older loads of a ticker are ignored once a newer full load exists.
+--
+-- CORRECTIONS: for some rights issues and splits Yahoo rescales only the last few
+-- days, or nothing, and the price then seems to crash by up to 95% in one day. The
+-- seed price_corrections names the rows and the factor that repairs them (no factor:
+-- the rows are not real prices, drop them). Each correction carries a check: the
+-- close on check_date over the close before it, as Yahoo shows it while the fault is
+-- there. If Yahoo repairs its history that ratio changes and the correction stops by
+-- itself, so it is never applied twice.
 -- Volume is cast to bigint; is_index flags the IHSG benchmark.
 
 with prices as (
@@ -102,18 +110,60 @@ ranked as (
         ) as row_num
     from kept
 
+),
+
+stitched as (
+
+    select
+        * replace (cast(date as date) as date),
+        lag(close) over (partition by ticker order by date) as previous_close
+    from ranked
+    where row_num = 1
+
+),
+
+corrections as (
+
+    -- only those whose fault is still there
+    select c.*
+    from {{ ref('price_corrections') }} as c
+    inner join stitched as s
+        on c.ticker = s.ticker
+        and c.check_date = s.date
+    where abs(s.close / nullif(s.previous_close, 0) / c.check_ratio - 1) < 0.01
+
+),
+
+corrected_rows as (
+
+    -- A row can need several corrections; they multiply (a sum of logarithms).
+    select
+        s.ticker,
+        s.date,
+        exp(sum(ln(coalesce(c.factor, 1)))) as factor,
+        bool_or(c.factor is null) as is_dropped
+    from stitched as s
+    inner join corrections as c
+        on s.ticker = c.ticker
+        and s.date between coalesce(c.first_date, date '1900-01-01') and c.last_date
+    group by s.ticker, s.date
+
 )
 
 select
-    ticker,
-    cast(date as date) as date,
-    open,
-    high,
-    low,
-    close,
-    adj_close,
-    cast(volume as {{ dbt.type_bigint() }}) as volume,
-    ticker = 'IHSG' as is_index,
-    load_date
-from ranked
-where row_num = 1
+    s.ticker,
+    s.date,
+    s.open * coalesce(r.factor, 1) as open,
+    s.high * coalesce(r.factor, 1) as high,
+    s.low * coalesce(r.factor, 1) as low,
+    s.close * coalesce(r.factor, 1) as close,
+    s.adj_close * coalesce(r.factor, 1) as adj_close,
+    -- Fewer rupiah per share means more shares: the money traded stays the same.
+    cast(round(s.volume / coalesce(r.factor, 1)) as {{ dbt.type_bigint() }}) as volume,
+    s.ticker = 'IHSG' as is_index,
+    s.load_date
+from stitched as s
+left join corrected_rows as r
+    on s.ticker = r.ticker
+    and s.date = r.date
+where not coalesce(r.is_dropped, false)

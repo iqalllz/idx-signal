@@ -33,6 +33,7 @@ models:
       daily job starts at the last loaded trading day and reloads the full
       history when an action falls inside its window). A ticker with only
       daily loads keeps them all and triggers warn_ticker_without_full_load.
+      Prices Yahoo adjusted wrongly are repaired with the seed price_corrections.
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:

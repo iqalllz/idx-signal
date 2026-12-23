@@ -819,3 +819,59 @@ def test_missing_stock_close_still_fails_the_build(tmp_path, monkeypatch):
     failed = [r["unique_id"] for r in results["results"] if r["status"] == "fail"]
     # Staging catches it first; dbt then skips everything built on it.
     assert [name.split(".")[2] for name in failed] == ["not_null_stg_prices_close"]
+
+
+def _corrected(con, ticker, *corrections):
+    """stg_prices of one ticker with these rows in the corrections list.
+
+    stg_prices is a view, so it answers for whatever the list holds; the list is put
+    back afterwards because every test in this file shares the warehouse.
+    """
+    con.execute("BEGIN")
+    try:
+        for row in corrections:
+            con.execute(
+                "INSERT INTO staging.price_corrections VALUES (?,?,?,?,?,?,'test')",
+                [ticker, *row],
+            )
+        return con.execute(
+            "SELECT date, close, adj_close, volume FROM staging.stg_prices"
+            " WHERE ticker = ? ORDER BY date",
+            [ticker],
+        ).fetchall()
+    finally:
+        con.execute("ROLLBACK")
+
+
+# GGGG closes at 50, 51, 52 (5 to 7 January), 99 (the 8th) and 54 (the 12th).
+JAN = {d: date(2026, 1, d) for d in (5, 6, 7, 8, 12)}
+
+
+def test_a_correction_scales_the_rows_it_names(built_warehouse):
+    # Everything before the 8th is on an old basis: halve it.
+    rows = _corrected(built_warehouse, "GGGG", (None, JAN[7], 0.5, JAN[8], 99 / 52))
+    assert [r[1] for r in rows] == pytest.approx([25.0, 25.5, 26.0, 99.0, 54.0])
+    assert [r[2] for r in rows] == pytest.approx([25.0, 25.5, 26.0, 99.0, 54.0])
+    # Twice the shares at half the price: the money traded stays the same.
+    assert [r[3] for r in rows] == [2000, 2000, 2000, 1000, 1000]
+
+
+def test_a_correction_stops_once_yahoo_has_repaired_the_prices(built_warehouse):
+    # The list says the 8th was 0.95 of the day before; it is not (any more).
+    rows = _corrected(built_warehouse, "GGGG", (None, JAN[7], 0.5, JAN[8], 0.95))
+    assert [r[1] for r in rows] == [50.0, 51.0, 52.0, 99.0, 54.0]
+
+
+def test_corrections_of_one_stock_multiply(built_warehouse):
+    rows = _corrected(
+        built_warehouse,
+        "GGGG",
+        (None, JAN[7], 0.5, JAN[8], 99 / 52),
+        (JAN[6], JAN[6], 2.0, JAN[6], 51 / 50),
+    )
+    assert [r[1] for r in rows] == pytest.approx([25.0, 51.0, 26.0, 99.0, 54.0])
+
+
+def test_a_correction_without_a_factor_drops_the_rows(built_warehouse):
+    rows = _corrected(built_warehouse, "GGGG", (None, JAN[6], None, JAN[7], 52 / 51))
+    assert [r[0] for r in rows] == [JAN[7], JAN[8], JAN[12]]
