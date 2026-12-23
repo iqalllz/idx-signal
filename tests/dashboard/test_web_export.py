@@ -363,3 +363,28 @@ def test_the_copy_answers_like_the_original(portfolio_db):
         # Not copied: the text of the digests.
         columns = copy.execute("DESCRIBE idx.signals.digests").fetchall()
     assert [column[0] for column in columns] == ["trading_date", "late"]
+
+
+def test_the_copy_can_come_from_a_database_with_another_name(portfolio_db):
+    # On MotherDuck the owner's database is called idx_signal, not idx.
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{portfolio_db}' AS {source.DATABASE} (READ_ONLY)")
+        copy = source.copy_tables(con, source.DATABASE)
+    with source.open_file(str(portfolio_db)) as con:
+        assert today.page(copy) == today.page(con)
+
+
+def test_the_cloud_run_reads_the_owners_database(
+    portfolio_db, tmp_path, monkeypatch, capsys
+):
+    def cloud(token):
+        assert token == "a-token"
+        con = duckdb.connect()
+        con.execute(f"ATTACH '{portfolio_db}' AS idx_signal (READ_ONLY)")
+        return con
+
+    monkeypatch.delenv("IDX_DASHBOARD_DB", raising=False)
+    monkeypatch.setenv("MOTHERDUCK_TOKEN", "a-token")
+    monkeypatch.setattr(source, "open_cloud", cloud)
+    export_data.main(tmp_path / "data")
+    assert "stocks 3" in capsys.readouterr().out

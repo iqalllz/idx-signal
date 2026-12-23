@@ -16,8 +16,8 @@ Write the data files (needs the laptop warehouse, no token):
 IDX_DASHBOARD_DB=data/warehouse.duckdb uv run python web/export_data.py web/public/data
 ```
 
-Or with the newest data from MotherDuck, through the read-only share. This first copies
-the tables it needs, which takes a minute or two:
+Or with the newest data from MotherDuck. This first copies the tables it needs, so it
+takes about a minute:
 
 ```bash
 MOTHERDUCK_TOKEN="$(security find-generic-password -s idx-signal-motherduck -w)" uv run python web/export_data.py web/public/data
@@ -35,7 +35,8 @@ Tests: `npm test --prefix web`. Types and build: `npm run build --prefix web`.
 `.gitignore`. A build copies it into `web/dist/`, so never publish that folder on a site
 without a login.
 
-A host has to answer every address, such as `/stock`, with `index.html`; the page then
-decides what to show.
+Online it runs on Cloudflare, behind a login. `worker/index.ts` checks that login for
+every file, `wrangler.jsonc` holds the settings, and `.github/workflows/publish-site.yml`
+uploads it. Setting it up, once: `docs/setup/website.md`.
 
 How it works, and interview questions: `docs/study/phase-7.md`.

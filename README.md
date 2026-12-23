@@ -29,8 +29,9 @@ sending them (`idx trial`), until they have proved themselves on new days.
 **Phase 6 (portfolio)** replays the saved trades with limited money, for the digest
 and for each rule, and compares choosing by past record with random picks. **Phase 7
 (React site)** is the whole dashboard rebuilt as a website in React and TypeScript
-([`web/`](web/README.md)), with a stock search; it runs on a laptop only and is not
-online yet.
+([`web/`](web/README.md)), with a stock search. It is made to run on Cloudflare behind
+a login, updated by the evening job; the steps to put it online are in
+[`docs/setup/website.md`](docs/setup/website.md).
 
 ## Setup
 
@@ -453,6 +454,8 @@ empty (31 delisted + 27 listed). See `docs/sources.md` for the full results.
   the silent trial.
 - `docs/setup/motherduck.md`: the one-off MotherDuck and GitHub setup.
 - `docs/setup/telegram.md`: the one-off Telegram bot, group and secrets setup.
+- `docs/setup/website.md`: the one-off Cloudflare account, login and upload for the
+  React site.
 - `docs/setup/dashboard.md`: the one-off service account, share, Streamlit
   deploy and viewer invitations.
 - `docs/sources.md`: what was probed, what is blocked, and the real backfill

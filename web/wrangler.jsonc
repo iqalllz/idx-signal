@@ -1,0 +1,22 @@
+// How Cloudflare runs the site. Used by `npx wrangler deploy`.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "idx-signal",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    // Every request passes the lock in worker/index.ts first. Without this line
+    // Cloudflare would hand out the files directly.
+    "run_worker_first": true,
+    // Any address that is not a file gets index.html; React shows the right page.
+    "not_found_handling": "single-page-application"
+  },
+  "workers_dev": true,
+  // No second address for every upload.
+  "preview_urls": false,
+  "send_metrics": false
+  // TEAM_DOMAIN and POLICY_AUD are set as secrets in Cloudflare, not here: this
+  // repository is public. See docs/setup/website.md.
+}

@@ -94,7 +94,7 @@ def main(target: Path) -> None:
         if local:
             con = source.open_file(local)
         else:
-            con = source.copy_tables(source.open_share(token))
+            con = source.copy_tables(source.open_cloud(token), source.DATABASE)
         done = write_all(con, new)
     except duckdb.Error as error:
         # The driver's text can contain the share's address, so only the type.

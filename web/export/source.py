@@ -7,8 +7,10 @@ queries run on the copy. It is attached as `idx`, the name every query uses.
 
 import duckdb
 
-# What the attached share must be (see docs/setup/dashboard.md).
-SHARE_PATH = "_share/idx_signal_dashboard/"
+# The owner's database on MotherDuck. Not the read-only share the Streamlit app uses: a
+# share follows a write only after about five minutes, and the evening job runs this
+# right after its last write. The site would then show the day before.
+DATABASE = "idx_signal"
 
 # None = every column. The price table is large, so only what the pages read. The
 # digests hold the text that was sent; the pages need only its day.
@@ -41,41 +43,33 @@ def open_file(path: str) -> duckdb.DuckDBPyConnection:
     return con
 
 
-def open_share(token: str) -> duckdb.DuckDBPyConnection:
-    """MotherDuck, reading the dashboard's read-only share.
-
-    MotherDuck remembers the shares an account has attached, so `idx` is already
-    there. Anything else under that name is refused instead of read.
-    """
-    con = duckdb.connect("md:", config={"motherduck_token": token})
-    row = con.execute(
-        "SELECT path FROM duckdb_databases() WHERE database_name = 'idx'"
-    ).fetchone()
-    if row is None or not (row[0] or "").startswith(SHARE_PATH):
-        raise RuntimeError("The dashboard share is not attached as idx.")
-    return con
+def open_cloud(token: str) -> duckdb.DuckDBPyConnection:
+    """MotherDuck, as the owner. Only ever read from: copy_tables() takes a copy."""
+    return duckdb.connect("md:", config={"motherduck_token": token})
 
 
-def copy_tables(remote, target: str = ":memory:") -> duckdb.DuckDBPyConnection:
-    """The tables of `remote`, in memory. One that does not exist yet is left out."""
+def copy_tables(remote, database: str = "idx") -> duckdb.DuckDBPyConnection:
+    """The tables of `database`, in memory. One that does not exist yet is left out."""
     existing = {
         f"{schema}.{table}"
         for schema, table in remote.execute(
             "SELECT schema_name, table_name FROM duckdb_tables()"
-            " WHERE database_name = 'idx'"
+            " WHERE database_name = $name"
             " UNION SELECT schema_name, view_name FROM duckdb_views()"
-            " WHERE database_name = 'idx'"
+            " WHERE database_name = $name",
+            {"name": database},
         ).fetchall()
     }
     local = duckdb.connect()
-    local.execute(f"ATTACH '{target}' AS idx")
+    local.execute("ATTACH ':memory:' AS idx")
     for schema in ("marts", "backtest", "signals"):
         local.execute(f"CREATE SCHEMA idx.{schema}")
     for table, columns in TABLES.items():
         if table not in existing:
             continue
+        query = f"SELECT {columns or '*'} FROM {database}.{table}"
         # DuckDB finds the Python variable `rows` by its name in the SQL.
-        rows = remote.sql(f"SELECT {columns or '*'} FROM idx.{table}").to_arrow_table()  # noqa: F841
+        rows = remote.sql(query).to_arrow_table()  # noqa: F841
         # Sorted by stock, a query for one stock can skip nearly the whole table.
         order = " ORDER BY ticker, date" if table == "marts.fct_daily_price" else ""
         local.execute(f"CREATE TABLE idx.{table} AS SELECT * FROM rows{order}")
