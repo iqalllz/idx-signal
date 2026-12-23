@@ -113,11 +113,11 @@ def test_score_by_hand():
 def test_one_lucky_trade_does_not_beat_twenty_good_ones():
     day = date(2026, 3, 1)
     history = [
-        *record("LUCK", 1, 0.30, date(2026, 2, 1)),
-        *record("GOOD", 20, 0.08, date(2026, 2, 1)),
-        *record("ZERO", 19, -0.10, date(2026, 2, 1)),  # brings the average to 0
+        *record("AAAA", 1, 0.30, date(2026, 2, 1)),
+        *record("BBBB", 20, 0.08, date(2026, 2, 1)),
+        *record("CCCC", 19, -0.10, date(2026, 2, 1)),  # brings the average to 0
     ]
-    got = score_of([trade("LUCK", day, day, 0), trade("GOOD", day, day, 0)], history)
+    got = score_of([trade("AAAA", day, day, 0), trade("BBBB", day, day, 0)], history)
     assert got["score"][0] == pytest.approx(0.30 / 6)
     assert got["score"][1] == pytest.approx(1.60 / 25)
     assert got["score"][0] < got["score"][1]

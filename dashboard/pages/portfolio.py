@@ -46,6 +46,8 @@ def title_of(portfolio: str) -> str:
 
 def millions(value) -> str:
     """96_150_698 -> 'Rp96.2m': the exact rupiah would suggest too much precision."""
+    if common.is_missing(value):
+        return "n/a"
     return f"Rp{value / 1e6:,.1f}m"
 
 
@@ -169,8 +171,8 @@ daily = data.run(queries.portfolio_daily, portfolio, period, int(money))
 st.plotly_chart(charts.balance_chart(daily), config=charts.CHART_CONFIG)
 st.caption(
     f"Million rupiah, {chosen['start_date'].day} {chosen['start_date']:%b %Y} to"
-    f" {chosen['end_date'].day} {chosen['end_date']:%b %Y}. The grey band holds 9 of 10"
-    " runs that picked among the same signals by chance."
+    f" {chosen['end_date'].day} {chosen['end_date']:%b %Y}. The grey band holds, on"
+    " each day, 9 of 10 runs that picked among the same signals by chance."
 )
 
 
@@ -179,7 +181,10 @@ def answer(question: str, yes: bool, detail: str = "") -> None:
 
 
 answer("Did it make money?", chosen["final_best"] > money)
-answer("Did it do better than IHSG?", chosen["final_best"] > chosen["final_ihsg"])
+if common.is_missing(chosen["final_ihsg"]):
+    st.markdown("Did it do better than IHSG? **Not known**")
+else:
+    answer("Did it do better than IHSG?", chosen["final_best"] > chosen["final_ihsg"])
 question = "Did picking by record beat random picks?"
 if chosen["verdict"] == "too little history":
     st.markdown(f"{question} **Too little history to tell**")
@@ -257,6 +262,8 @@ with st.expander("What this leaves out"):
         " might have picked it and missed another one.\n"
         "- Stocks under special monitoring are left out of the digest, but are included"
         " here, because their past board is unknown.\n"
+        "- A stock that stopped trading keeps its last price here, and its place stays"
+        " taken. In real life it may be worth nothing.\n"
         "- Stock results include dividends and IHSG does not, which favours the stocks a"
         " little.\n"
         "- Some delisted stocks have no prices, which flatters rules that buy after a"

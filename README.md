@@ -268,7 +268,7 @@ positive overall.
 
 ```
 uv run idx backtest --target dev          # engine + results + dbt marts, about 3 min
-uv run idx portfolio --target dev         # replays the saved trades with limited money, 2 to 3 min
+uv run idx portfolio --target dev         # replays the saved trades with limited money, about 3 min
 uv run idx backtest-report --target dev   # writes data/reports/backtest-YYYY-MM.md
 ```
 

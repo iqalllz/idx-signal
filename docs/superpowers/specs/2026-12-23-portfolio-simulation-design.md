@@ -128,7 +128,9 @@ The page would have to run the simulator itself, on a server that only reads res
    take the next stock.
 4. **Sales** follow the saved trade: same day, price and fees. The money and the free
    place can be used from the **next** trading day, because the morning's orders are
-   placed before a sale is certain.
+   placed before a sale is certain. A stock that stopped trading for good is not sold:
+   the saved trade closes it because it knows the future, so here the money and the
+   place stay stuck at the last price (found in the review, 2026-12-23).
 5. **At the close**, balance = cash + every position at that day's adjusted close.
    A day without trading keeps the last known price. On the first day, "yesterday's
    closing balance" is the starting money.

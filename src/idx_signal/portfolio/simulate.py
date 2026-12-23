@@ -34,6 +34,11 @@ class Limits:
     max_new_per_day: int = 2
 
 
+# How a saved trade ends without a sale. `forced_exit` is a stock that stopped
+# trading: the backtest closes it at its last price because it knows that nothing
+# follows. On the day itself nobody knew, so here the money stays stuck in it.
+NEVER_SOLD = ("open_at_end", "forced_exit")
+
 # The setting the result is judged on. Fixed before anything was run, so that the
 # best-looking one cannot be picked afterwards.
 MAIN = Limits()
@@ -45,7 +50,7 @@ class Book:
 
     n_days: int
     entry: list[int]  # day number of the buy
-    exit: list[int]  # day number of the sale; n_days when still open at the end
+    exit: list[int]  # day number of the sale; n_days when never sold
     ticker: list[str]
     lot_cost: list[float]
     max_spend: list[float]  # 5% of a normal day's trading, known at the signal
@@ -74,14 +79,17 @@ def prepare(
     for t in trades.itertuples():
         if t.ticker not in by_date:
             by_date[t.ticker] = prices[t.ticker].set_index("date")
-            # A day without a price row keeps the last known price.
+            # A day without a price row, or without a close, keeps the last price.
             closes[t.ticker] = (
-                by_date[t.ticker]["adj_close"].reindex(days, method="ffill").to_numpy()
+                by_date[t.ticker]["adj_close"]
+                .ffill()
+                .reindex(days, method="ffill")
+                .to_numpy()
             )
         stock = by_date[t.ticker]
         first = day_number[t.entry_date]
-        is_open = t.exit_reason == "open_at_end"
-        last = n if is_open else day_number[t.exit_date]
+        never_sold = t.exit_reason in NEVER_SOLD
+        last = n if never_sold else day_number[t.exit_date]
         held = closes[t.ticker][first:last] / stock.at[t.entry_date, "adj_open"]
         held = held * (1 - rules.buy_fee(t.entry_date))
         adv = stock["adv20"].get(t.entry_signal_date, float("nan"))
@@ -91,7 +99,7 @@ def prepare(
         book.lot_cost.append(t.entry_price * LOT_SIZE)
         book.max_spend.append(0.0 if np.isnan(adv) else BACKTEST_MAX_ADV_SHARE * adv)
         book.net.append(t.net_return)
-        book.path.append(held if is_open else np.append(held, 1 + t.net_return))
+        book.path.append(held if never_sold else np.append(held, 1 + t.net_return))
     return book
 
 

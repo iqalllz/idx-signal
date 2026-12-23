@@ -156,6 +156,29 @@ def test_suspended_stock_keeps_its_last_price():
     assert not np.isnan(run.balance).any()
 
 
+def test_a_stock_that_stops_trading_for_good_is_never_sold():
+    # The backtest closes it at its last price, because it knows that no trading
+    # follows. On the day itself nobody knew: the money and the place stay stuck.
+    prices = {
+        "AAAA": frame([1000, 1000, 1100]),
+        "BBBB": frame([1000] * 9),
+    }
+    rows = [
+        trade("AAAA", 0, 1, 2, 1000, 0.09, reason="forced_exit"),
+        trade("BBBB", 4, 5, 7, 1000, 0.1),
+    ]
+    one = Limits(1_000_000, max_positions=1, max_new_per_day=1)
+    run = replay(rows, prices, 9, one)
+    assert list(run.taken) == [0]
+    assert run.balance[2:] == pytest.approx([1_000_000 * 0.998 * 1.1] * 7)
+
+
+def test_a_missing_close_keeps_the_last_price():
+    prices = {"AAAA": frame([1000, 1000, 1100, float("nan"), 1200], opens=[1000] * 5)}
+    run = replay([trade("AAAA", 0, 1, 4, 1000, 0.2)], prices, 5)
+    assert run.balance[3] == run.balance[2]
+
+
 def test_running_out_of_money():
     # One position at a time, each loses 89%: 1,000,000 -> 110,000 (one
     # lot and 10,000 left) -> 21,000, and then no lot can be paid any more.

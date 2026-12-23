@@ -13,7 +13,7 @@ have gone, and does choosing by past record help?"**
 
 The sentence to be able to say: "I replayed the digest as it would have looked on
 each day, with a fixed balance, and compared my way of choosing with a thousand
-random ones. It lost less than the index, but I cannot show that the choosing helps."
+random ones. It did better than the index, but I cannot show that the choosing helps."
 
 - **A simulator** (`portfolio/simulate.py`): one balance, day by day.
 - **The choices** (`portfolio/choose.py`): which stocks were on the digest's list that
@@ -66,7 +66,7 @@ With an average of 0, the lucky stock scores 30 / 6 = 5.0 and the steady one
 
 **3. Being happy with one good line.** The order of buying alone moves the result a
 lot. So the same signals are also bought in random order, 1,000 times. "Better than
-930 of 1,000" means that 70 random orders ended at least as well. We say "it helps"
+926 of 1,000" means that 74 random orders ended at least as well. We say "it helps"
 only above 990.
 
 ## What came out
@@ -75,34 +75,37 @@ Rp100 million, at most 10 stocks, 2 new buys a day.
 
 | Since Sep 2025 | Result | Worst fall | Random, middle | Random runs beaten |
 |---|---|---|---|---|
-| The digest | -3.8% | -39.8% | -26.0% | 93.0% |
+| The digest | -4.8% | -39.8% | -25.9% | 92.6% |
 | `ma_cross` | +18.5% | -43.6% | +11.7% | 61.5% |
-| `donchian` | +7.7% | -52.9% | -2.5% | 62.3% |
-| `volume_spike` | -17.1% | -62.1% | -29.8% | 73.1% |
-| `volume_spike_calm` | -24.4% | -52.9% | -3.8% | 17.1% |
+| `donchian` | +7.0% | -53.4% | -1.6% | 60.7% |
+| `volume_spike` | -17.8% | -63.0% | -29.4% | 70.4% |
+| `volume_spike_calm` | -24.4% | -52.9% | -4.6% | 17.5% |
 | `rsi_reversion` | -36.1% | -48.4% | -31.5% | 22.1% |
-| `bollinger` | -36.6% | -50.7% | -20.9% | 1.9% |
+| `bollinger` | -36.6% | -50.7% | -20.2% | 1.8% |
 | `rsi_weak_market` | -38.7% | -51.0% | -29.9% | 1.9% |
 | IHSG | -30.9% | -46.3% | | |
 
 | Since 2023 | Result | Worst fall | Random, middle | Random runs beaten |
 |---|---|---|---|---|
-| `donchian` | +304.6% | -34.9% | +84.7% | 94.7% |
-| `ma_cross` | +82.0% | -41.3% | +96.7% | 40.7% |
-| `rsi_weak_market` | -1.9% | -49.0% | +7.0% | 24.4% |
-| `bollinger` | -5.3% | -51.0% | -6.5% | 54.0% |
-| `rsi_reversion` | -58.0% | -65.0% | -49.5% | 12.6% |
-| `volume_spike_calm` | -63.9% | -64.0% | -12.0% | 2.4% |
-| `volume_spike` | -71.4% | -78.5% | -64.9% | 30.4% |
+| `donchian` | +305.2% | -35.2% | +83.5% | 95.1% |
+| `ma_cross` | +42.7% | -37.8% | +95.2% | 18.0% |
+| `bollinger` | +4.6% | -47.3% | -5.4% | 70.5% |
+| `rsi_weak_market` | -1.9% | -49.0% | +7.0% | 24.6% |
+| `rsi_reversion` | -60.0% | -66.7% | -50.7% | 10.9% |
+| `volume_spike_calm` | -63.9% | -64.0% | -12.5% | 2.4% |
+| `volume_spike` | -71.5% | -78.5% | -64.6% | 29.1% |
 | IHSG | -21.0% | -46.3% | | |
 
 How to read it:
 
-- **The digest lost money, but less than the index**, with a fall of 40% on the way.
-- **Choosing by record is not proven for any portfolio.** The digest comes closest,
-  with 93%. For most rules it cannot even be judged: fewer than half of the stocks they
-  bought had 5 earlier trades.
-- **The big number is the least certain one.** `donchian` made +304.6% with the main
+- **The digest lost a little and beat the index**, with a fall of 40% on the way. The
+  small loss is not firm: seven of the nine sets of limits ended with a gain, and all
+  nine lie between -11.2% and +30.1%. The verdict uses the limits fixed beforehand, but the honest
+  summary is "around zero, and it depends on the limits".
+- **Choosing by record is not proven for any portfolio.** Of those that can be judged,
+  the digest comes closest, with 92.6%. Most rules cannot be judged at all: fewer than
+  half of the stocks they bought had 5 earlier trades.
+- **The big number is the least certain one.** `donchian` made +305.2% with the main
   limits and lost 34.3% with 5 stocks and 1 new buy a day. When a small change in the
   limits turns a win into a loss, a few trades carry everything. The rule also fails
   the rule gate.
@@ -110,8 +113,19 @@ How to read it:
   better than the index, since September 2025 worse. Its signals come in bursts of many
   stocks on one day, so with 10 places 70% to 82% of them were skipped. A good average
   over all signals is no use if you cannot buy them all.
-- **The amount of money hardly matters.** For the digest, Rp10 million gave -7.6% and
-  Rp250 million -3.9%. Few of the stocks are too expensive for a small account.
+- **For the digest the amount of money hardly matters**: -8.7% with Rp10 million, -2.2%
+  to -5.0% with more. For a rule carried by a few trades it does: `donchian` made
+  +179.3% with Rp25 million and +329.7% with Rp50 million since 2023.
+
+## A mistake the review found
+
+When a stock stops trading for good, the backtest closes the trade at the last price.
+That is right for judging a rule. But the first version of the simulator then used that
+money for the next buy, **as if you had known that the stock would never trade again**.
+For `ma_cross` since 2023, one such stock turned +42.7% into +82.0%.
+
+Now the money stays stuck at the last price and the place stays taken. The lesson: a
+saved trade can carry knowledge of the future in *how it ended*, not only in its result.
 
 ## Questions they may ask
 
@@ -135,11 +149,11 @@ beforehand.
 
 **5. Why is it so fast?**
 A buy writes its whole future value into one array at once, so nothing is valued again
-each day. About 87,000 replays take 2 to 3 minutes on a laptop.
+each day. About 87,000 replays take about 3 minutes on a laptop.
 
 **6. Would you put money in it?**
-Not on this evidence. It lost money, fell 40% on the way, and I cannot show that the
-choosing helps.
+Not on this evidence. It ended around zero after a fall of 40%, over 15 months only, and
+I cannot show that the choosing helps.
 
 ## Known limits
 
@@ -149,5 +163,6 @@ choosing helps.
 - Settings are renewed once a year here, but every month in the live system.
 - A signal that could not be bought at the open is not in the saved trades.
 - Stocks under special monitoring are included, because their past board is unknown.
+- A stock that stopped trading keeps its last price. In real life it may be worth nothing.
 - Stock results include dividends; IHSG does not.
 - Some delisted stocks have no prices, which flatters rules that buy after a fall.

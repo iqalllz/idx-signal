@@ -1109,3 +1109,23 @@ def test_portfolio_before_the_first_simulation(trial_db, request, monkeypatch, w
     page = texts(portfolio(db, monkeypatch))
     assert NOT_RUN in page
     assert not re.search(r"Rp\d", page)
+
+
+def test_portfolio_without_an_index_result_does_not_judge(portfolio_db, monkeypatch):
+    with duckdb.connect(str(portfolio_db)) as con:
+        con.execute(
+            "UPDATE backtest.portfolio_results"
+            " SET final_ihsg = NULL, worst_fall_ihsg = NULL"
+        )
+    page = texts(portfolio(portfolio_db, monkeypatch))
+    assert "The same in IHSG n/a" in page
+    assert "Did it do better than IHSG? **Not known**" in page
+    assert "nan" not in page
+
+
+def test_portfolio_says_what_happens_to_a_stock_that_stops_trading(
+    portfolio_db, monkeypatch
+):
+    page = texts(portfolio(portfolio_db, monkeypatch))
+    assert "A stock that stopped trading keeps its last price here" in page
+    assert "each day, 9 of 10" in page  # the band is made day by day

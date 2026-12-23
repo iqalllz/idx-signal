@@ -160,9 +160,11 @@ def _one_setting(
 def _ihsg_growth(ihsg: pd.DataFrame, start: date) -> tuple[list[date], np.ndarray]:
     """The trading days from `start`, and what Rp1 in IHSG was worth on each.
 
-    Bought at the last close before the start.
+    Bought at the last close before the start. A missing close (the newest one can
+    arrive a day late) keeps the last known one.
     """
     ihsg = ihsg.sort_values("date")
+    ihsg = ihsg.assign(adj_close=ihsg["adj_close"].ffill())
     before = ihsg[ihsg["date"] < start]
     during = ihsg[ihsg["date"] >= start]
     base = before["adj_close"].iloc[-1] if len(before) else ihsg["adj_close"].iloc[0]

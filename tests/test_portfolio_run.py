@@ -205,6 +205,16 @@ def test_ihsg_by_hand():
     assert small["ihsg"].iloc[0] == pytest.approx(11_000_000)
 
 
+def test_a_missing_index_close_keeps_the_last_one():
+    # The newest IHSG close can arrive a day late, on the evening of the monthly run.
+    closes = [100.0] * JAN + [80.0] * (len(DAYS) - JAN - 1) + [float("nan")]
+    results, daily = run(busy(), ihsg=IHSG.assign(adj_close=closes))
+    row = main_row(results, "ma_cross")
+    assert row["final_ihsg"] == pytest.approx(80_000_000)
+    assert row["worst_fall_ihsg"] == pytest.approx(-0.2)
+    assert not daily["ihsg"].isna().any()
+
+
 def test_small_account_cannot_buy_an_expensive_stock():
     trades = pd.DataFrame([trade("ma_cross", "AAAA", JAN, JAN + 5, 0.1, price=16_500)])
     results, _ = run(trades, prices_for(trades, price=16_500))
