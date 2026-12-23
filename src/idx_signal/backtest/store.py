@@ -160,6 +160,44 @@ def grid_sizes() -> dict[str, int]:
     return {name: len(cls.grid) for name, cls in STRATEGIES.items()}
 
 
+def replace_tables(
+    con: duckdb.DuckDBPyConnection,
+    tables: dict[str, dict[str, str]],
+    frames: dict[str, pd.DataFrame],
+    run_id: str,
+    before_commit: Callable[[duckdb.DuckDBPyConnection, str], None] | None = None,
+) -> None:
+    """Re-create `tables` (name -> columns and types) from `frames`, all or nothing.
+
+    `before_commit(con, run_id)` runs inside the transaction; if it raises,
+    everything is rolled back.
+    """
+    con.execute(f"CREATE SCHEMA IF NOT EXISTS {SCHEMA}")
+    # One transaction for everything: all tables change, or none does.
+    con.execute("BEGIN TRANSACTION")
+    try:
+        for table, columns in tables.items():
+            con.execute(_create_sql(table, columns))
+            # Register the DataFrame under a temporary name so SQL can read it.
+            con.register("_frame", frames[table])
+            try:
+                con.execute(
+                    f"INSERT INTO {SCHEMA}.{table} {_select_sql(columns, '_frame')}",
+                    [run_id],
+                )
+            finally:
+                con.unregister("_frame")
+        if before_commit is not None:
+            before_commit(con, run_id)
+        con.execute("COMMIT")
+    except BaseException:
+        # A dead connection may not roll back; the caller must still see the
+        # error that started this, not the rollback's.
+        with contextlib.suppress(Exception):
+            con.execute("ROLLBACK")
+        raise
+
+
 def write_results(
     con: duckdb.DuckDBPyConnection,
     result: BacktestResult,
@@ -203,28 +241,5 @@ def write_results(
         "rule_gate": gate,
     }
 
-    con.execute(f"CREATE SCHEMA IF NOT EXISTS {SCHEMA}")
-    # One transaction for everything: all tables change, or none does.
-    con.execute("BEGIN TRANSACTION")
-    try:
-        for table, columns in TABLES.items():
-            con.execute(_create_sql(table, columns))
-            # Register the DataFrame under a temporary name so SQL can read it.
-            con.register("_frame", frames[table])
-            try:
-                con.execute(
-                    f"INSERT INTO {SCHEMA}.{table} {_select_sql(columns, '_frame')}",
-                    [run_id],
-                )
-            finally:
-                con.unregister("_frame")
-        if before_commit is not None:
-            before_commit(con, run_id)
-        con.execute("COMMIT")
-    except BaseException:
-        # A dead connection may not roll back; the caller must still see the
-        # error that started this, not the rollback's.
-        with contextlib.suppress(Exception):
-            con.execute("ROLLBACK")
-        raise
+    replace_tables(con, TABLES, frames, run_id, before_commit)
     return run_id
