@@ -259,6 +259,97 @@ def _gate_section(con) -> list[str]:
     ]
 
 
+def _portfolio_section(con, run_id: str) -> list[str]:
+    """The simulation with limited money (portfolio/run.py), when it was run."""
+    heading = ["## With limited money", ""]
+    try:
+        rows = con.execute(
+            "SELECT * FROM backtest.portfolio_results WHERE run_id = ?"
+            " ORDER BY period, portfolio, start_balance, max_positions,"
+            " max_new_per_day",
+            [run_id],
+        ).df()
+    except duckdb.CatalogException:  # the simulation has never been run
+        rows = pd.DataFrame()
+    if rows.empty:
+        return [
+            *heading,
+            "Not simulated for this backtest yet: run `idx portfolio`.",
+        ]
+
+    def millions(rupiah) -> str:
+        return f"{rupiah / 1e6:,.1f}"
+
+    main = rows[rows["is_main"]]
+    limits = main.iloc[0]
+    result_rows = [
+        [
+            r.portfolio,
+            r.period,
+            millions(r.final_best),
+            millions(r.final_ihsg),
+            _pct(r.worst_fall_best),
+            _pct(r.worst_fall_ihsg),
+            f"{millions(r.final_random_p5)} to {millions(r.final_random_p95)}",
+            _pct(r.beaten_share),
+            r.trades_taken,
+            _pct(r.win_rate),
+            r.verdict,
+        ]
+        for r in main.itertuples()
+    ]
+
+    def growth(chosen: pd.DataFrame, label) -> list[str]:
+        """One row per portfolio and period, one column per setting."""
+        headers, table = ["Portfolio", "Period"], []
+        for (period, name), group in chosen.groupby(["period", "portfolio"]):
+            headers = ["Portfolio", "Period", *(label(r) for r in group.itertuples())]
+            changes = group["final_best"] / group["start_balance"] - 1
+            table.append([name, period, *(_pct(c) for c in changes)])
+        return _table(headers, table)
+
+    same_limits = (rows["max_positions"] == limits["max_positions"]) & (
+        rows["max_new_per_day"] == limits["max_new_per_day"]
+    )
+    same_money = rows["start_balance"] == limits["start_balance"]
+    return [
+        *heading,
+        (
+            f"The saved trades again, with Rp{limits['start_balance'] / 1e6:.0f} "
+            f"million, at most {limits['max_positions']} stocks and "
+            f"{limits['max_new_per_day']} new buys a day, best record first. "
+            "Amounts are in millions of rupiah. The random range holds 90% of the "
+            "runs that chose by chance; the record helps only when it beats more "
+            "than 99% of them."
+        ),
+        "",
+        *_table(
+            [
+                "Portfolio",
+                "Period",
+                "Final",
+                "IHSG",
+                "Worst fall",
+                "IHSG worst fall",
+                "Random range",
+                "Random runs beaten",
+                "Trades",
+                "Win rate",
+                "Picking by record",
+            ],
+            result_rows,
+        ),
+        "",
+        "Result by starting money, with the same limits:",
+        "",
+        *growth(rows[same_limits], lambda r: f"Rp{r.start_balance / 1e6:.0f}m"),
+        "",
+        "Result by limits (most stocks held / new buys a day):",
+        "",
+        *growth(rows[same_money], lambda r: f"{r.max_positions} / {r.max_new_per_day}"),
+    ]
+
+
 def _params_section(con, grid_sizes: dict) -> list[str]:
     folds = _query(
         con,
@@ -478,6 +569,7 @@ def build_report(con) -> tuple[str, str]:
         _pooled_section(con),
         _chance_section(con),
         _gate_section(con),
+        _portfolio_section(con, run.run_id),
         _params_section(con, grid_sizes),
         _skips_section(con),
         _coverage_section(con, run),

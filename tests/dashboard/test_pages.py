@@ -1,4 +1,4 @@
-"""Smoke tests of the four pages with Streamlit's AppTest.
+"""Smoke tests of the pages with Streamlit's AppTest.
 
 AppTest cannot click links, so each test sets the query parameters directly
 and switches to the page the way a link would. The app is always started from
@@ -17,7 +17,7 @@ from streamlit.testing.v1 import AppTest
 import common
 
 DASHBOARD = Path(__file__).resolve().parents[2] / "dashboard"
-PAGES = ["today", "stock", "live", "strategies"]
+PAGES = ["today", "stock", "live", "strategies", "portfolio"]
 
 
 def _copy(fixture_db: Path, tmp_path: Path, *statements: str) -> Path:
@@ -136,7 +136,7 @@ def test_the_menu_shows_every_page(full_db, monkeypatch):
     # alone, without app.py (which draws the menu before every page).
     at = open_page(full_db, monkeypatch, "today")
     labels = [e.proto.label for e in at.page_link if not e.proto.query_string]
-    assert labels == ["Today", "Stock", "Live", "Strategies"]
+    assert labels == ["Today", "Stock", "Live", "Strategies", "Portfolio"]
 
 
 def test_every_address_exists(full_db, monkeypatch):
@@ -976,3 +976,156 @@ def test_strategies_settings_with_one_new_rule(trial_db, monkeypatch):
     assert (
         "except for the new rule Oversold bounce, weak market, which sends no signals."
     ) in page
+
+
+# --- Portfolio ----------------------------------------------------------------
+
+NOT_RUN = "The simulation has not been run for the latest backtest yet."
+
+
+def portfolio(db, monkeypatch, **params) -> AppTest:
+    return open_page(db, monkeypatch, "portfolio", **params)
+
+
+def test_portfolio_opens_on_the_digest(portfolio_db, monkeypatch):
+    at = portfolio(portfolio_db, monkeypatch)
+    page = texts(at)
+    assert "What if you had followed this?" in page
+    assert at.selectbox[0].value == "digest"
+    assert "Rp100m became Rp96.0m" in page
+    assert "The same in IHSG Rp69.0m" in page
+    assert "Worst fall -40.0%" in page
+    assert "Worst fall -46.0%" in page
+    assert "1 Sep 2025 to 4 Dec 2026" in page
+    assert "777" not in page  # the leftover run
+
+
+def test_portfolio_answers_three_questions(portfolio_db, monkeypatch):
+    page = texts(portfolio(portfolio_db, monkeypatch))
+    assert "Did it make money? **No**" in page
+    assert "Did it do better than IHSG? **Yes**" in page
+    assert "Did picking by record beat random picks? **No**" in page
+    assert "better than 930 of 1,000" in page
+
+    page = texts(
+        portfolio(portfolio_db, monkeypatch, portfolio="donchian", period="since_2023")
+    )
+    assert "Did it make money? **Yes**" in page
+    assert "Did picking by record beat random picks? **Yes**" in page
+    assert "better than 995 of 1,000" in page
+
+    page = texts(
+        portfolio(
+            portfolio_db, monkeypatch, portfolio="donchian", period="since_digest"
+        )
+    )
+    assert "Did it do better than IHSG? **No**" in page
+
+
+def test_portfolio_with_too_little_history_gives_no_verdict(portfolio_db, monkeypatch):
+    page = texts(portfolio(portfolio_db, monkeypatch, portfolio="rsi_weak_market"))
+    assert (
+        "Did picking by record beat random picks? **Too little history to tell**"
+        in page
+    )
+    assert "of 1,000" not in page
+
+
+def test_portfolio_warns_about_rules_on_trial(portfolio_db, monkeypatch):
+    warning = (
+        "Chosen after seeing these years, so this looks better than it is."
+        " The silent trial is the fair test."
+    )
+    at = portfolio(portfolio_db, monkeypatch, portfolio="rsi_weak_market")
+    assert warning in texts(at)
+    at = portfolio(portfolio_db, monkeypatch, portfolio="donchian")
+    assert warning not in texts(at)
+
+
+def test_portfolio_offers_2023_for_rules_only(portfolio_db, monkeypatch):
+    at = portfolio(portfolio_db, monkeypatch)
+    assert [c.label for c in at.segmented_control] == [
+        "Starting money (million rupiah)"
+    ]
+    at = portfolio(portfolio_db, monkeypatch, portfolio="donchian")
+    [periods] = [c for c in at.segmented_control if c.label == "Period"]
+    assert periods.options == ["Since 2023", "Since Sep 2025"]
+    # The address of a rule's period does not fit the digest.
+    at = portfolio(portfolio_db, monkeypatch, portfolio="digest", period="since_2023")
+    assert "1 Sep 2025 to 4 Dec 2026" in texts(at)
+
+
+def test_portfolio_amount_changes_every_number(portfolio_db, monkeypatch):
+    at = portfolio(portfolio_db, monkeypatch, money="10")
+    page = texts(at)
+    # Short labels: five amounts must fit on one line of a phone.
+    [amounts] = [c for c in at.segmented_control if "money" in c.label]
+    assert amounts.options == ["10", "25", "50", "100", "250"]
+    assert "Rp10m became Rp9.6m" in page
+    assert "What Rp10m became since Sep 2025. IHSG: Rp6.9m." in page
+    assert "The same in IHSG Rp6.9m" in page
+    table = at.dataframe[0].value.set_index("portfolio")
+    assert table.loc["The digest"].to_dict() == {
+        "best": "Rp9.6m",
+        "random": "Rp7.4m",
+    }
+    assert list(table.index) == [
+        "The digest",
+        "Breakout",
+        "Oversold bounce, weak market",
+    ]
+
+
+def test_portfolio_choice_moves_into_the_address(portfolio_db, monkeypatch):
+    at = portfolio(portfolio_db, monkeypatch)
+    at.selectbox[0].select("donchian").run()
+    assert not at.exception, at.exception
+    assert at.query_params["portfolio"] in ("donchian", ["donchian"])
+    assert "Rp100m became Rp50.0m" in texts(at)
+
+
+def test_portfolio_ignores_a_wrong_address(portfolio_db, monkeypatch):
+    at = portfolio(portfolio_db, monkeypatch, portfolio="x", period="y", money="3")
+    assert "Rp100m became Rp96.0m" in texts(at)
+
+
+def test_portfolio_shows_the_other_limits(portfolio_db, monkeypatch):
+    at = portfolio(portfolio_db, monkeypatch, money="10")
+    labels = [e.label for e in at.expander]
+    assert labels == ["Other limits", "What this leaves out"]
+    assert "With Rp100 million" in texts(at)
+    limits = at.dataframe[1].value.set_index("stocks")
+    assert limits.loc["10 stocks", "2 a day"] == "Rp96.0m"
+    assert limits.loc["5 stocks", "1 a day"] == "Rp510.0m"
+
+
+@pytest.mark.parametrize("why", ["no tables", "older run"])
+def test_portfolio_before_the_first_simulation(trial_db, request, monkeypatch, why):
+    db = trial_db
+    if why == "older run":
+        db = request.getfixturevalue("portfolio_db")
+        with duckdb.connect(str(db)) as con:
+            con.execute("UPDATE backtest.portfolio_results SET run_id = 'r1'")
+    page = texts(portfolio(db, monkeypatch))
+    assert NOT_RUN in page
+    assert not re.search(r"Rp\d", page)
+
+
+def test_portfolio_without_an_index_result_does_not_judge(portfolio_db, monkeypatch):
+    with duckdb.connect(str(portfolio_db)) as con:
+        con.execute(
+            "UPDATE backtest.portfolio_results"
+            " SET final_ihsg = NULL, worst_fall_ihsg = NULL"
+        )
+    page = texts(portfolio(portfolio_db, monkeypatch))
+    assert "The same in IHSG n/a" in page
+    assert "Did it do better than IHSG? **Not known**" in page
+    assert "nan" not in page
+
+
+def test_portfolio_says_what_happens_to_a_stock_that_stops_trading(
+    portfolio_db, monkeypatch
+):
+    page = texts(portfolio(portfolio_db, monkeypatch))
+    assert "A stock that stopped trading keeps its last price here" in page
+    assert "each day, 9 of 10" in page  # the band is made day by day

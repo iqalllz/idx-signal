@@ -30,6 +30,8 @@ from idx_signal.backtest.walkforward import (
     run_walkforward,
 )
 from idx_signal.coverage import coverage_report, summary
+from idx_signal.portfolio.run import run_portfolios
+from idx_signal.portfolio.store import RunChanged, load_trades, write_portfolios
 from idx_signal.prices import backfill_prices
 from idx_signal.signals.run import (
     SignalsFailed,
@@ -505,6 +507,65 @@ def backtest(
     if summary_path:
         with open(summary_path, "a", encoding="utf-8") as f:
             f.write(line + "\n")
+
+
+@app.command("portfolio")
+def portfolio(
+    target: Annotated[
+        str, typer.Option(help="dev (local DuckDB) or prod (MotherDuck).")
+    ] = "dev",
+) -> None:
+    """Replay the saved backtest trades with limited money and store the result.
+
+    Changes nothing the digest uses (see portfolio/simulate.py).
+    """
+    if target not in ("dev", "prod"):
+        raise typer.BadParameter("--target must be dev or prod")
+    started = time.monotonic()
+    # As in `idx backtest`: no connection stays open during the minutes of work.
+    con = _connect_target(target)
+    try:
+        run_id, data_end, trades = load_trades(con)
+        prices = load_prices(con)
+        ihsg = load_ihsg(con)
+    except duckdb.CatalogException:
+        typer.echo("No backtest results found: run `idx backtest` first.")
+        raise typer.Exit(code=1) from None
+    except duckdb.Error as error:
+        typer.echo(f"Cannot read the backtest ({type(error).__name__}).")
+        raise typer.Exit(code=1) from None
+    finally:
+        con.close()
+
+    try:
+        # The marts may hold newer days than the backtest: no signals exist for them.
+        ihsg = ihsg[ihsg["date"] <= data_end]
+        results, daily = run_portfolios(trades, prices, ihsg, Rules.load())
+        con = _connect_target(target)
+        try:
+            write_portfolios(con, results, daily, run_id)
+        finally:
+            con.close()
+    except RunChanged:
+        typer.echo("A new backtest was saved meanwhile: run `idx portfolio` again.")
+        raise typer.Exit(code=1) from None
+    except typer.Exit:
+        raise  # _connect_target already printed its one line
+    except Exception as error:  # noqa: BLE001 - deliberate: hide any text
+        # The text may hold a ticker or driver output; this log is public.
+        typer.echo(
+            f"idx portfolio failed ({type(error).__name__}); "
+            "details hidden (they may contain data)."
+        )
+        raise typer.Exit(code=1) from None
+
+    # Counts only: the results belong on the dashboard, not in a public log.
+    settings = results[["max_positions", "max_new_per_day"]].drop_duplicates()
+    _public_line(
+        f"Portfolio simulation done: {int(results['is_main'].sum())} portfolios, "
+        f"{results['start_balance'].nunique()} amounts, {len(settings)} settings, "
+        f"{(time.monotonic() - started) / 60:.1f} min."
+    )
 
 
 @app.command("backtest-report")

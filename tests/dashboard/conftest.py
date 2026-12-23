@@ -249,3 +249,88 @@ def trial_db(fixture_db, tmp_path) -> Path:
             " ('2026-12-04', '2026-12-04 19:00:00', 1, false, 'text')"
         )
     return path
+
+
+# --- the portfolio simulation ---------------------------------------------------
+
+AMOUNTS = (10, 25, 50, 100, 250)  # million rupiah
+LIMITS = [(p, n) for p in (5, 10, 20) for n in (1, 2, 5)]
+
+
+def _portfolio_rows() -> tuple[list[tuple], list[tuple]]:
+    """Results and daily rows for run r2, with one leftover row of run r1.
+
+    Per Rp1 of starting money: (best, middle random run, IHSG, share beaten, verdict).
+    """
+    since = {"since_2023": "2023-01-01", "since_digest": "2025-09-01"}
+    outcomes = {
+        ("digest", "since_digest"): (0.96, 0.74, 0.69, 0.93, "no better than random"),
+        ("donchian", "since_2023"): (4.05, 1.85, 0.79, 0.995, "helps"),
+        ("donchian", "since_digest"): (0.5, 0.97, 0.69, 0.1, "no better than random"),
+        ("rsi_weak_market", "since_2023"): (
+            0.98,
+            1.07,
+            0.79,
+            0.2,
+            "too little history",
+        ),
+        ("rsi_weak_market", "since_digest"): (
+            0.6,
+            0.7,
+            0.69,
+            0.1,
+            "too little history",
+        ),
+    }
+    results = [
+        ("r1", "digest", "since_digest", "2025-09-01", "2026-11-02", 10, 2, True)
+        + (100_000_000, 7.77e8, -0.1, 7e8, 0.5, 1000, 9, 0.5, 0.5, "helps", 7e8, -0.1)
+    ]
+    daily = [("r1", "digest", "since_digest", 100_000_000, "2025-09-01", 1, 1, 1, 1, 1)]
+    for (name, period), (best, middle, ihsg, beaten, verdict) in outcomes.items():
+        settings = [(a, 10, 2) for a in AMOUNTS]
+        settings += [(100, p, n) for p, n in LIMITS if (p, n) != (10, 2)]
+        for amount, positions, new in settings:
+            start = amount * 1_000_000
+            # Other limits give another result, so a test can tell them apart.
+            final = best if (positions, new) == (10, 2) else positions + new / 10
+            results.append(
+                ("r2", name, period, since[period], "2026-12-04", positions, new)
+                + ((amount, positions, new) == (100, 10, 2), start, start * final, -0.4)
+                + (start * middle, beaten, 1000 if (positions, new) == (10, 2) else 100)
+                + (148, 0.41, 0.84, verdict, start * ihsg, -0.46)
+            )
+            if (positions, new) == (10, 2):
+                for day, part in (("2026-12-03", 1.0), ("2026-12-04", best)):
+                    daily.append(
+                        ("r2", name, period, start, day, start * part)
+                        + (start * 0.5, start * middle, start * 1.1, start * ihsg)
+                    )
+    return results, daily
+
+
+@pytest.fixture
+def portfolio_db(trial_db) -> Path:
+    """trial_db plus the simulation with limited money, for the run on show."""
+    results, daily = _portfolio_rows()
+    with duckdb.connect(str(trial_db)) as con:
+        con.execute(
+            """CREATE TABLE backtest.portfolio_results (
+            run_id VARCHAR, portfolio VARCHAR, period VARCHAR, start_date DATE,
+            end_date DATE, max_positions INTEGER, max_new_per_day INTEGER,
+            is_main BOOLEAN, start_balance BIGINT, final_best DOUBLE,
+            worst_fall_best DOUBLE, final_random_p50 DOUBLE, beaten_share DOUBLE,
+            random_runs INTEGER, trades_taken INTEGER, win_rate DOUBLE,
+            skipped_share DOUBLE, verdict VARCHAR, final_ihsg DOUBLE,
+            worst_fall_ihsg DOUBLE)"""
+        )
+        con.execute(
+            """CREATE TABLE backtest.portfolio_daily (
+            run_id VARCHAR, portfolio VARCHAR, period VARCHAR, start_balance BIGINT,
+            date DATE, best DOUBLE, random_p5 DOUBLE, random_p50 DOUBLE,
+            random_p95 DOUBLE, ihsg DOUBLE)"""
+        )
+        for table, rows in (("portfolio_results", results), ("portfolio_daily", daily)):
+            marks = ", ".join("?" * len(rows[0]))
+            con.executemany(f"INSERT INTO backtest.{table} VALUES ({marks})", rows)
+    return trial_db

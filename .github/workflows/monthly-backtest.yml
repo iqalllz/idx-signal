@@ -1,4 +1,5 @@
-# Monthly backtest: runs `idx backtest` against production (MotherDuck).
+# Monthly backtest: runs `idx backtest` against production (MotherDuck), then
+# `idx portfolio`, which replays the saved trades with limited money.
 #
 # Schedule: 13:00 UTC on the 1st = 20:00 WIB, planned after the daily run
 # (11:17 UTC on weekdays) so it sees the latest prices. GitHub can start either
@@ -36,7 +37,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    # Cost guard: a normal run takes about 10 minutes. The limit is high because the
+    # Cost guard: a normal run takes about 15 minutes. The limit is high because the
     # rule gate makes 1,000 random runs for every rule that gets that far, and for a
     # rule that trades a lot those alone can take half an hour.
     timeout-minutes: 90
@@ -53,9 +54,16 @@ jobs:
       - run: uv sync --locked
 
       # The token comes only from the repository secret, never from this file,
-      # and is set on this one step so no other step can read it.
+      # and is set on the two steps that need it so no other step can read it.
       - name: Run monthly backtest
         run: uv run idx backtest --target prod
+        env:
+          MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
+
+      # After the backtest is saved: the live list never waits for this, and a
+      # failure here leaves the backtest as it is.
+      - name: Run portfolio simulation
+        run: uv run idx portfolio --target prod
         env:
           MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
 
@@ -63,4 +71,4 @@ jobs:
       - name: Summarise failure
         if: failure()
         run: |
-          echo "Monthly backtest failed - see the 'Run monthly backtest' step log; GitHub emails the owner on scheduled-run failures." >> "$GITHUB_STEP_SUMMARY"
+          echo "Monthly backtest failed - see the log of the step that failed. If that is 'Run portfolio simulation', the backtest and the live list are already saved. GitHub emails the owner on scheduled-run failures." >> "$GITHUB_STEP_SUMMARY"

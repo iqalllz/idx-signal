@@ -26,6 +26,8 @@ stock, a live-versus-backtest honesty check and the strategy report. Each digest
 line links to the stock's page. **Phase 5c (gate and trial)** judges whole rules
 instead of single stocks and follows the rules that pass every evening without
 sending them (`idx trial`), until they have proved themselves on new days.
+**Phase 6 (portfolio)** replays the saved trades with limited money, for the digest
+and for each rule, and compares choosing by past record with random picks.
 
 ## Setup
 
@@ -266,6 +268,7 @@ positive overall.
 
 ```
 uv run idx backtest --target dev          # engine + results + dbt marts, about 3 min
+uv run idx portfolio --target dev         # replays the saved trades with limited money, about 3 min
 uv run idx backtest-report --target dev   # writes data/reports/backtest-YYYY-MM.md
 ```
 
@@ -275,8 +278,8 @@ uv run idx backtest-report --target dev   # writes data/reports/backtest-YYYY-MM
 git-ignored (it has per-stock results). Close other DuckDB sessions first.
 
 The monthly workflow `.github/workflows/monthly-backtest.yml` runs
-`idx backtest --target prod` on the 1st of each month at 13:00 UTC and on
-demand; its summary shows counts only. It shares a concurrency group with
+`idx backtest --target prod`, then `idx portfolio --target prod`, on the 1st of each
+month at 13:00 UTC and on demand; its summary shows counts only. It shares a concurrency group with
 `daily.yml`.
 
 Real run on 2026-12-08 (data to 2026-12-04): 917 stocks, 24,378 closed
@@ -284,6 +287,10 @@ out-of-sample trades, 211 qualifying pairs against 159.7 expected by chance
 (`volume_spike` 206 vs 153.9, `donchian` 5 vs 5.8, the rest none). Almost
 nothing beats luck. Survivorship bias is large (prices for 1 delisted stock,
 none for 31), so results are biased upward. Not investment advice.
+
+`idx portfolio` fills `backtest.portfolio_results` and `backtest.portfolio_daily`, which
+the dashboard's Portfolio page shows. How it works and what came out:
+`docs/study/phase-6.md`.
 
 The study guide, `docs/study/phase-4.md`, walks through the code, the design
 decisions, the known limits and interview questions.

@@ -157,3 +157,33 @@ def test_the_chart_lets_the_page_scroll():
     assert fig.layout.xaxis.fixedrange and fig.layout.yaxis.fixedrange
     assert fig.layout.showlegend is False
     assert charts.CHART_CONFIG == {"displayModeBar": False, "scrollZoom": False}
+
+
+# --- the balance of a portfolio -------------------------------------------------
+
+
+def test_balance_chart_shows_the_line_the_band_and_the_index():
+    daily = pd.DataFrame(
+        {
+            "date": [date(2026, 12, 3), date(2026, 12, 4)],
+            "best": [100e6, 96e6],
+            "random_p5": [90e6, 57e6],
+            "random_p95": [110e6, 98e6],
+            "ihsg": [99e6, 69e6],
+        }
+    )
+    figure = charts.balance_chart(daily)
+    named = {t.name: t for t in figure.data if t.showlegend is not False}
+    assert list(named) == ["9 of 10 random runs", "IHSG", "Best record first"]
+    assert list(named["Best record first"].y) == [100, 96]  # million rupiah
+    assert list(named["IHSG"].y) == [99, 69]
+    assert named["IHSG"].line.dash == "dash"
+    # The band is filled from its upper edge down to the lower one, drawn before it.
+    lower = figure.data[0]
+    assert list(lower.y) == [90, 57]
+    assert list(named["9 of 10 random runs"].y) == [110, 98]
+    assert named["9 of 10 random runs"].fill == "tonexty"
+
+
+def test_balance_chart_without_days_is_empty():
+    assert not charts.balance_chart(pd.DataFrame()).data

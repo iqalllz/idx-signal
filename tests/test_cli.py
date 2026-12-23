@@ -1,7 +1,9 @@
+import re
 from datetime import date
 
 import duckdb
 import pandas as pd
+import pytest
 from typer.testing import CliRunner
 
 from idx_signal import cli, config, storage, warehouse
@@ -528,6 +530,92 @@ def test_backtest_prod_connection_error_hides_token(monkeypatch):
 def test_backtest_bad_target_is_rejected():
     result = runner.invoke(cli.app, ["backtest", "--target", "staging"])
     assert result.exit_code != 0
+
+
+# ---- idx portfolio ----
+
+
+@pytest.fixture
+def fake_simulation(tmp_path, monkeypatch):
+    """A saved backtest without real work: the simulation and the write are faked."""
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    calls = {}
+    ihsg = pd.DataFrame({"date": [date(2026, 1, 14), date(2026, 1, 15)]})
+    trades = pd.DataFrame({"ticker": ["AAAA"]})
+    monkeypatch.setattr(
+        cli, "load_trades", lambda con: ("run-1", date(2026, 1, 14), trades)
+    )
+    monkeypatch.setattr(cli, "load_prices", lambda con: {"AAAA": 1})
+    monkeypatch.setattr(cli, "load_ihsg", lambda con: ihsg)
+
+    def fake_run(trades, prices, ihsg, rules):
+        calls["last_day"] = ihsg["date"].max()
+        results = pd.DataFrame(
+            [("digest", i == 0, 10 + i % 9, 1 + i % 5) for i in range(13)] * 15,
+            columns=["portfolio", "is_main", "max_positions", "start_balance"],
+        ).assign(max_new_per_day=2)
+        return results, "daily"
+
+    def fake_write(con, results, daily, run_id):
+        calls["written"] = (len(results), daily, run_id)
+
+    monkeypatch.setattr(cli, "run_portfolios", fake_run)
+    monkeypatch.setattr(cli, "write_portfolios", fake_write)
+    return calls
+
+
+def test_portfolio_prints_counts_only(tmp_path, monkeypatch, fake_simulation):
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    result = runner.invoke(cli.app, ["portfolio"])
+    assert result.exit_code == 0, result.output
+    line = r"Portfolio simulation done: 15 portfolios, 5 amounts, 9 settings, \d+\.\d min\."
+    assert re.fullmatch(line, result.output.strip())
+    assert summary.read_text() == result.output
+    assert fake_simulation["written"] == (195, "daily", "run-1")
+
+
+def test_portfolio_stops_at_the_end_of_the_backtest(fake_simulation):
+    # Prices may be newer than the backtest; after its last day there are no signals.
+    assert runner.invoke(cli.app, ["portfolio"]).exit_code == 0
+    assert fake_simulation["last_day"] == date(2026, 1, 14)
+
+
+def test_portfolio_without_a_backtest(tmp_path, monkeypatch):
+    monkeypatch.setenv("IDX_DATA_DIR", str(tmp_path))
+    result = runner.invoke(cli.app, ["portfolio"])
+    assert result.exit_code == 1
+    assert "No backtest results found: run `idx backtest` first." in result.output
+
+
+def test_portfolio_bad_target_is_rejected():
+    result = runner.invoke(cli.app, ["portfolio", "--target", "staging"])
+    assert result.exit_code != 0
+
+
+def test_portfolio_error_hides_details(monkeypatch, fake_simulation):
+    def broken(*args):
+        raise ValueError("AAAA super-secret-token")
+
+    monkeypatch.setattr(cli, "run_portfolios", broken)
+    result = runner.invoke(cli.app, ["portfolio"])
+    assert result.exit_code == 1
+    assert "ValueError" in result.output
+    assert "super-secret-token" not in result.output
+    assert "Traceback" not in result.output
+
+
+def test_portfolio_run_changed(monkeypatch, fake_simulation):
+    def changed(*args):
+        raise cli.RunChanged
+
+    monkeypatch.setattr(cli, "write_portfolios", changed)
+    result = runner.invoke(cli.app, ["portfolio"])
+    assert result.exit_code == 1
+    assert (
+        "A new backtest was saved meanwhile: run `idx portfolio` again."
+        in result.output
+    )
 
 
 def test_git_commit_prefers_env_and_never_fails(monkeypatch):
