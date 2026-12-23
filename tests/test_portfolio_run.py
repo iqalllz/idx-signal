@@ -266,3 +266,11 @@ def test_open_trades_do_not_count_as_wins():
     ]
     results, _ = run(pd.DataFrame(rows))
     assert main_row(results, "ma_cross")["win_rate"] == 0
+
+
+def test_a_rule_the_backtest_never_tested_is_left_out():
+    # A backtest from before a rule existed has no trades of it. A flat balance would
+    # read as "better than IHSG", although nothing was tested.
+    trades = busy(["ma_cross"])
+    results, _ = run_portfolios(trades, prices_for(trades), IHSG, FEES, **FEW)
+    assert set(results["portfolio"]) == {"ma_cross", "digest"}

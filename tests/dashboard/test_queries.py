@@ -633,3 +633,22 @@ def test_portfolios_of_another_run_are_not_shown(portfolio_db):
     cur = attach(portfolio_db)
     assert queries.portfolio_results(cur).empty
     assert queries.portfolio_daily(cur, "digest", "since_digest", 100_000_000).empty
+
+
+def test_data_version_changes_with_a_new_simulation(portfolio_db):
+    def version():
+        return queries.data_version(attach(portfolio_db))
+
+    first = version()
+    assert first == version()
+    with duckdb.connect(str(portfolio_db)) as con:
+        con.execute("UPDATE backtest.portfolio_results SET run_id = 'r3'")
+    second = version()
+    assert second != first
+    with duckdb.connect(str(portfolio_db)) as con:
+        con.execute("UPDATE marts.fct_strategy_performance SET run_id = 'r3'")
+    assert version() not in (first, second)
+
+
+def test_data_version_works_without_a_simulation(cur):
+    assert queries.data_version(cur)[0] == queries.data_end(cur)
