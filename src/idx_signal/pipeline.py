@@ -7,7 +7,7 @@ function; the logic stays testable without Dagster.
 """
 
 import os
-from datetime import date
+from datetime import date, timedelta
 
 from dagster import Definitions, OpExecutionContext, job, op
 
@@ -60,12 +60,15 @@ def update_prices_op(context: OpExecutionContext, universe_df):
     """
     tickers = list(universe_df["ticker"])
     load = _load_date(context)
+    last_day = config.last_evening_jakarta()
+    held_from = last_day - timedelta(days=prices.DAILY_WINDOW_DAYS)
     if context.op_config["target"] == "prod":
         con = cloud.connect()
         try:
             expected_active = cloud.recently_active_tickers(con)
             needs_full = set(tickers) - cloud.tickers_with_full_load(con, before=load)
             since = cloud.latest_ihsg_date(con, before=load)
+            held = cloud.recent_closes(con, held_from, before=load)
         finally:
             con.close()
     else:
@@ -76,15 +79,17 @@ def update_prices_op(context: OpExecutionContext, universe_df):
                 con, before=load
             )
             since = warehouse.latest_ihsg_date(con, before=load)
+            held = warehouse.recent_closes(con, held_from, before=load)
         finally:
             con.close()  # DuckDB allows one process on the file at a time
         expected_active = None
     return prices.update_prices(
         tickers,
-        config.last_evening_jakarta(),
+        last_day,
         load,
         expected_active=expected_active,
         needs_full=needs_full,
+        loaded_closes=held,
         since=since,
     )
 

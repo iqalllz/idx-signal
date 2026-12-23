@@ -16,6 +16,9 @@ from idx_signal import config, storage
 
 IHSG_SYMBOL = "^JKSE"
 IHSG_TICKER = "IHSG"
+
+# A loaded close this far from what Yahoo says now was restated, not rounded.
+RESTATED_TOLERANCE = 0.005
 PRICE_COLUMNS = [
     "ticker",
     "date",
@@ -303,6 +306,22 @@ def _newest_trading_day(
     return max(real_days, default=None)
 
 
+def _restated_tickers(window: pd.DataFrame, loaded: pd.DataFrame | None) -> set[str]:
+    """Stocks whose close Yahoo has changed since we loaded it.
+
+    A rights issue scales a stock's earlier prices without a recorded action, so
+    this is the only sign of it. Without a new full history, our old rows and the
+    new ones would sit on different bases and look like a crash.
+    """
+    if loaded is None or loaded.empty:
+        return set()
+    both = window.merge(loaded, on=["ticker", "date"], suffixes=("", "_loaded"))
+    both = both[both["ticker"] != IHSG_TICKER]
+    # A missing close on either side compares as False.
+    changed = (both["close"] / both["close_loaded"] - 1).abs() > RESTATED_TOLERANCE
+    return set(both.loc[changed, "ticker"])
+
+
 def update_prices(
     tickers: list[str],
     last_day: date,
@@ -311,6 +330,7 @@ def update_prices(
     since: date | None = None,
     needs_full: set[str] | None = None,
     expected_active: set[str] | None = None,
+    loaded_closes: pd.DataFrame | None = None,
     download=yf.download,
     sleep=time.sleep,
 ) -> UpdateResult:
@@ -338,6 +358,9 @@ def update_prices(
     `needs_full`: tickers that have no prior full prices load (new listings, or
     first run). The caller computes them; they get a full history even without
     a window action, otherwise they would only ever have daily rows.
+
+    `loaded_closes`: the recent closes already held (ticker, date, close). A stock
+    whose close Yahoo has changed since is fully reloaded, see _restated_tickers.
 
     A ticker gets one file per load_date: its full history or its window rows.
     Nothing is written when there is no trading day newer than `since`, or
@@ -409,7 +432,8 @@ def update_prices(
             "ticker",
         ]
     )
-    full = sorted(with_action | ((needs_full or set()) & set(tickers)))
+    restated = _restated_tickers(window, loaded_closes)
+    full = sorted(with_action | restated | ((needs_full or set()) & set(tickers)))
     result = UpdateResult(
         no_new_data=False,
         full_tickers=full,

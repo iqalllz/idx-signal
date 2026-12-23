@@ -8,6 +8,7 @@ from datetime import date
 from pathlib import Path
 
 import duckdb
+import pandas as pd
 
 from idx_signal import config
 
@@ -132,6 +133,31 @@ def tickers_with_full_load(
         sql += " AND CAST(load_date AS DATE) < ?"
         params.append(before)
     return {r[0] for r in con.execute(sql, params).fetchall()}
+
+
+def recent_closes(
+    con: duckdb.DuckDBPyConnection, start: date, before: date | None = None
+) -> pd.DataFrame:
+    """The closes held from `start` on: ticker, date, close, one row per day.
+
+    The newest load of a day wins. `before` leaves out loads made on that day or
+    later, as in the functions around this one.
+    """
+    if not _view_exists(con, "prices"):
+        return pd.DataFrame(columns=["ticker", "date", "close"])
+    frame = con.execute(
+        """
+        SELECT ticker, CAST(date AS DATE) AS date, close
+        FROM raw.prices
+        WHERE CAST(date AS DATE) >= ? AND CAST(load_date AS DATE) < ?
+        QUALIFY row_number() OVER (
+            PARTITION BY ticker, CAST(date AS DATE) ORDER BY load_date DESC
+        ) = 1
+        """,
+        [start, before or date.max],
+    ).df()
+    frame["date"] = frame["date"].dt.date  # as in the frames from Yahoo
+    return frame
 
 
 def latest_ihsg_date(

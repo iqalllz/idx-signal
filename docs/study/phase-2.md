@@ -236,6 +236,29 @@ test counts the false rows among stock days with trades: 10,616 of 947,563 in th
 real data. Tick-consistent does not prove a price is right, but tick-inconsistent
 proves it is wrong.
 
+**Repairing prices Yahoo adjusted wrongly** (added December 2026). After a rights
+issue or a split every earlier price should be rescaled. For some stocks Yahoo
+rescales only the last few days, or nothing, and the history then shows a crash that
+never happened, up to -95% in one day. The seed `transform/seeds/price_corrections.csv`
+lists 42 repairs for 31 stocks and `stg_prices` applies them.
+
+- **How a factor is known.** One factor puts every price of the faulty days back on
+  the tick grid. Whether the rights issue went through or was postponed follows from
+  the next day: only one of the two readings stays within that day's price limits.
+  Three small cases (at most 11%) fit both readings and are left alone. One factor is
+  an estimate, and the list says so.
+- **Why it cannot be applied twice.** Each repair names the impossible move that
+  Yahoo shows (`check_date`, `check_ratio`). If Yahoo repairs its history, the move is
+  gone and the repair switches itself off.
+- **What it does not give.** The rows before a rights issue are rescaled, as Yahoo does
+  elsewhere, so their `*_traded` prices are no longer the printed ones:
+  `is_tick_consistent` is false on 26,520 rows instead of 10,616. Returns and
+  indicators are right; lots and limits on those old days are close, not exact.
+- **New cases.** `warn_impossible_price_move` counts one-day moves beyond IDX's limits:
+  32 before the repairs, 5 after. The daily job also reloads a stock's full history
+  when a close we already hold has changed at Yahoo, because a rights issue is not
+  recorded as an action.
+
 **The split-factor window, worked through with BMRI.** To undo Yahoo's split
 adjustment, multiply each old price by all splits that happened *after* it.
 Rows on and after the split date are already in post-split terms, so the split

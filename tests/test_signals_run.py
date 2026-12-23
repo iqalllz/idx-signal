@@ -117,6 +117,7 @@ def _prices() -> pd.DataFrame:
                     "volume": 2_000_000,
                     "value_traded": 2e9,  # Rp10m position = 0.5% of adv20: deep
                     "has_trade": True,
+                    "split_factor_after": 1.0,
                     "is_index": is_index,
                 }
             )

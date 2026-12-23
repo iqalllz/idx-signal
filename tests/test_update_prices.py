@@ -377,3 +377,30 @@ def test_remove_raw_is_idempotent():
     storage.remove_raw("actions", "load_date=x", "T")
     storage.remove_raw("actions", "load_date=x", "T")
     assert not storage.raw_exists("actions", "load_date=x", "T")
+
+
+def loaded(ticker, close, day=THURSDAY):
+    """What the warehouse already holds: one close (Yahoo serves 100 for all)."""
+    return pd.DataFrame({"ticker": [ticker], "date": [day], "close": [close]})
+
+
+def test_a_close_yahoo_changed_triggers_a_full_reload():
+    # After a rights issue Yahoo scales earlier prices without recording an action:
+    # Thursday was 125 when we loaded it and is 100 now.
+    result = run(
+        FakeDownload(),
+        loaded_closes=pd.concat([loaded("AAAA", 100.0), loaded("BBBB", 125.0)]),
+    )
+    assert result.full_tickers == ["BBBB"]
+    assert set(read("prices", "BBBB")["load_kind"]) == {"full"}
+    assert set(read("prices", "AAAA")["load_kind"]) == {"daily"}
+
+
+def test_rounding_and_missing_closes_do_not_trigger_a_reload():
+    held = pd.concat([loaded("AAAA", 100.2), loaded("BBBB", np.nan)])
+    assert run(FakeDownload(), loaded_closes=held).full_tickers == []
+
+
+def test_a_changed_index_close_does_not_trigger_a_reload():
+    held = loaded("IHSG", 125.0)
+    assert run(FakeDownload(), loaded_closes=held).full_tickers == []

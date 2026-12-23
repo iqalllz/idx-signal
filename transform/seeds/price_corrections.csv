@@ -1,0 +1,43 @@
+ticker,first_date,last_date,factor,check_date,check_ratio,reason
+AHAP,,2022-06-10,0.786885,2022-06-13,0.967213,rights issue applied to the last days only
+AHAP,2026-09-16,2026-09-21,1.263135,2026-09-16,0.751412,rights issue applied but postponed or cancelled
+AHAP,,2026-09-28,0.82011,2026-09-29,0.838099,rights issue applied to the last days only
+AMAR,,2022-02-11,0.7,2022-02-14,0.656911,rights issue never applied (factor is an estimate)
+ARGO,,2023-05-23,,2023-05-24,0.553333,stale price before the first real trade
+BATA,,2022-05-09,,2022-05-10,0.434389,stale price before the first real trade
+BMAS,,2026-11-13,0.975025,2026-11-16,0.970154,rights issue applied to the last days only
+BNBR,,2023-02-15,,2023-02-16,0.018684,stale price before the first real trade
+BNBR,2026-05-18,2026-05-20,1.441591,2026-05-18,0.638198,rights issue applied but postponed or cancelled
+BNBR,2026-06-17,2026-06-24,1.191174,2026-06-17,0.797537,rights issue applied but postponed or cancelled
+BNBR,,2026-06-26,0.851064,2026-06-29,0.82361,rights issue applied to the last days only
+BPFI,2022-01-31,2022-01-31,1.5,2022-01-31,0.68,split recorded one session late
+BUVA,,2025-10-31,0.864632,2025-11-03,0.884977,rights issue applied to the last days only
+BUVA,,2026-10-02,0.88475,2026-10-05,1.012209,rights issue applied to the last days only
+COCO,,2025-09-29,0.36904,2025-09-30,0.317381,rights issue applied to the last days only
+COCO,,2026-06-26,0.573757,2026-06-29,0.489367,rights issue applied to the last days only
+CSIS,,2025-12-12,0.946272,2025-12-15,1.182845,rights issue applied to the last days only
+ELPI,2026-04-28,2026-04-30,1.221225,2026-04-28,0.803808,rights issue applied but postponed or cancelled
+ELPI,,2026-06-26,0.836144,2026-06-29,0.900151,rights issue applied to the last days only
+ENRG,2026-08-11,2026-08-13,1.33627,2026-08-11,0.739549,rights issue applied but postponed or cancelled
+ENRG,,2026-09-25,0.738427,2026-09-28,0.755145,rights issue applied to the last days only
+FISH,,2025-08-29,0.1,2025-09-01,0.1,split not applied to earlier prices
+FITT,,2024-06-14,0.76042,2024-06-19,0.748807,rights issue applied to the last days only
+FORU,,2026-09-11,0.051271,2026-09-14,0.064088,rights issue applied to the last days only
+GMFI,2024-12-16,2024-12-20,1.099357,2024-12-16,0.926781,rights issue applied but postponed or cancelled
+GMFI,,2025-12-12,0.655,2025-12-15,0.7181,rights issue applied to the last days only
+INET,,2025-12-24,0.614095,2025-12-29,0.605912,rights issue applied to the last days only
+IRSX,2026-03-05,2026-03-05,1.378379,2026-03-05,0.790598,rights issue applied but postponed or cancelled
+ISEA,,2024-07-23,,2024-07-24,0.411215,stale price before the first real trade
+MAIN,,2022-06-13,,2022-06-14,0.396721,stale price before the first real trade
+MINA,,2025-06-26,0.807875,2025-06-30,0.828107,rights issue applied to the last days only
+PACK,,2026-01-09,0.07561,2026-01-12,0.082927,rights issue never applied
+PADI,2026-05-18,2026-05-20,1.084619,2026-05-18,0.889917,rights issue applied but postponed or cancelled
+PADI,,2026-06-26,0.927969,2026-06-29,0.942531,rights issue applied to the last days only
+PEGE,,2026-06-26,0.953273,2026-06-29,0.91827,rights issue applied to the last days only
+PPGL,,2026-10-23,0.6,2026-10-26,0.6,split not applied to earlier prices
+PYFA,,2024-04-05,0.214702,2024-04-16,0.196123,rights issue applied to the last days only
+SCCO,,2024-01-31,0.25,2024-02-01,0.25,split not applied to earlier prices
+SINI,,2026-06-26,0.673973,2026-06-29,0.664986,rights issue applied to the last days only
+TMAS,2023-05-23,2023-05-23,6.882217,2023-05-23,0.145302,wrong price on a day without trades
+TPMA,,2024-06-11,0.91034,2024-06-12,0.903889,rights issue applied to the last days only
+VKTR,,2026-09-25,0.805831,2026-09-28,0.795504,rights issue applied to the last days only

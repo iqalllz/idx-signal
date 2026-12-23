@@ -172,6 +172,10 @@ that day.
   that open is at or below the ARB price (nobody is buying), or the stock did
   not trade, the sell is retried every day until it fills; the position stays
   open, as in real life.
+- **On a split day** the limits are worked out from the price of a new share, as IDX
+  does: a close of Rp5,000 before a 1:5 split is a reference of Rp1,000. (Until
+  December 2026 the old price was used, so a normal open looked locked at the lower
+  limit and a few sales slipped.)
 - One position per strategy x stock. Signals while holding are ignored.
 - **Net return** uses adjusted prices between the two fills (so a split mid-hold
   is not a loss), after the buy and sell fees of the days they happened.

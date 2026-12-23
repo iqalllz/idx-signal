@@ -58,6 +58,7 @@ def make_stock(seed, start=FIRST, end=LAST, drift=0.0005):
             "volume": 1e6,
             "value_traded": 1e12,
             "has_trade": True,
+            "split_factor_after": 1.0,
             "adv20": 1e12,
         }
     )

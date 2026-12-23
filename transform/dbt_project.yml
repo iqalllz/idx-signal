@@ -44,3 +44,17 @@ models:
       +materialized: table
       +schema: marts
       +tags: ["trial"]
+
+seeds:
+  idx_signal:
+    # Repairs for prices Yahoo adjusted wrongly; stg_prices applies them.
+    price_corrections:
+      +schema: staging
+      +column_types:
+        ticker: varchar
+        first_date: date
+        last_date: date
+        factor: double
+        check_date: date
+        check_ratio: double
+        reason: varchar

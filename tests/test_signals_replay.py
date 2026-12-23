@@ -64,6 +64,7 @@ def make_frame(n=30, *, entries=(), exits=(), **overrides):
             "volume": 1_000_000.0,
             "value_traded": 2e9,
             "has_trade": True,
+            "split_factor_after": 1.0,
             "adv20": 2e9,  # Rp10m position = 0.5% of adv20 -> "deep"
         }
     )
