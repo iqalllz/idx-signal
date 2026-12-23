@@ -54,6 +54,20 @@ def test_ci_runs_lint_and_tests():
     assert "secrets." not in (WORKFLOWS / "ci.yml").read_text()  # CI needs no secret
 
 
+def test_ci_checks_the_react_page():
+    job = load("ci.yml")["jobs"]["web"]
+    assert job["defaults"]["run"]["working-directory"] == "web"
+    # npm ci, not npm install: only the locked versions.
+    assert run_lines(load("ci.yml"), "web") == ["npm ci", "npm test", "npm run build"]
+
+
+def test_the_react_pages_data_file_cannot_be_committed():
+    # The repository is public and the file names today's signals.
+    path = "web/public/today.json"
+    ignored = subprocess.run(["git", "check-ignore", "-q", path], cwd=ROOT, check=False)
+    assert ignored.returncode == 0
+
+
 def test_daily_schedule_and_dispatch():
     on = triggers(load("daily.yml"))
     # One main start and three retries: GitHub sometimes skips a run entirely.

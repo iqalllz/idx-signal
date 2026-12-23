@@ -27,7 +27,9 @@ line links to the stock's page. **Phase 5c (gate and trial)** judges whole rules
 instead of single stocks and follows the rules that pass every evening without
 sending them (`idx trial`), until they have proved themselves on new days.
 **Phase 6 (portfolio)** replays the saved trades with limited money, for the digest
-and for each rule, and compares choosing by past record with random picks.
+and for each rule, and compares choosing by past record with random picks. **Phase 7
+(React page)** is the dashboard's Today page rebuilt in React and TypeScript
+([`web/`](web/README.md)); it runs on a laptop only and is not online yet.
 
 ## Setup
 
