@@ -104,6 +104,17 @@ was known then. The list decides for signals from that day until the next 1st.
 Also run, to see how much the setting matters: 5, 10 or 20 positions with 1, 2 or 5
 new buys a day (nine combinations including the main one).
 
+### Choosing the starting money (added on the owner's request, 2026-12-23)
+
+The owner can pick the starting money on the page: **Rp10, 25, 50, 100 or 250
+million**. Each amount is really simulated, with 10 positions and 2 new buys a day.
+Scaling one result up or down would be wrong: shares come in lots of 100, so a small
+account cannot buy expensive stocks, and a large one meets the 5% limit more often.
+
+Rp100 million stays the main setting and the one the page opens on; the nine
+combinations of limits are run for that amount only. Not chosen: typing any amount.
+The page would have to run the simulator itself, on a server that only reads results.
+
 ### One day in the simulation
 
 1. **At the open**, take the day's possible buys: saved trades of this portfolio with
@@ -149,8 +160,10 @@ on the same day, the higher score is taken.
 ### Random picks
 
 The same day, limits and sizes, but the order is random. 1,000 runs for the main
-setting, 100 for each of the other eight. Every portfolio, period and setting has its
-own random numbers, so adding a rule cannot change another one's result.
+limits at each of the five amounts, 100 for each of the other eight combinations. Every
+portfolio, period and combination of limits has its own random numbers, so adding a rule
+cannot change another one's result. The five amounts share theirs, so they differ only
+by the money.
 
 **"The record helps" needs a final balance above 99% of the random runs**, the same
 bar as the rule gate. Otherwise the page says "no better than random". When fewer than
@@ -159,14 +172,14 @@ history to tell", whatever the numbers.
 
 ### What is kept
 
-- `backtest.portfolio_results`: one row per portfolio, period and setting. Final
+- `backtest.portfolio_results`: one row per portfolio, period, amount and setting. Final
   balance and worst fall for best record, and for the 5th, 50th and 95th percentile of
   the random runs; the share of random runs beaten; trades taken, win rate, share of
   possible buys skipped, average share of money invested, share of buys with 5 earlier
   trades; IHSG's result and worst fall over the same days.
-- `backtest.portfolio_daily`: main setting only. Per day the balance for best record,
+- `backtest.portfolio_daily`: main limits only, for each amount. Per day the balance for best record,
   the 5th, 50th and 95th percentile of the random runs (each day on its own), and
-  Rp100 million in IHSG.
+  the same money in IHSG.
 
 Both carry the backtest's `run_id` and are replaced together in one transaction.
 
@@ -177,7 +190,7 @@ Both carry the backtest's `run_id` and are replaced together in one transaction.
 - `monthly-backtest.yml` runs it as a step after `idx backtest`. If it fails, the
   backtest and the live list are already saved; the job fails and says so.
 - Printed: how many portfolios were run and how long it took. No tickers.
-- Target: under 10 minutes on GitHub.
+- Target: under 20 minutes on GitHub (the job may take 90).
 - `idx backtest-report` gets a section with both periods and the nine settings.
 
 ### Where the owner sees it
@@ -185,8 +198,9 @@ Both carry the backtest's `run_id` and are replaced together in one transaction.
 A new dashboard page, "Portfolio", linked like the others. Numbers below are made up:
 
     What if you had followed this?
-    Rp100 million, at most 10 stocks, 2 new buys a day, after fees
+    At most 10 stocks, 2 new buys a day, after fees
 
+    Starting money  [ Rp10m | Rp25m | Rp50m | (Rp100m) | Rp250m ]
     [ The digest                      v ]     [ Since 2023 | Since Sep 2025 ]
 
     Rp100m became  Rp81m      Worst fall  -34%
@@ -247,4 +261,4 @@ A new dashboard page, "Portfolio", linked like the others. Numbers below are mad
 
 ## Left to the builder
 
-Module layout, exact column names, and how to make 27,000 runs fast enough.
+Module layout, exact column names, and how to make 87,000 runs fast enough.

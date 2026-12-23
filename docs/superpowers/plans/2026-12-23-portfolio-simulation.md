@@ -12,8 +12,9 @@
 
 ## Global Constraints
 
-- Main setting: start Rp100,000,000; at most 10 positions; at most 2 new buys a day. Other settings: positions 5, 10, 20 x new buys 1, 2, 5 (nine in all).
-- Random runs: 1,000 for the main setting, 100 for each other one.
+- Main setting: start Rp100,000,000; at most 10 positions; at most 2 new buys a day. Other settings: positions 5, 10, 20 x new buys 1, 2, 5 (nine in all), at Rp100,000,000 only.
+- Starting amounts to choose from: Rp10, 25, 50, 100 and 250 million, each simulated with the main limits (10, 2).
+- Random runs: 1,000 for the main limits at every amount, 100 for each other combination of limits.
 - "The record helps" needs a final balance above **99%** of the random runs. "Too little history" when fewer than half of the buys had at least 5 earlier trades.
 - Score = (sum of the stock's results + 5 x the rule's average) / (number of trades + 5), from trades with `exit_date` before the signal day, `open_at_end` left out.
 - No number may use information from after its day.
@@ -92,7 +93,7 @@ Further tests, one behaviour each, with these assertions:
 
 Each trade gets a `path`: what Rp1 paid is worth at each close from the entry day. During the hold it is (1 - buy fee on the entry day) x adjusted close / adjusted open of the entry day; on the exit day it is 1 + `net_return`. An `open_at_end` trade has no exit: its path runs to the last day and its exit is `len(days)`. Adjusted closes are aligned to `days` and filled forward. `max_spend` = 0.05 x `adv20` on the signal day, 0 when unknown.
 
-- [ ] **Step 4: Implement `simulate`** with this loop. Speed matters (27,000 runs): do not value positions one by one each day.
+- [ ] **Step 4: Implement `simulate`** with this loop. Speed matters (87,000 runs): do not value positions one by one each day.
 
 ```python
 worth = np.zeros(n)      # all holdings at each close, incl. money from that day's sales
@@ -173,22 +174,25 @@ for d in range(n):
 - Consumes: Tasks 1 and 2; `load_ihsg` frame (`date`, `adj_close`).
 - Produces: `run_portfolios(trades, prices, ihsg, rules, *, repeats: int = 1000, other_repeats: int = 100, strategies: list[str] | None = None) -> tuple[DataFrame, DataFrame]` (results, daily). `strategies` defaults to all of `STRATEGIES`.
   - `RESULTS` columns: `portfolio, period, start_date, end_date, max_positions, max_new_per_day, is_main, start_balance, final_best, worst_fall_best, final_random_p5, final_random_p50, final_random_p95, worst_fall_random_p5, worst_fall_random_p50, worst_fall_random_p95, random_runs, beaten_share, trades_taken, win_rate, skipped_share, invested_share, known_share, verdict, final_ihsg, worst_fall_ihsg`
-  - `DAILY` columns (main setting only): `portfolio, period, date, best, random_p5, random_p50, random_p95, ihsg`
+  - `DAILY` columns (main limits, every amount): `portfolio, period, start_balance, date, best, random_p5, random_p50, random_p95, ihsg`
+  - `AMOUNTS = (10_000_000, 25_000_000, 50_000_000, 100_000_000, 250_000_000)`. `is_main` is true for limits (10, 2) at Rp100 million.
   - `portfolio` is `"digest"` or the strategy's code name. `period` is `"since_2023"` or `"since_digest"`. `verdict` is `"helps"`, `"no better than random"` or `"too little history"`.
 
 Decisions the signature does not show:
 - Days are the IHSG dates from the period's start to its last date. `since_2023` starts on 2023-01-01; `since_digest` on the first list month and exists only if there is one. The digest is only in `since_digest`.
 - A period takes trades with `entry_signal_date` on or after its start. Scores use all earlier trades of the rule, also from before the start.
-- IHSG: Rp100 million bought at the last close before the start (the first close if there is none).
+- IHSG: the starting money bought at the last close before the start (the first close if there is none).
 - `beaten_share`: share of random runs with a strictly lower final balance. `skipped_share`: 1 - taken / possible buys. `known_share`: share of buys with `earlier` >= 5. `win_rate`: closed buys only, NaN without any.
-- Seeds: `[zlib.crc32(f"{portfolio}|{period}|{max_positions}|{max_new_per_day}".encode()), run]`; run 0 breaks ties for best record, runs 1.. are the random ones.
+- Seeds: `[zlib.crc32(f"{portfolio}|{period}|{max_positions}|{max_new_per_day}".encode()), run]`; run 0 breaks ties for best record, runs 1.. are the random ones. The amount is not part of the seed: the five amounts share their random orders.
 - Candidates are sorted by `entry_signal_date, strategy, ticker` before any random draw.
 
 - [ ] **Step 1: Write the failing tests** (small frames, `repeats=50, other_repeats=5`)
 
 | Test | Assert |
 |---|---|
-| `test_periods_and_settings` | 2 rules and a digest list: 2 x 9 rows since 2023, 3 x 9 since the digest; one `is_main` row (10, 2) per portfolio and period |
+| `test_periods_and_settings` | 2 rules and a digest list: 2 x 13 rows since 2023, 3 x 13 since the digest (nine limits at Rp100m, four more amounts); one `is_main` row per portfolio and period |
+| `test_small_account_cannot_buy_an_expensive_stock` | one stock at 16,500 a share: `trades_taken` is 0 at Rp10m and 1 at Rp100m |
+| `test_amount_changes_only_the_money` | cheap stocks (price 1, `adv=1e15`): `final_best / start_balance` and `beaten_share` are equal for all five amounts (rel=1e-3) |
 | `test_no_hindsight` | pick a day t. Set `net_return` of every trade closing after t to -0.5, drop trades signalled after t, and change every price after t: `DAILY` up to and including t is identical, for best, all percentiles and IHSG |
 | `test_adding_a_rule_changes_no_other_portfolio` | rows of rule A with `strategies=["A"]` equal those with `["A", "B"]` |
 | `test_same_input_same_result` | two calls give equal frames |
@@ -200,7 +204,7 @@ Decisions the signature does not show:
 | `test_ihsg_by_hand` | closes 100 (before the start), 110, 88: final 88,000,000, worst fall -0.2 |
 
 - [ ] **Step 2: Run them.** Expected: FAIL, module not found.
-- [ ] **Step 3: Implement.** Prepare each book once per portfolio and period and reuse it for all settings and runs.
+- [ ] **Step 3: Implement.** Prepare each book once per portfolio and period and reuse it for all amounts, settings and runs.
 - [ ] **Step 4: Run the tests.** Expected: PASS.
 - [ ] **Step 5: Commit** `Portfolio: run every portfolio against random picks`.
 
@@ -221,7 +225,7 @@ Decisions the signature does not show:
 
 - [ ] **Step 1: Write the failing tests**
   - Store: `test_write_and_replace` (second write leaves only the second run's rows, with its `run_id`); `test_missing_numbers_become_null` (`win_rate` NaN is NULL); `test_refuses_when_the_backtest_changed` (`backtest.runs` holds another run id: `RunChanged`, and the old portfolio rows are still there); `test_failure_keeps_the_old_tables`; `test_only_its_two_tables_change` (every other table in `backtest` and `signals` has the same rows before and after); `test_portfolio_cannot_send` (no module in `idx_signal.portfolio` imports `idx_signal.signals`).
-  - CLI: `test_portfolio_prints_counts_only` (output matches `Portfolio simulation done: 15 portfolios, 9 settings each, \d+\.\d min\.` with `run_portfolios` faked, the same line in `$GITHUB_STEP_SUMMARY`, and no ticker); `test_portfolio_without_a_backtest` (exit 1, `No backtest results found: run \`idx backtest\` first.`); `test_portfolio_bad_target_is_rejected`; `test_portfolio_error_hides_details` (an exception with a secret-looking text: exit 1, only the class name shown); `test_portfolio_run_changed` (exit 1, `A new backtest was saved meanwhile: run \`idx portfolio\` again.`).
+  - CLI: `test_portfolio_prints_counts_only` (output matches `Portfolio simulation done: 15 portfolios, 5 amounts, 9 settings, \d+\.\d min\.` with `run_portfolios` faked, the same line in `$GITHUB_STEP_SUMMARY`, and no ticker); `test_portfolio_without_a_backtest` (exit 1, `No backtest results found: run \`idx backtest\` first.`); `test_portfolio_bad_target_is_rejected`; `test_portfolio_error_hides_details` (an exception with a secret-looking text: exit 1, only the class name shown); `test_portfolio_run_changed` (exit 1, `A new backtest was saved meanwhile: run \`idx portfolio\` again.`).
 - [ ] **Step 2: Run them.** Expected: FAIL.
 - [ ] **Step 3: Implement.** The run check happens inside the transaction, as `before_commit`. The command closes its connection while it simulates and opens a new one to write, like `backtest`. Errors follow the pattern of the `trial` command; the line goes through `_public_line`. "15 portfolios" counts the main rows.
 - [ ] **Step 4: Run** `tests/test_portfolio_store.py tests/test_cli.py tests/test_backtest_store.py`. Expected: PASS.
@@ -238,10 +242,10 @@ Decisions the signature does not show:
 **Interfaces:**
 - Consumes: the two tables of Task 4.
 
-- [ ] **Step 1: Run it for real on the local warehouse.** `.venv/bin/idx portfolio --target dev`. Expected: `15 portfolios, 9 settings each`, under 5 minutes on the laptop. If slower, profile and fix before going on.
+- [ ] **Step 1: Run it for real on the local warehouse.** `.venv/bin/idx portfolio --target dev`. Expected: `15 portfolios, 5 amounts, 9 settings`, under 10 minutes on the laptop. If slower, profile and fix before going on.
 - [ ] **Step 2: Check it against an independent count.** In a scratch script (not committed): the digest's candidate trades since the first list month with a monthly list built in plain SQL must give the same count, win rate and mean as `digest_trades`. The design's quick check, on data to 2026-12-04, had 880 closed trades counted by entry month; expect a small difference because the plan uses the signal's month. Any other difference is a bug in one of the two.
 - [ ] **Step 3: Write the failing tests**
-  - `test_report_shows_the_portfolios`: heading `## With limited money`, a row per portfolio and period of the main setting, and a second table with the nine settings.
+  - `test_report_shows_the_portfolios`: heading `## With limited money`, a row per portfolio and period of the main setting, a second table with the five amounts and a third with the nine settings.
   - `test_report_without_portfolios_still_works`: `Not simulated for this backtest yet: run \`idx portfolio\`.`, also when the tables hold another `run_id`.
   - `test_monthly_portfolio_runs_after_the_backtest`: step `Run portfolio simulation` directly after `Run monthly backtest`, `run` is `uv run idx portfolio --target prod`, `env` only `MOTHERDUCK_TOKEN`; and change `test_monthly_backtest_token_only_on_run_step_and_pins` to allow the token on exactly these two steps.
 - [ ] **Step 4: Run them.** Expected: FAIL.
@@ -259,10 +263,10 @@ Decisions the signature does not show:
 - Test: `tests/dashboard/test_queries.py`, `test_charts.py`, `test_pages.py` (`PAGES`, menu labels `["Today", "Stock", "Live", "Strategies", "Portfolio"]`)
 
 **Interfaces:**
-- Produces: `queries.portfolio_results(cur) -> DataFrame` and `queries.portfolio_daily(cur, portfolio: str, period: str) -> DataFrame` (columns of Task 3; empty when the table is missing or its `run_id` is not `MARTS_RUN`); `charts.balance_chart(daily: DataFrame) -> go.Figure` (band p5-p95 in grey, solid line best record, dashed line IHSG, y in millions of rupiah, `CHART_CONFIG` as elsewhere).
+- Produces: `queries.portfolio_results(cur) -> DataFrame` and `queries.portfolio_daily(cur, portfolio: str, period: str, start: int) -> DataFrame` (columns of Task 3; empty when the table is missing or its `run_id` is not `MARTS_RUN`); `charts.balance_chart(daily: DataFrame) -> go.Figure` (band p5-p95 in grey, solid line best record, dashed line IHSG, y in millions of rupiah, `CHART_CONFIG` as elsewhere).
 
 Copy fixed by the spec or here:
-- Title `What if you had followed this?`; caption `Rp100 million, at most 10 stocks, 2 new buys a day, after fees.`
+- Title `What if you had followed this?`; caption `At most 10 stocks, 2 new buys a day, after fees.` Choice `Starting money`: `Rp10m`, `Rp25m`, `Rp50m`, `Rp100m` (default), `Rp250m`. The other-limits expander says `With Rp100 million`.
 - No data: `The simulation has not been run for the latest backtest yet.`
 - Three lines, each starting `**Yes.**` or `**No.**`: `It made money`; `It did better than IHSG`; `Picking by record beat random picks (better than 412 of 1,000)`. With `verdict == "too little history"` the third is `**Too little history to tell** whether picking by record helps.` The third is "Yes" only for `"helps"`.
 - Trial rules (`on_trial` in `rule_gate`): `Chosen after seeing these years, so this looks better than it is. The silent trial is the fair test.`
@@ -271,7 +275,7 @@ Copy fixed by the spec or here:
 - [ ] **Step 1: Write the failing tests**
   - Queries: rows of the right run only; empty for a missing table and for another run.
   - Chart: three visible series, dashed IHSG, values divided by 1,000,000.
-  - Page: opens on the digest and `since_digest`, with no choice of period for the digest; another rule offers both periods; each of the three lines in both answers; "too little history"; the trial line on `rsi_weak_market` and not on `donchian`; table of all portfolios for the chosen period; other limits in an expander; the "not been run" sentence without any `Rp` amount when the tables are missing or old; the query parameters `portfolio` and `period` keep the choice, and an unknown value falls back to the default.
+  - Page: opens on the digest and `since_digest`, with no choice of period for the digest; another rule offers both periods; each of the three lines in both answers; "too little history"; the trial line on `rsi_weak_market` and not on `donchian`; table of all portfolios for the chosen period; other limits in an expander; the "not been run" sentence without any `Rp` amount when the tables are missing or old; picking `Rp10m` changes every amount on the page, including IHSG and the table of all portfolios; the query parameters `portfolio`, `period` and `money` keep the choice, and an unknown value falls back to the default.
 - [ ] **Step 2: Run them.** Expected: FAIL.
 - [ ] **Step 3: Implement**, reusing `common`, `drawings` colours and the page layout of `strategies.py`.
 - [ ] **Step 4: Run** `tests/dashboard`. Expected: PASS.
