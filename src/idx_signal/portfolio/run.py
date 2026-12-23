@@ -181,8 +181,14 @@ def run_portfolios(
     other_repeats: int = 100,
     strategies: list[str] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """All portfolios as (results, daily), with the columns RESULTS and DAILY."""
-    strategies = list(STRATEGIES) if strategies is None else strategies
+    """All portfolios as (results, daily), with the columns RESULTS and DAILY.
+
+    Without `strategies`, every rule the backtest has trades of. A rule newer than the
+    backtest is left out: its flat balance would look like a result.
+    """
+    if strategies is None:
+        tested = set(trades["strategy"])
+        strategies = [name for name in STRATEGIES if name in tested]
     # One fixed order, by day first: the random numbers of a day then depend neither
     # on the order of the input nor on any later trade.
     trades = trades[trades["strategy"].isin(strategies)].sort_values(

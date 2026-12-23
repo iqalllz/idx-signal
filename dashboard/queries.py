@@ -243,6 +243,26 @@ def _frame(cur, sql: str, params=(), date_columns=()) -> pd.DataFrame:
 # --- dates and lists ---------------------------------------------------------
 
 
+def data_version(cur) -> tuple:
+    """Changes when the pages would show something else.
+
+    The newest trading day, and the run on show of the backtest and of the simulation:
+    both are written on days that add no trading day, such as the 1st of the month.
+    """
+    runs = []
+    for schema, table in (
+        ("marts", "fct_strategy_performance"),
+        ("backtest", "portfolio_results"),
+    ):
+        run = None
+        if _table_exists(cur, schema, table):
+            run = cur.execute(
+                f"SELECT max(run_id) FROM idx.{schema}.{table}"
+            ).fetchone()[0]
+        runs.append(run)
+    return (data_end(cur), *runs)
+
+
 def data_end(cur) -> date | None:
     """The newest trading day in the prices: the latest IHSG date."""
     # Filtering on the ticker (the table's leading key) is cheaper than on a flag.

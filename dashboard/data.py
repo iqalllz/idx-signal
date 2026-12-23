@@ -19,9 +19,10 @@ import queries
 
 CACHE_SECONDS = 6 * 3600
 
-# How often the app asks for the newest trading day (one tiny query). That day
-# is part of every cached query's key, so when the evening job adds a day all
-# pages refresh together instead of each query on its own 6-hour clock.
+# How often the app asks which data it shows: the newest trading day, the backtest
+# and the simulation (tiny queries). The answer is part of every cached query's key,
+# so when a job adds a day or a result all pages refresh together instead of each
+# query on its own 6-hour clock.
 VERSION_SECONDS = 15 * 60
 
 # Each stock page caches a few queries per ticker; this caps the memory used.
@@ -143,9 +144,9 @@ def connect() -> duckdb.DuckDBPyConnection:
 
 @st.cache_data(ttl=VERSION_SECONDS, max_entries=1)
 def _data_version():
-    """The newest trading day, re-read every VERSION_SECONDS."""
+    """Which data is on show, re-read every VERSION_SECONDS."""
     with connect().cursor() as cur:
-        return queries.data_end(cur)
+        return queries.data_version(cur)
 
 
 @st.cache_data(ttl=CACHE_SECONDS, max_entries=CACHE_ENTRIES)
