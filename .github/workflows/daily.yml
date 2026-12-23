@@ -34,7 +34,8 @@
 #   secret   MOTHERDUCK_TOKEN      MotherDuck access token (Read/Write)
 #   secret   TELEGRAM_BOT_TOKEN    Telegram bot token (sends the signal digest and alerts)
 #   secret   TELEGRAM_CHAT_ID      Telegram chat that receives them
-# See docs/setup/motherduck.md and docs/setup/telegram.md. No variables are needed.
+# See docs/setup/motherduck.md and docs/setup/telegram.md. Optional, for the website:
+# the variable PUBLISH_DATA and two Cloudflare secrets (docs/setup/website.md).
 name: Daily pipeline
 
 on:
@@ -147,3 +148,18 @@ jobs:
         if: failure()
         run: |
           echo "Daily run failed - see the 'Run daily pipeline' step log; GitHub emails the owner on scheduled-run failures." >> "$GITHUB_STEP_SUMMARY"
+
+  # Puts the new day on the website, once everything above went well. A job of its own:
+  # if it fails, the digest is already out and the run above stays green. It is skipped
+  # until the variable PUBLISH_DATA is "true" (docs/setup/website.md).
+  site:
+    needs: run
+    if: vars.PUBLISH_DATA == 'true'
+    uses: ./.github/workflows/publish-site.yml
+    # Named one by one instead of `inherit`, so it gets only what it needs.
+    secrets:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

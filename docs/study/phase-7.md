@@ -7,15 +7,16 @@ Written for you, the owner, to read before an interview. Checked against the cod
 
 The dashboard again, as a website in React and TypeScript, because Streamlit decides too
 much about how a page looks. It has the same five pages, plus two new things: a search
-box for stocks on every page, and a list of all stocks. It runs on your laptop only.
-**It is not online yet**, and the Streamlit app stays as it is.
+box for stocks on every page, and a list of all stocks. It is made to run on Cloudflare
+behind a login, updated by the evening job. **It goes online when you have done the steps
+in `docs/setup/website.md`.** The Streamlit app stays as it is.
 
 The sentence to be able to say: "Python calculates everything and writes JSON files;
 React only draws them. So the browser never gets a database token, and the old and the
 new pages cannot disagree, because they use the same queries."
 
 ```
-MotherDuck share --> web/export_data.py --> web/public/data/*.json --> React in the browser
+MotherDuck       --> web/export_data.py --> web/public/data/*.json --> React in the browser
                      (same queries and
                       sums as Streamlit)
 ```
@@ -41,7 +42,7 @@ Python, in `web/export/`. Each page has its own module:
 | File | What it does |
 |---|---|
 | `web/export_data.py` | The command. Writes every file into a new folder, then swaps the folders |
-| `source.py` | Opens the laptop file, or copies the tables from the share |
+| `source.py` | Opens the laptop file, or copies the tables from MotherDuck |
 | `convert.py` | Small sums and conversions that more than one page needs |
 | `today.py`, `stocks.py`, `strategies.py`, `portfolio.py`, `live.py` | One page each |
 
@@ -111,6 +112,45 @@ width, directly under that row. They come right after the tile in the HTML, so t
 key goes there next. Normally that would push the rest of the row below the details.
 `dense` tells the grid to fill gaps with later tiles, so the row stays complete.
 
+## Putting it online
+
+The data changes once a day, so nothing has to be computed when somebody opens a page.
+The evening job writes the files, builds the site and uploads both to Cloudflare. There
+is no server that can fall asleep, and no database password on the web.
+
+```
+evening job -> digest sent -> export (Python) -> build (Vite) -> upload (wrangler)
+visitor -> Cloudflare Access (login) -> our Worker (checks again) -> file
+```
+
+| File | What it does |
+|---|---|
+| `web/worker/index.ts` | The lock: runs for every request, before any file is handed out |
+| `web/wrangler.jsonc` | The settings, such as `run_worker_first`: ask the lock first |
+| `.github/workflows/publish-site.yml` | Export, build, upload; called by `daily.yml` |
+| `docs/setup/website.md` | The steps to do once in Cloudflare |
+
+**Words.** A *JWT* is a short text with a signature: "this visitor logged in, for this
+site, until this time". Cloudflare signs it with a private key. Everyone can check it
+with the public key, but nobody else can make one.
+
+**Closed unless proven open.** Cloudflare Access already stops strangers, so why check
+again? Because Access is a switch on a web page. If it is off, forgotten or set for the
+wrong address, the files would be public and nothing would tell us. The Worker turns
+that around: without its two settings it refuses everyone, and without a valid JWT it
+refuses that visitor.
+
+**The switch for the data.** The variable `PUBLISH_DATA` is off at first. The site is
+then uploaded without numbers, so the login can be tested with nothing to lose.
+
+**A public log.** The repository is public, so its logs are too. The upload tool prints
+the site's address and every file name. Its output goes to a file on the machine, and
+the log only says whether it worked, with the error code if not.
+
+**Why not read the share?** The Streamlit app reads a read-only share, which follows the
+database after about five minutes. The upload starts seconds after the last write, so it
+would publish the day before. It reads the owner's database instead, and only reads.
+
 ## Questions they may ask
 
 **1. Why React, when Streamlit worked?**
@@ -123,7 +163,7 @@ check the exported files against a tiny database with known answers.
 
 **3. What does the browser get to see?**
 Only the JSON files. No token, no database address. But the files themselves are
-private, so the site needs a login before it goes online.
+private, so every request has to pass a login first (see "Putting it online").
 
 **4. How do you test it without a browser?**
 The logic is in plain functions. For the pages, React writes the HTML as text, and the
@@ -142,8 +182,26 @@ With nested pages or many developers I would take a known library.
 The export writes every stock again each time, about half a minute for 975 stocks. With
 far more data I would write only the stocks that changed.
 
+**8. Why Cloudflare, and not a server with an API?**
+The data changes once a day and is the same for every visitor. Files are then simpler,
+faster and free, and there is less to break into. I would add a server when visitors
+save something or ask questions I cannot prepare.
+
+**9. How does the Worker know that a login is real?**
+It checks four things in the JWT: the signature (with Cloudflare's public key), who
+signed it, that it is meant for this site, and that it has not expired. The tests try
+each one with a wrong value, and also a note without any signature.
+
+**10. What if the upload fails?**
+The digest is already out, because the upload is a job of its own that runs afterwards.
+The site keeps the day before, and Telegram gets a message.
+
 ## Known limits
 
-- Not online: hosting, a login and a step in the evening job are still to do.
-- The files are as new as the last time the export ran.
+- The site is updated a few minutes after the digest is sent. A link opened at once can
+  still show the day before; the page says which day it is.
+- If the rules on trial fail in the evening job, the site is not updated either, until a
+  later run succeeds.
+- The login depends on Cloudflare. The lock in the Worker checks its answer, but if
+  somebody gets into an allowed mailbox, they get in.
 - A new digest does not appear in a page that is already open; reload it.

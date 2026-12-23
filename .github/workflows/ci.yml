@@ -55,3 +55,5 @@ jobs:
       - run: npm test
       # Checks the types first, then builds.
       - run: npm run build
+      # Puts the Cloudflare upload together without sending it. Needs no account.
+      - run: npx wrangler deploy --dry-run

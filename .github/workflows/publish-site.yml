@@ -1,0 +1,98 @@
+# Puts the React site online: a Cloudflare Worker behind a login (docs/setup/website.md).
+#
+# Two ways to start:
+#   * the daily pipeline calls it after the digest is sent (the job `site` in daily.yml);
+#   * by hand: Actions tab -> "Publish site" -> "Run workflow", after a design change.
+#
+# One switch decides about the data: the repository variable PUBLISH_DATA. While it is
+# not "true", the evening job skips this and a run by hand uploads the site without any
+# numbers. So the login can be tested before anything private goes online.
+#
+# This repository is public, and so are the logs. wrangler (Cloudflare's tool) prints the
+# site's address and the names of the files it uploads, so its output goes to a file on
+# the machine, and the log says only whether it worked.
+#
+# Required repository configuration (Settings -> Secrets and variables -> Actions):
+#   secret   CLOUDFLARE_API_TOKEN    may edit Workers in that account
+#   secret   CLOUDFLARE_ACCOUNT_ID   which account to upload to
+#   secret   MOTHERDUCK_TOKEN        reads the data
+#   secret   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID   tell the group when it failed
+#   variable PUBLISH_DATA            "true" once the login works
+name: Publish site
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        required: true
+      CLOUDFLARE_ACCOUNT_ID:
+        required: true
+      MOTHERDUCK_TOKEN:
+        required: true
+      TELEGRAM_BOT_TOKEN:
+        required: true
+      TELEGRAM_CHAT_ID:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # One upload at a time, so an older one can never land on top of a newer one.
+    concurrency:
+      group: publish-site
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      - run: uv sync --locked
+
+      # Prints counts only. The build below copies this folder into the site.
+      - name: Write the data files
+        if: vars.PUBLISH_DATA == 'true'
+        run: uv run python web/export_data.py web/public/data
+        env:
+          MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      # No secret is set on these two, so no package can read one.
+      - run: npm ci
+        working-directory: web
+      - run: npm run build
+        working-directory: web
+
+      - name: Upload to Cloudflare
+        working-directory: web
+        run: |
+          if npx wrangler deploy > "$RUNNER_TEMP/upload.log" 2>&1; then
+            echo "The site is updated."
+          else
+            echo "The upload failed. Cloudflare's error codes, if it gave any:"
+            grep -oE 'code: [0-9]+' "$RUNNER_TEMP/upload.log" | sort -u || true
+            exit 1
+          fi
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+      # Without this a site that stopped updating would only look like a quiet week.
+      # `idx alert` always exits 0, so it cannot hide the failure above.
+      - name: Telegram alert
+        if: (failure() || cancelled()) && vars.PUBLISH_DATA == 'true'
+        run: uv run idx alert --reason "website update" --digest-ok
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

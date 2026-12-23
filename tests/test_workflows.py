@@ -58,7 +58,12 @@ def test_ci_checks_the_react_page():
     job = load("ci.yml")["jobs"]["web"]
     assert job["defaults"]["run"]["working-directory"] == "web"
     # npm ci, not npm install: only the locked versions.
-    assert run_lines(load("ci.yml"), "web") == ["npm ci", "npm test", "npm run build"]
+    assert run_lines(load("ci.yml"), "web") == [
+        "npm ci",
+        "npm test",
+        "npm run build",
+        "npx wrangler deploy --dry-run",  # needs no account
+    ]
 
 
 def test_the_react_sites_data_cannot_be_committed():
@@ -110,9 +115,10 @@ def test_daily_uses_secret_not_inline_token():
         assert old not in text
     # Secrets are read only through the secrets context, never written out
     # (MotherDuck on pipeline + signals; Telegram on signals + alert).
+    names = ("MOTHERDUCK_TOKEN", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID")
+    names += ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID")
     assert text.count("secrets.") == sum(
-        text.count(f"${{{{ secrets.{n} }}}}")
-        for n in ("MOTHERDUCK_TOKEN", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID")
+        text.count(f"${{{{ secrets.{n} }}}}") for n in names
     )
     assert "${{ secrets.MOTHERDUCK_TOKEN }}" in text
     # No literal token-looking value (a MotherDuck token is a long JWT).
@@ -271,7 +277,8 @@ def test_daily_keeps_failure_summary_last_and_headers_list_secrets():
     assert "secret   TELEGRAM_CHAT_ID" in text
     assert "docs/setup/telegram.md" in text
     assert "secrets." in text
-    assert text.count("secrets.") == 7  # 1 pipeline + 3 signals + 1 trial + 2 alert
+    # 1 pipeline + 3 signals + 1 trial + 2 alert + 5 handed to the website job
+    assert text.count("secrets.") == 12
 
 
 @pytest.mark.parametrize(
@@ -314,3 +321,79 @@ def test_dashboard_url_variable_only_on_the_signal_step():
         assert has == (s.get("name") == "Send signals")
     assert _step("Send signals")["env"]["DASHBOARD_URL"] == "${{ vars.DASHBOARD_URL }}"
     assert "secrets.DASHBOARD_URL" not in (WORKFLOWS / "daily.yml").read_text()
+
+
+# --- the website (publish-site.yml) -------------------------------------------------
+
+
+def _publish_step(name):
+    found = [
+        s for s in steps(load("publish-site.yml"), "publish") if s.get("name") == name
+    ]
+    assert len(found) == 1
+    return found[0]
+
+
+def test_the_website_is_updated_after_the_digest_and_only_when_switched_on():
+    job = load("daily.yml")["jobs"]["site"]
+    assert job["needs"] == "run"
+    assert job["if"] == "vars.PUBLISH_DATA == 'true'"
+    assert job["uses"] == "./.github/workflows/publish-site.yml"
+    called = triggers(load("publish-site.yml"))["workflow_call"]["secrets"]
+    # Every secret by name, and exactly the ones the workflow asks for.
+    assert job["secrets"] == {name: f"${{{{ secrets.{name} }}}}" for name in called}
+
+
+def test_no_data_is_uploaded_before_the_switch_is_on():
+    # A run by hand works before that too, but then the site has no numbers in it.
+    assert _publish_step("Write the data files")["if"] == "vars.PUBLISH_DATA == 'true'"
+    assert "workflow_dispatch" in triggers(load("publish-site.yml"))
+
+
+def test_publishing_gives_every_secret_to_one_step_only():
+    wf = load("publish-site.yml")
+    assert wf["permissions"] == {"contents": "read"}
+    assert "env" not in wf and "env" not in wf["jobs"]["publish"]
+    got = {
+        s.get("name", s.get("run", s.get("uses"))): set(s["env"])
+        for s in steps(wf, "publish")
+        if "env" in s
+    }
+    assert got == {
+        "Write the data files": {"MOTHERDUCK_TOKEN"},
+        "Upload to Cloudflare": {"CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"},
+        "Telegram alert": {"TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"},
+    }
+
+
+@pytest.mark.parametrize("works", [True, False])
+def test_the_upload_log_never_shows_the_address_or_the_files(tmp_path, works):
+    # Run the step's script with a fake `npx` that is as talkative as wrangler.
+    fake = tmp_path / "npx"
+    fake.write_text(
+        "#!/bin/sh\n"
+        "echo '+ /data/stock/AAAA.json'\n"
+        "echo 'https://idx-signal.someone.workers.dev'\n"
+        "echo 'Authentication error [code: 10000]' >&2\n"
+        f"exit {0 if works else 1}\n"
+    )
+    fake.chmod(0o755)
+    done = subprocess.run(
+        ["bash", "-e", "-c", _publish_step("Upload to Cloudflare")["run"]],
+        env={"PATH": f"{tmp_path}:/usr/bin:/bin", "RUNNER_TEMP": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (done.returncode == 0) == works
+    printed = done.stdout + done.stderr
+    assert "AAAA" not in printed and "workers.dev" not in printed
+    assert ("code: 10000" in printed) == (not works)
+
+
+def test_the_lock_runs_before_every_file():
+    # Without this setting Cloudflare hands out the files without asking the lock.
+    text = (ROOT / "web" / "wrangler.jsonc").read_text()
+    assert '"run_worker_first": true' in text
+    # The repository is public: the login's settings live in Cloudflare.
+    assert '"vars"' not in text and "cloudflareaccess.com" not in text

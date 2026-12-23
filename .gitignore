@@ -25,3 +25,7 @@ web/dist/
 web/public/data/
 web/public/data.*/
 web/.env.local
+
+# Working files of wrangler, the Cloudflare tool
+web/.wrangler/
+web/.dev.vars
